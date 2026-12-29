@@ -102,7 +102,7 @@ fn round_trip_each_writable_type() {
             node_id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
             nonce: 7,
             implementation_id: "octorsvpn".to_string(),
-            software_version: "v0.2.0-dev".to_string(),
+            software_version: "v0.3.0-dev".to_string(),
         }),
     ));
     round_trip(&frame(
@@ -128,7 +128,7 @@ fn round_trip_each_writable_type() {
             node_id: [1; 16],
             nonce: 7,
             implementation_id: "octorsvpn".to_string(),
-            software_version: "v0.2.0-dev".to_string(),
+            software_version: "v0.3.0-dev".to_string(),
             reason: String::new(),
         }),
     ));
@@ -233,7 +233,7 @@ fn hello_with_unsupported_header_version_still_decodes() {
             node_id: [0; 16],
             nonce: 1,
             implementation_id: "octorsvpn".to_string(),
-            software_version: "v0.2.0-dev".to_string(),
+            software_version: "v0.3.0-dev".to_string(),
         }),
     );
     let mut bytes = encode(&hello).unwrap();

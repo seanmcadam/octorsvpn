@@ -666,7 +666,7 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT (`OVPN-E1003`, catalog severity `crit`).
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.2.0-dev`. Hello sends this string.
+  `v0.3.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
@@ -1028,8 +1028,8 @@ Software version, protocol release, and wire version are independent.
   on both sides.
 - First tag: `v0.0.1` after M0, matching the Go plan start. M0 is
   complete and tagged `v0.0.1`. M1 is complete and tagged `v0.1.0`.
-  M2 is complete and tagged `v0.2.0`. Untagged builds report
-  `v0.2.0-dev`.
+  M2 is complete and tagged `v0.2.0`. M3 is complete and tagged
+  `v0.3.0`. Untagged builds report `v0.3.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.

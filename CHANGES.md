@@ -23,6 +23,9 @@ tag, and a fresh Unreleased section stays at the top.
   errors expose a `reason` label for
   `octovpn_wire_decode_errors_total{reason}`; incrementing that series
   waits until a path decodes frames.
+
+## v0.3.0 (M3) — 2026-12-29
+
 - M3 privilege preflight: `crates/priv` computes required Linux
   capabilities from config, reads the effective set with `capget`, and
   records `preflight_ok`, `preflight_required_caps{cap}`,
