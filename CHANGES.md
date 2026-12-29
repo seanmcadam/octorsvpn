@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.7.0 (M7) — 2026-12-29
+
 - M7 UDP underlay and single path: `crates/underlay` opens IPv4 and IPv6
   UDP sockets. Role `server` binds `listen` and accepts the first peer
   only. Role `client` dials `remote` only. Each datagram is one frame.
