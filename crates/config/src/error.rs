@@ -92,6 +92,10 @@ impl ConfigError {
     pub fn invalid_route_table(reason: impl Into<String>) -> Self {
         Self::new("OVPN-E2009", reason)
     }
+
+    pub fn invalid_generator(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2010", reason)
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -124,6 +128,7 @@ fn catalog_message(code: &str) -> &'static str {
         "OVPN-E2007" => "reserved config key",
         "OVPN-E2008" => "invalid path role",
         "OVPN-E2009" => "invalid route table",
+        "OVPN-E2010" => "invalid generator config",
         _ => "invalid config",
     }
 }

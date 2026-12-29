@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.6");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.7");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "0ef8cfa1600458ad924357809896d4af26a49c23"
+        "5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd"
     );
 }
 
@@ -32,11 +32,11 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.6");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.6");
+    assert_eq!(report.claim, "v1.0.0-draft.7");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.7");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.selected, 33);
+    assert_eq!(report.selected, 36);
     for name in REQUIRED_VECTORS {
         assert!(
             report
@@ -56,20 +56,27 @@ fn claim_draft1_selects_original_vectors() {
         report.claim, report.selected, report.skipped
     );
     assert_eq!(report.selected, 7);
-    assert_eq!(report.skipped, 26);
+    assert_eq!(report.skipped, 29);
 }
 
 #[test]
 fn claim_draft5_skips_draft6_vectors() {
     let report = run_harness("v1.0.0-draft.5").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 7);
-    assert_eq!(report.skipped, 26);
+    assert_eq!(report.skipped, 29);
+}
+
+#[test]
+fn claim_draft6_skips_draft7_vectors() {
+    let report = run_harness("v1.0.0-draft.6").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 33);
+    assert_eq!(report.skipped, 3);
 }
 
 #[test]
 fn claim_stable_v1_selects_current_corpus() {
     let report = run_harness("v1.0.0").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 33);
+    assert_eq!(report.selected, 36);
 }
 
 #[test]
@@ -80,9 +87,9 @@ fn pin_vectors_decode_reject_and_round_trip() {
         report.claim, report.decoded, report.rejected, report.skipped, report.passed
     );
     assert_eq!(report.decoded, 22);
-    assert_eq!(report.rejected, 11);
+    assert_eq!(report.rejected, 14);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.passed.len(), 33);
+    assert_eq!(report.passed.len(), 36);
     for name in REQUIRED_VECTORS {
         assert!(
             report.passed.iter().any(|passed| passed == name),
@@ -95,5 +102,5 @@ fn pin_vectors_decode_reject_and_round_trip() {
 fn family_independent_codec() {
     // Pure codec tests have no address family (`docs/TESTING.md`).
     let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.passed.len(), 33);
+    assert_eq!(report.passed.len(), 36);
 }

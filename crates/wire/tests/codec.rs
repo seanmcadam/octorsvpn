@@ -261,7 +261,66 @@ fn nonzero_auth_ext_is_dropped() {
     bytes[31] = 1;
     let err = decode(&bytes).unwrap_err();
     assert_eq!(err, DecodeError::AuthExt { scheme: 1 });
-    assert_eq!(err.code(), None);
+    assert_eq!(err.code(), Some("OVPN-W3005"));
+}
+
+#[test]
+fn reserved_types_7_and_8_are_unknown() {
+    for frame_type in [7_u8, 8] {
+        let mut bytes = encode(&frame(
+            FrameType::Ping,
+            Payload::Ping(Ping {
+                sequence: 1,
+                reserved: 0,
+            }),
+        ))
+        .unwrap();
+        bytes[1] = frame_type;
+        let err = decode(&bytes).unwrap_err();
+        assert_eq!(err, DecodeError::UnknownType { frame_type });
+        assert_eq!(err.code(), Some("OVPN-W3002"));
+    }
+}
+
+#[test]
+fn helloack_accept_allows_agreed_features_zero() {
+    let ack = frame(
+        FrameType::HelloAck,
+        Payload::HelloAck(HelloAck {
+            wire_version: 1,
+            min_wire_version: 1,
+            flags: 0x02,
+            protocol: ProtocolRelease {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            agreed: ProtocolRelease {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            reject_code: 0,
+            reserved: 0,
+            features: 0,
+            agreed_features: 0,
+            node_id: [1; 16],
+            nonce: 7,
+            implementation_id: "octorsvpn".to_string(),
+            software_version: "v0.5.0-dev".to_string(),
+            reason: String::new(),
+        }),
+    );
+    let bytes = encode(&ack).unwrap();
+    let decoded = decode(&bytes).unwrap();
+    match decoded.payload {
+        Payload::HelloAck(helloack) => {
+            assert!(!helloack.reject());
+            assert!(helloack.verdict_present());
+            assert_eq!(helloack.agreed_features, 0);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
 }
 
 #[test]
