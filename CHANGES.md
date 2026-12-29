@@ -54,6 +54,9 @@ tag, and a fresh Unreleased section stays at the top.
   tie-break (nonce then Node ID), and OQ-30, OQ-33, OQ-34, OQ-35,
   OQ-36, and OQ-37. This re-pin does not implement handshake or
   runtime behavior.
+
+## v0.6.0 (M6) — 2026-12-29
+
 - M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
   trait and the three M6 types. Inner packets follow the pinned
   protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner
