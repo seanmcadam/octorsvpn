@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.2.0 (M2) — 2026-12-29
+
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.3` (commit `279b30cac3677f851d6c2b69b4296db2bd688f91`)
   to annotated tag `v1.0.0-draft.4` (commit
