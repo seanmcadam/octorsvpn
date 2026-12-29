@@ -335,10 +335,17 @@ fn apply_scheduler(key: &str, raw: Option<RawScheduler>) -> Result<Scheduler, Co
             );
         }
     };
-    // If `m` is omitted, fill it from the redundancy mode. `n+m` requires `m`
-    // in the schema, so this path only fills `n` and `n+1`.
+    // `m` is allowed only with `n+m`, where it is required. `n` implies 0.
+    // `n+1` implies 1. Supplying `m` with `n` or `n+1` is an error.
     let m = match (raw.m, redundancy) {
-        (Some(m), _) => m,
+        (Some(_), Redundancy::N | Redundancy::NPlus1) => {
+            return Err(ConfigError::invalid(format!(
+                "m is allowed only with redundancy n+m, not {}",
+                redundancy.as_str()
+            ))
+            .key(format!("{key}.m")));
+        }
+        (Some(m), Redundancy::NPlusM) => m,
         (None, Redundancy::N) => 0,
         (None, Redundancy::NPlus1) => 1,
         (None, Redundancy::NPlusM) => {
@@ -466,18 +473,27 @@ fn apply_history(raw: Option<RawHistory>) -> Result<ApiHistory, ConfigError> {
     let Some(raw) = raw else {
         return Ok(defaults);
     };
+    if raw.window.is_some() && raw.max_bytes.is_some() {
+        return Err(ConfigError::history_window_and_cap(
+            raw.window.as_deref().unwrap_or(""),
+            raw.max_bytes.unwrap_or(0),
+        ));
+    }
+    let (window, max_bytes) = if let Some(max_bytes) = raw.max_bytes {
+        (None, Some(max_bytes))
+    } else if let Some(window) = raw.window.as_deref() {
+        (Some(parse_duration("api.history.window", window)?), None)
+    } else {
+        (defaults.window, None)
+    };
     Ok(ApiHistory {
         interval: parse_optional_duration(
             "api.history.interval",
             raw.interval.as_deref(),
             defaults.interval,
         )?,
-        window: parse_optional_duration(
-            "api.history.window",
-            raw.window.as_deref(),
-            defaults.window,
-        )?,
-        max_bytes: raw.max_bytes.unwrap_or(defaults.max_bytes),
+        window,
+        max_bytes,
         persist: raw.persist.unwrap_or(defaults.persist),
         disk_dir: raw.disk_dir.unwrap_or(defaults.disk_dir),
         disk_max_bytes: raw.disk_max_bytes.unwrap_or(defaults.disk_max_bytes),
@@ -546,8 +562,15 @@ fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
                 .key(format!("sites[{index}].paths[{pindex}].fallback")));
             }
         }
+        for (eindex, endpoint) in site.endpoints.iter().enumerate() {
+            check_precreated_device(&format!("sites[{index}].endpoints[{eindex}]"), endpoint)?;
+        }
+    }
+    for (index, endpoint) in config.endpoints.iter().enumerate() {
+        check_precreated_device(&format!("endpoints[{index}]"), endpoint)?;
     }
     check_scheduler("scheduler", Some(&config.scheduler))?;
+    check_history(&config.api.history)?;
     if config.api.tls.cert_file.is_empty() != config.api.tls.key_file.is_empty() {
         return Err(ConfigError::tls_mismatch(
             &config.api.tls.cert_file,
@@ -555,6 +578,33 @@ fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
         ));
     }
     Ok(())
+}
+
+fn check_precreated_device(key: &str, endpoint: &Endpoint) -> Result<(), ConfigError> {
+    if !endpoint.precreated {
+        return Ok(());
+    }
+    if !matches!(endpoint.kind, EndpointKind::Tun | EndpointKind::Tap) {
+        return Ok(());
+    }
+    if endpoint.device.is_empty() {
+        return Err(
+            ConfigError::invalid("pre-created TUN or TAP requires a non-empty device")
+                .key(format!("{key}.device")),
+        );
+    }
+    Ok(())
+}
+
+fn check_history(history: &ApiHistory) -> Result<(), ConfigError> {
+    match (history.window, history.max_bytes) {
+        (Some(_), None) | (None, Some(_)) => Ok(()),
+        (Some(_), Some(max_bytes)) => Err(ConfigError::history_window_and_cap("window", max_bytes)),
+        (None, None) => Err(ConfigError::invalid(
+            "api.history requires exactly one of window or max_bytes",
+        )
+        .key("api.history")),
+    }
 }
 
 fn check_scheduler(key: &str, scheduler: Option<&Scheduler>) -> Result<(), ConfigError> {

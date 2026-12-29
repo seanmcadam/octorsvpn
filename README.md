@@ -11,7 +11,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.3`.
+annotated tag `v1.0.0-draft.4`.
 
 ## Build and test
 
@@ -38,9 +38,11 @@ and `octovpn_metrics_series`.
 `cargo test -p octorsvpn-log` loads `registry/messages.json` and checks
 log records for level, code, msg, subsystem, and version.
 
-`cargo test -p octorsvpn-config` loads every pin `valid-*.json` example,
-rejects every `invalid-*.json` example, and checks that `fmt` is
-idempotent. IPv4 and IPv6 address fixtures both run.
+`cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
+(13 at this pin), rejects every `invalid-*.json` example (24 at this
+pin), and checks that `fmt` is idempotent. IPv4 and IPv6 address
+fixtures both run, including the default API listeners `127.0.0.1:9100`
+and `[::1]:9100`.
 
 ```bash
 cargo run -p octorsvpn -- version

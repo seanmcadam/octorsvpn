@@ -5,6 +5,26 @@
 use octorsvpn_config::{Family, load_str};
 
 #[test]
+fn ipv4_default_api_listener_is_loopback() {
+    let config = load_str("{}").expect("defaults");
+    assert_eq!(
+        config.api.listeners[0].address.socket.to_string(),
+        "127.0.0.1:9100"
+    );
+    assert_eq!(config.api.listeners[0].address.family, Family::Ipv4);
+}
+
+#[test]
+fn ipv6_default_api_listener_is_loopback() {
+    let config = load_str("{}").expect("defaults");
+    assert_eq!(
+        config.api.listeners[1].address.socket.to_string(),
+        "[::1]:9100"
+    );
+    assert_eq!(config.api.listeners[1].address.family, Family::Ipv6);
+}
+
+#[test]
 fn ipv4_addresses_prefixes_and_listeners_accepted() {
     let config = load_str(
         r#"{

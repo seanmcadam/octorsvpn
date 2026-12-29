@@ -30,7 +30,6 @@ fn cert_writes_pem_pair_and_refuses_overwrite() {
         "{key_pem}"
     );
 
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(&key).unwrap().permissions().mode() & 0o777;

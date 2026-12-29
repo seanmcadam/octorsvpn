@@ -7,14 +7,32 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.3` (commit `279b30cac3677f851d6c2b69b4296db2bd688f91`)
+  to annotated tag `v1.0.0-draft.4` (commit
+  `3de88fed65be3946f6402a003af3ed556f84de8d`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.4`. Vector and registry
+  `introduced_in` labels remain `v1.0.0-draft.1`. The vector harness
+  claimed release is `v1.0.0-draft.4`.
+- Align M2 config to draft.4 `docs/CONFIG.md`: default API listeners
+  HTTP on `127.0.0.1:9100` and `[::1]:9100`; name uniqueness as the pin
+  states; pre-created TUN/TAP requires `device`; per-site scheduler
+  replaces the global block as a whole; `m` only with `n+m`; history
+  exactly one of `window` or `max_bytes` with default window `1h`.
+  Config tests load all 13 valid pin examples and reject all 24 invalid
+  pin examples.
+- `SIGHUP` reloads log settings (`level`, `format`, `ring_size`,
+  `subsystems`), API TLS certificate and key paths, and the API
+  allowlist. Binding those TLS and allowlist values waits for the O2
+  API listener. Other config changes need a restart. Reload is
+  Linux-only `SIGHUP`.
 - M2 config: `crates/config` loads pretty-printed JSON against the pinned
   `schema/config.schema.json`, applies `docs/CONFIG.md` defaults, and runs
   semantic address, prefix, and uniqueness checks. Unknown fields are
   `OVPN-E2002`. `bins/octorsvpncfg` adds `init`, `validate`, `fmt`, and
   `cert`. `octorsvpn check-config` uses the same loader. `octorsvpn run
-  [PATH]` loads config when a path is given; SIGHUP reloads `log.level`,
-  `log.format`, and `log.subsystems`. Certificate reload on hangup waits
-  for the API listener.
+  [PATH]` loads config when a path is given.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.2` (commit `7caf80aab26a87f0065397616cad6ebbd9621b39`)
   to annotated tag `v1.0.0-draft.3` (commit

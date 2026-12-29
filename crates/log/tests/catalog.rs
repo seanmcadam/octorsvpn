@@ -22,10 +22,10 @@ const WIRE_CODES: &[(&str, &str)] = &[
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.3");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.4");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "279b30cac3677f851d6c2b69b4296db2bd688f91"
+        "3de88fed65be3946f6402a003af3ed556f84de8d"
     );
 }
 
@@ -90,7 +90,7 @@ fn catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.3",
+  "protocol": "v1.0.0-draft.4",
   "append_only": true,
   "error_codes_mapping": { "codes": [] },
   "entries": [

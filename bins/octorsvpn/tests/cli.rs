@@ -239,7 +239,33 @@ fn run_exits_on_sigterm() {
         .spawn()
         .expect("spawn run");
 
-    thread::sleep(Duration::from_millis(200));
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let found = line.contains("OVPN-N1001");
+                    lines.push_str(&line);
+                    if found {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+    let lines = reader_thread.join().expect("stderr reader");
+    assert!(
+        lines.contains("OVPN-N1001"),
+        "daemon did not become ready:\n{lines}"
+    );
+
     let pid = child.id();
     let status = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
