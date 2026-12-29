@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.2");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.3");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "7caf80aab26a87f0065397616cad6ebbd9621b39"
+        "279b30cac3677f851d6c2b69b4296db2bd688f91"
     );
 }
 
@@ -32,8 +32,8 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}, decode pending",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.2");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.2");
+    assert_eq!(report.claim, "v1.0.0-draft.3");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.3");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
     assert_eq!(report.selected, 7);

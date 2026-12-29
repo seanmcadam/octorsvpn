@@ -13,6 +13,7 @@ pub mod vectors;
 
 pub use pin::{
     PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, PROTOCOL_SUBMODULE, check_protocol_pin,
-    check_protocol_pin_at, protocol_root, workspace_root,
+    check_protocol_pin_at, protocol_root, protocol_tags, workspace_root,
 };
+pub use semver::{check_release_label, parse_planned_for};
 pub use vectors::{CLAIMED_RELEASE, HarnessReport, REQUIRED_VECTORS, run_harness};

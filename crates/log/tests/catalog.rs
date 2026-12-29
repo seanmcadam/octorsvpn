@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 use octorsvpn_log::{
-    Catalog, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, catalog_at_software_tag, check_append_only,
-    check_protocol_pin, previous_software_tag,
+    Catalog, CatalogSeverity, Level, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG,
+    catalog_at_software_tag, check_append_only, check_protocol_pin, previous_software_tag,
 };
 
 const WIRE_CODES: &[(&str, &str)] = &[
@@ -22,10 +22,10 @@ const WIRE_CODES: &[(&str, &str)] = &[
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.2");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.3");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "7caf80aab26a87f0065397616cad6ebbd9621b39"
+        "279b30cac3677f851d6c2b69b4296db2bd688f91"
     );
 }
 
@@ -47,6 +47,74 @@ fn catalog_loads_every_pin_code() {
     assert!(catalog.get("OVPN-N1001").is_some());
     assert!(catalog.get("OVPN-E1003").is_some());
     assert!(catalog.get("OVPN-E9999").is_none());
+}
+
+#[test]
+fn panic_catalog_severity_is_crit_and_maps_to_syslog_crit() {
+    let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
+    let def = catalog.get("OVPN-E1003").expect("OVPN-E1003");
+    assert_eq!(def.severity, CatalogSeverity::Crit);
+    assert_eq!(def.severity.as_str(), "crit");
+    assert_eq!(def.severity.syslog_level(), Level::Crit);
+    assert_eq!(
+        catalog
+            .get("OVPN-E1001")
+            .expect("OVPN-E1001")
+            .severity
+            .syslog_level(),
+        Level::Err
+    );
+    assert_eq!(
+        catalog
+            .get("OVPN-W3001")
+            .expect("OVPN-W3001")
+            .severity
+            .syslog_level(),
+        Level::Warning
+    );
+    assert_eq!(
+        catalog
+            .get("OVPN-N1001")
+            .expect("OVPN-N1001")
+            .severity
+            .syslog_level(),
+        Level::Notice
+    );
+}
+
+#[test]
+fn catalog_rejects_bare_prerelease_introduced_in() {
+    let dir = std::env::temp_dir().join("octorsvpn-catalog-bare-label");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("messages.json");
+    std::fs::write(
+        &path,
+        r#"{
+  "protocol": "v1.0.0-draft.3",
+  "append_only": true,
+  "error_codes_mapping": { "codes": [] },
+  "entries": [
+    {
+      "code": "OVPN-N1001",
+      "name": "daemon-ready",
+      "severity": "notice",
+      "subsystem": "core",
+      "message": "daemon ready",
+      "context": [],
+      "introduced_in": "v1.0.0-draft",
+      "deprecated_in": "",
+      "description": "bare label"
+    }
+  ]
+}
+"#,
+    )
+    .unwrap();
+    let err = Catalog::load_from(&path).unwrap_err();
+    assert!(
+        err.contains("bare pre-release"),
+        "expected bare pre-release rejection, got {err}"
+    );
 }
 
 #[test]

@@ -12,7 +12,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.2`.
+annotated tag `v1.0.0-draft.3`.
 
 ## Build and test
 
