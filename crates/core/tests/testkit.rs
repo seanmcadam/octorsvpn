@@ -239,7 +239,7 @@ fn metrics_asserter_reads_snapshot_and_json() {
         3.0,
     );
     asserter.assert_json_eq(
-        "v0.3.0-dev",
+        "v0.4.0-dev",
         "octovpn_wire_decode_errors_total",
         &[("reason", "truncated")],
         3.0,
