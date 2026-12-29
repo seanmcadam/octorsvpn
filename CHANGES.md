@@ -18,6 +18,9 @@ tag, and a fresh Unreleased section stays at the top.
   capability is missing (`OVPN-E6001`). `octorsvpn run` uses the same
   preflight. Tests inject capability state so CI stays unprivileged;
   the real-capability TUN check is `#[ignore]` and skipped in CI.
+
+## v0.2.0 (M2) — 2026-12-29
+
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.3` (commit `279b30cac3677f851d6c2b69b4296db2bd688f91`)
   to annotated tag `v1.0.0-draft.4` (commit
