@@ -7,6 +7,14 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M5 test kit: `crates/core` injects a `Clock` trait (fake clock in
+  tests, `SystemClock` in production). The kit adds an in-memory path
+  pair with optional per-direction MTU, an impairment shim (loss, delay,
+  reorder, duplicate, seed), a metrics asserter over the registry
+  snapshot and its JSON encoding, and a family coverage helper that
+  records `ipv4` and `ipv6` and fails when either is missing. Unit tests
+  advance the fake clock and do not sleep.
+  `cargo test -p octorsvpn-core --test testkit`.
 - M4 wire codec: `crates/wire` encodes and decodes wire version 1 from
   the pinned `spec/octovpn-wire-v1.md` at `v1.0.0-draft.6`. Types the
   codec writes: Data, Ping, Pong, Close, MTUProbe, MTUProbeAck, Hello,

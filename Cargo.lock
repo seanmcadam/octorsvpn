@@ -645,6 +645,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "octorsvpn-core"
+version = "0.3.0"
+dependencies = [
+ "octorsvpn-metrics",
+ "octorsvpn-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "octorsvpn-log"
 version = "0.3.0"
 dependencies = [
