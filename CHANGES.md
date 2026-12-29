@@ -7,6 +7,14 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M2 config: `crates/config` loads pretty-printed JSON against the pinned
+  `schema/config.schema.json`, applies `docs/CONFIG.md` defaults, and runs
+  semantic address, prefix, and uniqueness checks. Unknown fields are
+  `OVPN-E2002`. `bins/octorsvpncfg` adds `init`, `validate`, `fmt`, and
+  `cert`. `octorsvpn check-config` uses the same loader. `octorsvpn run
+  [PATH]` loads config when a path is given; SIGHUP reloads `log.level`,
+  `log.format`, and `log.subsystems`. Certificate reload on hangup waits
+  for the API listener.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.2` (commit `7caf80aab26a87f0065397616cad6ebbd9621b39`)
   to annotated tag `v1.0.0-draft.3` (commit

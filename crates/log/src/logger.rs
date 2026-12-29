@@ -173,6 +173,11 @@ impl Logger {
         self.inner.state.lock().expect("log state lock").format = format;
     }
 
+    /// Replace per-subsystem overrides. Used when SIGHUP reloads config.
+    pub fn replace_subsystems(&self, subsystems: BTreeMap<String, Level>) {
+        self.inner.state.lock().expect("log state lock").subsystems = subsystems;
+    }
+
     /// Recent records, oldest first.
     pub fn ring(&self) -> Vec<Record> {
         self.inner

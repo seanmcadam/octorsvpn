@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Load JSON, apply defaults, and run semantic checks.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::addr::{IpPrefix, ListenAddr};
+use crate::duration::parse_duration;
+use crate::error::ConfigError;
+use crate::model::{
+    Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag, Log, Mtu,
+    PathConfig, PluginPlaceholder, Protect, Redundancy, Scheduler, Site, UnderlayKind,
+};
+use crate::schema::validate_schema;
+
+/// Load, default, and validate a config file.
+pub fn load_path(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
+    let path = path.as_ref();
+    let text = fs::read_to_string(path).map_err(|err| {
+        ConfigError::invalid(format!("read {}: {err}", path.display()))
+            .key(path.display().to_string())
+    })?;
+    load_str(&text)
+}
+
+/// Load, default, and validate a config document.
+pub fn load_str(text: &str) -> Result<Config, ConfigError> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|err| ConfigError::invalid(format!("JSON parse failed: {err}")))?;
+    load_value(&value)
+}
+
+/// Load, default, and validate a parsed JSON value.
+pub fn load_value(value: &Value) -> Result<Config, ConfigError> {
+    if !value.is_object() {
+        return Err(ConfigError::invalid("config root MUST be a JSON object"));
+    }
+    validate_schema(value)?;
+    let raw: RawConfig = serde_json::from_value(value.clone())
+        .map_err(|err| ConfigError::invalid(format!("config decode failed: {err}")))?;
+    let config = apply_defaults(raw)?;
+    semantic_checks(&config)?;
+    Ok(config)
+}
+
+/// Validate without returning the typed config.
+pub fn validate_path(path: impl AsRef<Path>) -> Result<(), ConfigError> {
+    load_path(path).map(|_| ())
+}
+
+/// Validate a document without returning the typed config.
+pub fn validate_str(text: &str) -> Result<(), ConfigError> {
+    load_str(text).map(|_| ())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConfig {
+    #[serde(default)]
+    sites: Vec<RawSite>,
+    #[serde(default)]
+    endpoints: Vec<RawEndpoint>,
+    scheduler: Option<RawScheduler>,
+    mtu: Option<RawMtu>,
+    frag: Option<RawFrag>,
+    log: Option<RawLog>,
+    api: Option<RawApi>,
+    protect: Option<RawProtect>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSite {
+    name: String,
+    id: Option<u32>,
+    #[serde(default)]
+    prefixes: Vec<String>,
+    #[serde(default)]
+    paths: Vec<RawPath>,
+    #[serde(default)]
+    endpoints: Vec<RawEndpoint>,
+    scheduler: Option<RawScheduler>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPath {
+    name: String,
+    underlay: Option<String>,
+    fallback: Option<String>,
+    listen: Option<String>,
+    remote: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEndpoint {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    addresses: Vec<String>,
+    device: Option<String>,
+    precreated: Option<bool>,
+    listen: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScheduler {
+    redundancy: Option<String>,
+    m: Option<u32>,
+    adaptive: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMtu {
+    max: Option<u32>,
+    probe_interval: Option<String>,
+    change_min_interval: Option<String>,
+    increase_hold: Option<String>,
+    floor_ipv6: Option<u32>,
+    floor_ipv4: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFrag {
+    reassembly_timeout: Option<String>,
+    reassembly_max_bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLog {
+    level: Option<String>,
+    format: Option<String>,
+    ring_size: Option<u64>,
+    subsystems: Option<std::collections::BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApi {
+    listeners: Option<Vec<RawListener>>,
+    allow: Option<Vec<String>>,
+    tls: Option<RawTls>,
+    history: Option<RawHistory>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawListener {
+    address: String,
+    tls: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTls {
+    cert_file: Option<String>,
+    key_file: Option<String>,
+    state_dir: Option<String>,
+    self_signed_hosts: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHistory {
+    interval: Option<String>,
+    window: Option<String>,
+    max_bytes: Option<u64>,
+    persist: Option<bool>,
+    disk_dir: Option<String>,
+    disk_max_bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProtect {
+    auth: Option<RawPlugin>,
+    crypto: Option<RawPlugin>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlugin {
+    enabled: Option<bool>,
+    scheme: Option<String>,
+}
+
+fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
+    let mut sites = Vec::new();
+    for (index, site) in raw.sites.into_iter().enumerate() {
+        sites.push(apply_site(index, site)?);
+    }
+    let mut endpoints = Vec::new();
+    for (index, endpoint) in raw.endpoints.into_iter().enumerate() {
+        endpoints.push(apply_endpoint(&format!("endpoints[{index}]"), endpoint)?);
+    }
+    Ok(Config {
+        sites,
+        endpoints,
+        scheduler: apply_scheduler("scheduler", raw.scheduler)?,
+        mtu: apply_mtu(raw.mtu)?,
+        frag: apply_frag(raw.frag)?,
+        log: apply_log(raw.log),
+        api: apply_api(raw.api)?,
+        protect: apply_protect(raw.protect),
+    })
+}
+
+fn apply_site(index: usize, raw: RawSite) -> Result<Site, ConfigError> {
+    let key = format!("sites[{index}]");
+    let mut prefixes = Vec::new();
+    for (pindex, prefix) in raw.prefixes.iter().enumerate() {
+        prefixes.push(IpPrefix::parse(
+            &format!("{key}.prefixes[{pindex}]"),
+            prefix,
+        )?);
+    }
+    let mut paths = Vec::new();
+    for (pindex, path) in raw.paths.into_iter().enumerate() {
+        paths.push(apply_path(&format!("{key}.paths[{pindex}]"), path)?);
+    }
+    let mut endpoints = Vec::new();
+    for (eindex, endpoint) in raw.endpoints.into_iter().enumerate() {
+        endpoints.push(apply_endpoint(
+            &format!("{key}.endpoints[{eindex}]"),
+            endpoint,
+        )?);
+    }
+    let scheduler = match raw.scheduler {
+        Some(scheduler) => Some(apply_scheduler(
+            &format!("{key}.scheduler"),
+            Some(scheduler),
+        )?),
+        None => None,
+    };
+    Ok(Site {
+        name: raw.name,
+        id: raw.id,
+        prefixes,
+        paths,
+        endpoints,
+        scheduler,
+    })
+}
+
+fn apply_path(key: &str, raw: RawPath) -> Result<PathConfig, ConfigError> {
+    let underlay = match raw.underlay.as_deref().unwrap_or("udp") {
+        "udp" => UnderlayKind::Udp,
+        "tcp" => UnderlayKind::Tcp,
+        other => {
+            return Err(
+                ConfigError::invalid(format!("underlay {other:?} is not allowed")).key(key),
+            );
+        }
+    };
+    let fallback = match raw.fallback.as_deref().unwrap_or("") {
+        "" => Fallback::None,
+        "tcp" => Fallback::Tcp,
+        other => {
+            return Err(
+                ConfigError::invalid(format!("fallback {other:?} is not allowed")).key(key),
+            );
+        }
+    };
+    let listen = match raw.listen {
+        Some(listen) => Some(ListenAddr::parse(&format!("{key}.listen"), &listen)?),
+        None => None,
+    };
+    let remote = ListenAddr::parse(&format!("{key}.remote"), &raw.remote)?;
+    Ok(PathConfig {
+        name: raw.name,
+        underlay,
+        fallback,
+        listen,
+        remote,
+    })
+}
+
+fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> {
+    let kind = match raw.kind.as_str() {
+        "loop" => EndpointKind::Loop,
+        "sink" => EndpointKind::Sink,
+        "generator" => EndpointKind::Generator,
+        "tun" => EndpointKind::Tun,
+        "tap" => EndpointKind::Tap,
+        "proxy" => EndpointKind::Proxy,
+        other => {
+            return Err(
+                ConfigError::invalid(format!("endpoint type {other:?} is not allowed")).key(key),
+            );
+        }
+    };
+    let mut addresses = Vec::new();
+    for (index, address) in raw.addresses.iter().enumerate() {
+        addresses.push(IpPrefix::parse(
+            &format!("{key}.addresses[{index}]"),
+            address,
+        )?);
+    }
+    let listen = match raw.listen {
+        Some(listen) => Some(ListenAddr::parse(&format!("{key}.listen"), &listen)?),
+        None => None,
+    };
+    Ok(Endpoint {
+        name: raw.name,
+        kind,
+        addresses,
+        device: raw.device.unwrap_or_default(),
+        precreated: raw.precreated.unwrap_or(false),
+        listen,
+    })
+}
+
+fn apply_scheduler(key: &str, raw: Option<RawScheduler>) -> Result<Scheduler, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(Scheduler::default());
+    };
+    let redundancy = match raw.redundancy.as_deref().unwrap_or("n") {
+        "n" => Redundancy::N,
+        "n+1" => Redundancy::NPlus1,
+        "n+m" => Redundancy::NPlusM,
+        other => {
+            return Err(
+                ConfigError::invalid(format!("redundancy {other:?} is not allowed")).key(key),
+            );
+        }
+    };
+    // If `m` is omitted, fill it from the redundancy mode. `n+m` requires `m`
+    // in the schema, so this path only fills `n` and `n+1`.
+    let m = match (raw.m, redundancy) {
+        (Some(m), _) => m,
+        (None, Redundancy::N) => 0,
+        (None, Redundancy::NPlus1) => 1,
+        (None, Redundancy::NPlusM) => {
+            return Err(ConfigError::invalid("redundancy n+m requires m").key(format!("{key}.m")));
+        }
+    };
+    Ok(Scheduler {
+        redundancy,
+        m,
+        adaptive: raw.adaptive.unwrap_or(true),
+    })
+}
+
+fn apply_mtu(raw: Option<RawMtu>) -> Result<Mtu, ConfigError> {
+    let defaults = Mtu::default();
+    let Some(raw) = raw else {
+        return Ok(defaults);
+    };
+    Ok(Mtu {
+        max: raw.max.unwrap_or(defaults.max),
+        probe_interval: parse_optional_duration(
+            "mtu.probe_interval",
+            raw.probe_interval.as_deref(),
+            defaults.probe_interval,
+        )?,
+        change_min_interval: parse_optional_duration(
+            "mtu.change_min_interval",
+            raw.change_min_interval.as_deref(),
+            defaults.change_min_interval,
+        )?,
+        increase_hold: parse_optional_duration(
+            "mtu.increase_hold",
+            raw.increase_hold.as_deref(),
+            defaults.increase_hold,
+        )?,
+        floor_ipv6: raw.floor_ipv6.unwrap_or(defaults.floor_ipv6),
+        floor_ipv4: raw.floor_ipv4.unwrap_or(defaults.floor_ipv4),
+    })
+}
+
+fn apply_frag(raw: Option<RawFrag>) -> Result<Frag, ConfigError> {
+    let defaults = Frag::default();
+    let Some(raw) = raw else {
+        return Ok(defaults);
+    };
+    Ok(Frag {
+        reassembly_timeout: parse_optional_duration(
+            "frag.reassembly_timeout",
+            raw.reassembly_timeout.as_deref(),
+            defaults.reassembly_timeout,
+        )?,
+        reassembly_max_bytes: raw
+            .reassembly_max_bytes
+            .unwrap_or(defaults.reassembly_max_bytes),
+    })
+}
+
+fn apply_log(raw: Option<RawLog>) -> Log {
+    let defaults = Log::default();
+    let Some(raw) = raw else {
+        return defaults;
+    };
+    Log {
+        level: raw.level.unwrap_or(defaults.level),
+        format: raw.format.unwrap_or(defaults.format),
+        ring_size: raw.ring_size.unwrap_or(defaults.ring_size),
+        subsystems: raw.subsystems.unwrap_or(defaults.subsystems),
+    }
+}
+
+fn apply_api(raw: Option<RawApi>) -> Result<Api, ConfigError> {
+    let defaults = Api::default();
+    let Some(raw) = raw else {
+        return Ok(defaults);
+    };
+    let listeners = match raw.listeners {
+        Some(listeners) => {
+            let mut out = Vec::new();
+            for (index, listener) in listeners.into_iter().enumerate() {
+                out.push(ApiListener {
+                    address: ListenAddr::parse(
+                        &format!("api.listeners[{index}].address"),
+                        &listener.address,
+                    )?,
+                    tls: listener.tls.unwrap_or(false),
+                });
+            }
+            out
+        }
+        None => defaults.listeners,
+    };
+    let allow = match raw.allow {
+        Some(allow) => {
+            let mut out = Vec::new();
+            for (index, prefix) in allow.iter().enumerate() {
+                out.push(IpPrefix::parse(&format!("api.allow[{index}]"), prefix)?);
+            }
+            out
+        }
+        None => defaults.allow,
+    };
+    Ok(Api {
+        listeners,
+        allow,
+        tls: apply_tls(raw.tls),
+        history: apply_history(raw.history)?,
+    })
+}
+
+fn apply_tls(raw: Option<RawTls>) -> ApiTls {
+    let defaults = ApiTls::default();
+    let Some(raw) = raw else {
+        return defaults;
+    };
+    ApiTls {
+        cert_file: raw.cert_file.unwrap_or(defaults.cert_file),
+        key_file: raw.key_file.unwrap_or(defaults.key_file),
+        state_dir: raw.state_dir.unwrap_or(defaults.state_dir),
+        self_signed_hosts: raw.self_signed_hosts.unwrap_or(defaults.self_signed_hosts),
+    }
+}
+
+fn apply_history(raw: Option<RawHistory>) -> Result<ApiHistory, ConfigError> {
+    let defaults = ApiHistory::default();
+    let Some(raw) = raw else {
+        return Ok(defaults);
+    };
+    Ok(ApiHistory {
+        interval: parse_optional_duration(
+            "api.history.interval",
+            raw.interval.as_deref(),
+            defaults.interval,
+        )?,
+        window: parse_optional_duration(
+            "api.history.window",
+            raw.window.as_deref(),
+            defaults.window,
+        )?,
+        max_bytes: raw.max_bytes.unwrap_or(defaults.max_bytes),
+        persist: raw.persist.unwrap_or(defaults.persist),
+        disk_dir: raw.disk_dir.unwrap_or(defaults.disk_dir),
+        disk_max_bytes: raw.disk_max_bytes.unwrap_or(defaults.disk_max_bytes),
+    })
+}
+
+fn apply_protect(raw: Option<RawProtect>) -> Protect {
+    let defaults = Protect::default();
+    let Some(raw) = raw else {
+        return defaults;
+    };
+    Protect {
+        auth: apply_plugin(raw.auth, defaults.auth),
+        crypto: apply_plugin(raw.crypto, defaults.crypto),
+    }
+}
+
+fn apply_plugin(raw: Option<RawPlugin>, defaults: PluginPlaceholder) -> PluginPlaceholder {
+    let Some(raw) = raw else {
+        return defaults;
+    };
+    PluginPlaceholder {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        scheme: raw.scheme.unwrap_or(defaults.scheme),
+    }
+}
+
+fn parse_optional_duration(
+    key: &str,
+    value: Option<&str>,
+    default: std::time::Duration,
+) -> Result<std::time::Duration, ConfigError> {
+    match value {
+        Some(value) => parse_duration(key, value),
+        None => Ok(default),
+    }
+}
+
+fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
+    unique_names("sites", config.sites.iter().map(|site| site.name.as_str()))?;
+    unique_names(
+        "endpoints",
+        config
+            .endpoints
+            .iter()
+            .map(|endpoint| endpoint.name.as_str()),
+    )?;
+    for (index, site) in config.sites.iter().enumerate() {
+        unique_names(
+            &format!("sites[{index}].paths"),
+            site.paths.iter().map(|path| path.name.as_str()),
+        )?;
+        unique_names(
+            &format!("sites[{index}].endpoints"),
+            site.endpoints.iter().map(|endpoint| endpoint.name.as_str()),
+        )?;
+        check_scheduler(
+            &format!("sites[{index}].scheduler"),
+            site.scheduler.as_ref(),
+        )?;
+        for (pindex, path) in site.paths.iter().enumerate() {
+            if path.underlay == UnderlayKind::Tcp && path.fallback == Fallback::Tcp {
+                return Err(ConfigError::invalid(
+                    "fallback tcp is only valid when underlay is udp",
+                )
+                .key(format!("sites[{index}].paths[{pindex}].fallback")));
+            }
+        }
+    }
+    check_scheduler("scheduler", Some(&config.scheduler))?;
+    if config.api.tls.cert_file.is_empty() != config.api.tls.key_file.is_empty() {
+        return Err(ConfigError::tls_mismatch(
+            &config.api.tls.cert_file,
+            &config.api.tls.key_file,
+        ));
+    }
+    Ok(())
+}
+
+fn check_scheduler(key: &str, scheduler: Option<&Scheduler>) -> Result<(), ConfigError> {
+    let Some(scheduler) = scheduler else {
+        return Ok(());
+    };
+    let ok = match scheduler.redundancy {
+        Redundancy::N => scheduler.m == 0,
+        Redundancy::NPlus1 => scheduler.m == 1,
+        Redundancy::NPlusM => scheduler.m >= 2,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(ConfigError::invalid(format!(
+            "redundancy {} is incompatible with m {}",
+            scheduler.redundancy.as_str(),
+            scheduler.m
+        ))
+        .key(key))
+    }
+}
+
+fn unique_names<'a>(key: &str, names: impl Iterator<Item = &'a str>) -> Result<(), ConfigError> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name.to_string()) {
+            return Err(
+                ConfigError::invalid(format!("duplicate name {name:?}")).key(key.to_string())
+            );
+        }
+    }
+    Ok(())
+}

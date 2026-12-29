@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+use std::fs;
+
+use octorsvpn_config::{config_examples_dir, format_json, init_document, load_str};
+
+#[test]
+fn init_document_is_pretty_empty_object() {
+    let text = init_document();
+    assert_eq!(text, "{\n}\n");
+    load_str(&text).expect("init document loads");
+}
+
+#[test]
+fn fmt_is_idempotent_on_pin_examples() {
+    let dir = config_examples_dir();
+    for entry in fs::read_dir(&dir).expect("read examples") {
+        let path = entry.expect("example entry").path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let original = fs::read_to_string(&path).expect("read example");
+        let once = format_json(&original).unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert!(once.ends_with('\n'), "{name} missing trailing newline");
+        assert!(
+            once.contains("\n  ") || once == "{\n}\n" || !once.contains('\n'),
+            "{name} is not 2-space indented:\n{once}"
+        );
+        let twice = format_json(&once).expect("second fmt");
+        assert_eq!(once, twice, "{name} fmt is not idempotent");
+    }
+}
+
+#[test]
+fn fmt_uses_two_space_indent() {
+    let formatted = format_json(r#"{"endpoints":[{"name":"loop0","type":"loop"}]}"#).unwrap();
+    assert_eq!(
+        formatted,
+        "{\n  \"endpoints\": [\n    {\n      \"name\": \"loop0\",\n      \"type\": \"loop\"\n    }\n  ]\n}\n"
+    );
+}

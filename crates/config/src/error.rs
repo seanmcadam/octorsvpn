@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Catalog-coded configuration errors.
+
+use std::fmt;
+
+/// One configuration failure. `code` is an `OVPN-` catalog string.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigError {
+    pub code: &'static str,
+    pub reason: String,
+    pub key: Option<String>,
+    pub value: Option<String>,
+    pub family: Option<String>,
+}
+
+impl ConfigError {
+    pub fn new(code: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            code,
+            reason: reason.into(),
+            key: None,
+            value: None,
+            family: None,
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    pub fn family(mut self, family: impl Into<String>) -> Self {
+        self.family = Some(family.into());
+        self
+    }
+
+    pub fn invalid(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2001", reason)
+    }
+
+    pub fn unknown_field(key: impl Into<String>) -> Self {
+        let key = key.into();
+        Self::new("OVPN-E2002", format!("unknown field {key}")).key(key)
+    }
+
+    pub fn history_window_and_cap(window: impl Into<String>, max_bytes: u64) -> Self {
+        Self::new("OVPN-E2003", "history window and memory cap both set")
+            .key("api.history")
+            .value(format!("window={} max_bytes={max_bytes}", window.into()))
+    }
+
+    pub fn invalid_address(
+        key: impl Into<String>,
+        value: impl Into<String>,
+        family: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::new("OVPN-E2004", reason)
+            .key(key)
+            .value(value)
+            .family(family)
+    }
+
+    pub fn tls_mismatch(cert_file: &str, key_file: &str) -> Self {
+        Self::new(
+            "OVPN-E2005",
+            "TLS cert and key must both be set or both empty",
+        )
+        .key("api.tls")
+        .value(format!("cert_file={cert_file} key_file={key_file}"))
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.code, catalog_message(self.code))?;
+        write!(f, " reason={:?}", self.reason)?;
+        if let Some(key) = &self.key {
+            write!(f, " key={key}")?;
+        }
+        if let Some(value) = &self.value {
+            write!(f, " value={value}")?;
+        }
+        if let Some(family) = &self.family {
+            write!(f, " family={family}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+fn catalog_message(code: &str) -> &'static str {
+    match code {
+        "OVPN-E2001" => "invalid config",
+        "OVPN-E2002" => "unknown config field",
+        "OVPN-E2003" => "history window and memory cap both set",
+        "OVPN-E2004" => "invalid address or prefix",
+        "OVPN-E2005" => "TLS cert and key must both be set or both empty",
+        _ => "invalid config",
+    }
+}

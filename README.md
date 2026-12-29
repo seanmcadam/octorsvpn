@@ -3,9 +3,8 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-M1 is complete and tagged `v0.1.0`: message catalog, logging, software
-version, and the `octorsvpn` CLI and daemon skeleton. The development
-plan is in
+M1 is complete and tagged `v0.1.0`. M2 adds JSON config load, schema
+validation, and the `octorsvpncfg` tool. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -39,14 +38,21 @@ and `octovpn_metrics_series`.
 `cargo test -p octorsvpn-log` loads `registry/messages.json` and checks
 log records for level, code, msg, subsystem, and version.
 
+`cargo test -p octorsvpn-config` loads every pin `valid-*.json` example,
+rejects every `invalid-*.json` example, and checks that `fmt` is
+idempotent. IPv4 and IPv6 address fixtures both run.
+
 ```bash
 cargo run -p octorsvpn -- version
 cargo run -p octorsvpn -- help
+cargo run -p octorsvpncfg -- validate third_party/octovpn-protocol/schema/examples/valid-minimal.json
+cargo run -p octorsvpn -- check-config third_party/octovpn-protocol/schema/examples/valid-minimal.json
 ```
 
 `octorsvpn version` prints `git describe --tags --dirty`, or `v0.1.0-dev`
-when no software tag is available. `check-config` and `check-privileges`
-are stubs until M2 and M3.
+when no software tag is available. `check-config` loads and validates a
+config file. `check-privileges` is a stub until M3. Config files are
+pretty-printed JSON with a 2-space indent.
 
 Release notes accumulate in [`CHANGES.md`](CHANGES.md). Logo art is in
 [`art/`](art/).
