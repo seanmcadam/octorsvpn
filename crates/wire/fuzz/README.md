@@ -5,7 +5,7 @@
 ```bash
 rustup toolchain install nightly
 cargo install cargo-fuzz
-cargo +nightly fuzz run decode_frame -- -max_total_time=30
+cargo +nightly fuzz run decode_frame --fuzz-dir crates/wire/fuzz -- -max_total_time=30
 ```
 
 Seed corpus: `corpus/decode_frame/` holds every pin `.hex` file as raw

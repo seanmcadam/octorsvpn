@@ -26,8 +26,8 @@ pub use fmt::{format_json, format_value, init_document};
 pub use load::{load_path, load_str, load_value, validate_path, validate_str};
 pub use model::{
     Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag,
-    HangupReload, Log, Mtu, PathConfig, PluginPlaceholder, Protect, Redundancy, Scheduler, Site,
-    UnderlayKind,
+    HangupReload, Log, Mtu, PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy,
+    RouteTable, Scheduler, Site, UnderlayKind,
 };
 pub use pin::{
     PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, check_protocol_pin, check_protocol_pin_at,

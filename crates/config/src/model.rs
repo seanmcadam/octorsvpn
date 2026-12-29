@@ -24,7 +24,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub name: String,
-    pub id: Option<u32>,
+    /// Unsigned 32-bit site id. `0` is reserved. Unique across sites.
+    pub id: u32,
     pub prefixes: Vec<IpPrefix>,
     pub paths: Vec<PathConfig>,
     pub endpoints: Vec<Endpoint>,
@@ -32,14 +33,31 @@ pub struct Site {
     pub scheduler: Option<Scheduler>,
 }
 
+/// Path role. `server` binds `listen` and accepts only. `client` dials `remote`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PathRole {
+    Server,
+    Client,
+}
+
+impl PathRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Client => "client",
+        }
+    }
+}
+
 /// One underlay connection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PathConfig {
     pub name: String,
+    pub role: PathRole,
     pub underlay: UnderlayKind,
     pub fallback: Fallback,
     pub listen: Option<ListenAddr>,
-    pub remote: ListenAddr,
+    pub remote: Option<ListenAddr>,
 }
 
 /// Underlay protocol. QUIC is rejected by the schema.
@@ -83,6 +101,30 @@ pub struct Endpoint {
     pub device: String,
     pub precreated: bool,
     pub listen: Option<ListenAddr>,
+    /// TUN routing table. Default `main`. TAP and other types leave this unset.
+    pub route_table: Option<RouteTable>,
+}
+
+/// Linux routing table name or number used when a TUN installs site prefixes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RouteTable {
+    Name(String),
+    Id(u32),
+}
+
+impl Default for RouteTable {
+    fn default() -> Self {
+        Self::Name("main".to_string())
+    }
+}
+
+impl RouteTable {
+    pub fn as_display(&self) -> String {
+        match self {
+            Self::Name(name) => name.clone(),
+            Self::Id(id) => id.to_string(),
+        }
+    }
 }
 
 /// Endpoint type from the schema enum.
@@ -115,6 +157,16 @@ pub struct Scheduler {
     pub redundancy: Redundancy,
     pub m: u32,
     pub adaptive: bool,
+}
+
+impl Scheduler {
+    /// Normative adaptive defaults from `docs/CONFIG.md`. The matching
+    /// config keys are reserved and rejected in this Draft.
+    pub const DEMOTE_LOSS_RATIO: f64 = 0.05;
+    pub const RECOVER_LOSS_RATIO: f64 = 0.02;
+    pub const ADAPT_HOLD: Duration = Duration::from_secs(30);
+    pub const RANK_HYSTERESIS: Duration = Duration::from_millis(5);
+    pub const TARGET_LOSS_RATIO: f64 = 0.01;
 }
 
 /// `n`, `n+1`, or `n+m`.
