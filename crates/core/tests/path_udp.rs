@@ -196,7 +196,7 @@ fn path_udp_delivers_one_frame_each_family() {
             f64::from(pair.server_udp.link_mtu()),
         );
         metrics.assert_json_eq(
-            "v0.5.0-dev",
+            "v0.6.0-dev",
             "path_link_mtu_bytes",
             &[("path", "wan-client"), ("family", fam)],
             f64::from(pair.client_udp.link_mtu()),
