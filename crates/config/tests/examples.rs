@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.5");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.6");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "867ab36344e9787103c2642ba567883d3ea14bdc"
+        "0ef8cfa1600458ad924357809896d4af26a49c23"
     );
 }
 
@@ -77,12 +77,12 @@ fn every_invalid_pin_example_fails_with_named_code() {
     }
     names.sort();
     assert_eq!(
-        rejected, 36,
-        "expected thirty-six invalid pin examples: {names:?}"
+        rejected, 37,
+        "expected thirty-seven invalid pin examples: {names:?}"
     );
     assert_eq!(
         codes.len(),
-        36,
+        37,
         "config-invalid-codes.json MUST name every invalid fixture"
     );
 }

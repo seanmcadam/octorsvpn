@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.5");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.6");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "867ab36344e9787103c2642ba567883d3ea14bdc"
+        "0ef8cfa1600458ad924357809896d4af26a49c23"
     );
 }
 
@@ -32,11 +32,11 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}, decode pending",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.5");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.5");
+    assert_eq!(report.claim, "v1.0.0-draft.6");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.6");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.selected, 7);
+    assert_eq!(report.selected, 33);
     for name in REQUIRED_VECTORS {
         assert!(
             report
@@ -49,17 +49,18 @@ fn vector_manifest_selects_claimed_release() {
 }
 
 #[test]
-fn claim_draft1_still_selects_current_corpus() {
+fn claim_draft1_selects_original_vectors() {
     let report = run_harness("v1.0.0-draft.1").unwrap_or_else(|err| panic!("{err}"));
     eprintln!(
-        "vector harness: claim {}, selected {}",
-        report.claim, report.selected
+        "vector harness: claim {}, selected {}, skipped {}",
+        report.claim, report.selected, report.skipped
     );
     assert_eq!(report.selected, 7);
+    assert_eq!(report.skipped, 26);
 }
 
 #[test]
 fn claim_stable_v1_selects_current_corpus() {
     let report = run_harness("v1.0.0").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 7);
+    assert_eq!(report.selected, 33);
 }
