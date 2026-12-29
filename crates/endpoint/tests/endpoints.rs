@@ -12,8 +12,8 @@ use octorsvpn_core::{
     MetricsAsserter,
 };
 use octorsvpn_endpoint::{
-    Endpoint, Family, Generator, GeneratorParams, Loop, Sink, classify, open_config_endpoints,
-    swap_addresses,
+    Endpoint, Family, Generator, GeneratorFamily, GeneratorSettings, Loop, Sink, classify,
+    open_config_endpoints, swap_addresses,
 };
 use octorsvpn_metrics::Registry;
 
@@ -31,10 +31,15 @@ fn sample_packet(family: Family) -> Vec<u8> {
     let mut generator = Generator::new(
         "g",
         1500,
-        GeneratorParams {
-            interval: Duration::ZERO,
-            packet_size: 64,
-            families: vec![family],
+        GeneratorSettings {
+            packet_size: 128,
+            rate_pps: 100,
+            family: match family {
+                Family::Ipv4 => GeneratorFamily::Ipv4,
+                Family::Ipv6 => GeneratorFamily::Ipv6,
+            },
+            count: 0,
+            addresses: Vec::new(),
         },
         clock,
         &registry,
@@ -129,10 +134,12 @@ fn generator_emits_both_families_on_fake_clock() {
     let mut generator = Generator::new(
         "gen0",
         1500,
-        GeneratorParams {
-            interval: Duration::from_millis(10),
-            packet_size: 64,
-            families: Family::ALL.to_vec(),
+        GeneratorSettings {
+            packet_size: 128,
+            rate_pps: 100,
+            family: GeneratorFamily::Both,
+            count: 0,
+            addresses: Vec::new(),
         },
         Arc::clone(&clock) as Arc<_>,
         &registry,
@@ -140,16 +147,16 @@ fn generator_emits_both_families_on_fake_clock() {
     .expect("generator");
 
     let first_v4 = generator.read_packet().expect("ipv4");
-    let first_v6 = generator.read_packet().expect("ipv6");
     assert_eq!(classify(&first_v4), Some(Family::Ipv4));
-    assert_eq!(classify(&first_v6), Some(Family::Ipv6));
     assert!(generator.read_packet().is_none());
 
     clock.advance(Duration::from_millis(10));
+    let first_v6 = generator.read_packet().expect("ipv6");
+    assert_eq!(classify(&first_v6), Some(Family::Ipv6));
+
+    clock.advance(Duration::from_millis(10));
     let second_v4 = generator.read_packet().expect("ipv4 again");
-    let second_v6 = generator.read_packet().expect("ipv6 again");
     assert_eq!(classify(&second_v4), Some(Family::Ipv4));
-    assert_eq!(classify(&second_v6), Some(Family::Ipv6));
 
     let metrics = MetricsAsserter::new(&registry);
     metrics.assert_eq(
@@ -160,7 +167,7 @@ fn generator_emits_both_families_on_fake_clock() {
     metrics.assert_eq(
         "gen_sent_total",
         &[("endpoint", "gen0"), ("family", "ipv6")],
-        2.0,
+        1.0,
     );
     metrics.assert_eq(
         "endpoint_packets_read_total",
@@ -186,10 +193,15 @@ fn generator_loop_generator_reports_rtt() {
         let mut generator = Generator::new(
             "gen0",
             1500,
-            GeneratorParams {
-                interval: Duration::from_secs(1),
-                packet_size: 64,
-                families: vec![family],
+            GeneratorSettings {
+                packet_size: 128,
+                rate_pps: 1,
+                family: match family {
+                    Family::Ipv4 => GeneratorFamily::Ipv4,
+                    Family::Ipv6 => GeneratorFamily::Ipv6,
+                },
+                count: 0,
+                addresses: Vec::new(),
             },
             Arc::clone(&clock) as Arc<_>,
             &registry,
@@ -224,16 +236,19 @@ fn generator_counts_out_of_order_replies() {
     let mut generator = Generator::new(
         "gen0",
         1500,
-        GeneratorParams {
-            interval: Duration::ZERO,
-            packet_size: 64,
-            families: vec![Family::Ipv4],
+        GeneratorSettings {
+            packet_size: 128,
+            rate_pps: 100,
+            family: GeneratorFamily::Ipv4,
+            count: 0,
+            addresses: Vec::new(),
         },
         Arc::clone(&clock) as Arc<_>,
         &registry,
     )
     .expect("generator");
     let first = generator.read_packet().expect("first");
+    clock.advance(Duration::from_millis(10));
     let second = generator.read_packet().expect("second");
     generator.write_packet(&second).expect("second first");
     generator.write_packet(&first).expect("first late");
@@ -256,10 +271,12 @@ fn memory_path_carries_generator_to_loop() {
     let mut generator = Generator::new(
         "gen0",
         1500,
-        GeneratorParams {
-            interval: Duration::from_secs(1),
-            packet_size: 64,
-            families: vec![Family::Ipv4],
+        GeneratorSettings {
+            packet_size: 128,
+            rate_pps: 1,
+            family: GeneratorFamily::Ipv4,
+            count: 0,
+            addresses: Vec::new(),
         },
         gen_clock,
         &registry,
@@ -300,10 +317,12 @@ fn impairment_delay_holds_generator_packet_until_clock_advances() {
     let mut generator = Generator::new(
         "gen0",
         1500,
-        GeneratorParams {
-            interval: Duration::from_secs(1),
-            packet_size: 64,
-            families: vec![Family::Ipv4],
+        GeneratorSettings {
+            packet_size: 128,
+            rate_pps: 1,
+            family: GeneratorFamily::Ipv4,
+            count: 0,
+            addresses: Vec::new(),
         },
         Arc::new(clock.clone()),
         &registry,

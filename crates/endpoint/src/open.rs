@@ -30,7 +30,7 @@ pub fn open_config_endpoints(
     clock: Arc<dyn Clock>,
     registry: &Registry,
 ) -> Result<Vec<OpenedEndpoint>, String> {
-    let mtu = u16::try_from(config.mtu.max).unwrap_or(u16::MAX);
+    let mtu = crate::DEFAULT_MTU;
     let mut opened = Vec::new();
     for endpoint in config_endpoints(config) {
         if let Some(live) = open_one(endpoint, mtu, Arc::clone(&clock), registry)? {
@@ -57,13 +57,23 @@ fn open_one(
     let live: Box<dyn Endpoint> = match endpoint.kind {
         EndpointKind::Loop => Box::new(Loop::new(&endpoint.name, mtu, clock, registry)?),
         EndpointKind::Sink => Box::new(Sink::new(&endpoint.name, mtu, clock, registry)?),
-        EndpointKind::Generator => Box::new(Generator::new(
-            &endpoint.name,
-            mtu,
-            crate::GeneratorParams::default(),
-            clock,
-            registry,
-        )?),
+        EndpointKind::Generator => {
+            let settings = crate::GeneratorSettings {
+                addresses: endpoint
+                    .addresses
+                    .iter()
+                    .map(|prefix| prefix.addr)
+                    .collect(),
+                ..crate::GeneratorSettings::default()
+            };
+            Box::new(Generator::new(
+                &endpoint.name,
+                mtu,
+                settings,
+                clock,
+                registry,
+            )?)
+        }
         EndpointKind::Tun | EndpointKind::Tap | EndpointKind::Proxy => return Ok(None),
     };
     Ok(Some(OpenedEndpoint {

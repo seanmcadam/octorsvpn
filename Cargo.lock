@@ -662,6 +662,7 @@ dependencies = [
  "octorsvpn-config",
  "octorsvpn-core",
  "octorsvpn-metrics",
+ "serde_json",
 ]
 
 [[package]]

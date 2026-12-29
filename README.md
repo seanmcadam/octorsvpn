@@ -18,8 +18,10 @@ target `dev`.
 
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
-consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.6`.
+consumed as a git submodule at `third_party/octovpn-protocol`. This
+branch checks out commit `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd`
+(`v1.0.0-draft.7`) so the inner packet vectors can run. The workspace
+pin constants stay at `v1.0.0-draft.6` until the re-pin PR lands.
 
 ## Build and test
 
@@ -48,7 +50,10 @@ and `ipv6`.
 
 `cargo test -p octorsvpn-endpoint` checks loop bounce, sink discard,
 and generator emit and reply scoring. Inner IPv4 and IPv6 packets
-both run. Assertions use the metrics snapshot.
+both run. The pin inner vectors `generator-ipv4`, `generator-ipv6`,
+`loop-bounce-ipv4`, and `loop-bounce-ipv6` must pass. Assertions use
+the metrics snapshot. Inner packet rules are the protocol
+`docs/ENDPOINTS.md`.
 
 Fuzzing needs nightly and stays out of required CI:
 

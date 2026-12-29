@@ -15,3 +15,4 @@ octorsvpn-metrics = { path = "../metrics" }
 
 [dev-dependencies]
 octorsvpn-core = { path = "../core" }
+serde_json = "1"

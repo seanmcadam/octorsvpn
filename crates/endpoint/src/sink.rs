@@ -10,7 +10,7 @@ use octorsvpn_metrics::{Counter, Registry};
 
 use crate::defaults::DEFAULT_MTU;
 use crate::metrics::{EndpointMetrics, NAME_SINK_DISCARDED, endpoint_only};
-use crate::packet::classify;
+use crate::packet::{classify, parse_generator_packet};
 use crate::{Endpoint, EndpointError};
 
 /// Sink that discards every written packet.
@@ -90,6 +90,10 @@ impl Endpoint for Sink {
             self.metrics.discards.inc();
             return Err(EndpointError::NotIp);
         };
+        if let Err(err) = parse_generator_packet(packet) {
+            self.metrics.discards.inc();
+            return Err(err);
+        }
         self.metrics
             .written
             .observe(self.clock.as_ref(), family, packet.len())

@@ -8,17 +8,23 @@ tag, and a fresh Unreleased section stays at the top.
 ## Unreleased
 
 - M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
-  trait and the three M6 types. Loop swaps inner IPv4 and IPv6
-  addresses and counts `loop_bounced_total`. Sink discards and counts
-  `sink_discarded_total`. Generator emits sequenced, timestamped inner
-  packets of both families and records `gen_sent_total`,
-  `gen_received_total`, `gen_out_of_order_total`, and `gen_rtt_seconds`.
-  Endpoint series `endpoint_*` are registered per name and family.
-  Generator packet size, interval, and family stay out of the config
-  file; local defaults are in `docs/ENDPOINTS.md`. `octorsvpn run`
-  starts those endpoints from config. `octorsvpn-peer --mode
-  loop|sink|generator` runs the same types. LoopProbe and LoopReply
-  stay unsent (OQ-20). `cargo test -p octorsvpn-endpoint`.
+  trait and the three M6 types. Inner packets follow the pinned
+  protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner
+  source and destination, recomputes the IPv4 header checksum, and
+  leaves every other byte unchanged. Sink parses and validates the
+  20-byte `OVG1` generator header and discards the packet. Generator
+  emits that header (sequence from 1, sender monotonic `send_ts_us`)
+  with zero padding. Settings are `packet_size` 128, `rate_pps` 100,
+  `family` `both` (alternating IPv4 then IPv6 on one sequence), and
+  `count` 0. Endpoint MTU is 1500. Inner vectors `generator-ipv4`,
+  `generator-ipv6`, `loop-bounce-ipv4`, and `loop-bounce-ipv6` pass.
+  `octorsvpn run` starts those endpoints from config. `octorsvpn-peer
+  --mode loop|sink|generator` runs the same types. LoopProbe and
+  LoopReply stay unsent (OQ-20). `cargo test -p octorsvpn-endpoint`.
+  The protocol submodule on this branch is commit
+  `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd` so those vectors can run.
+  The re-pin PR owns `crates/wire`, metrics renames, and the config
+  crate.
 
 ## v0.5.0 (M5) — 2026-12-29
 

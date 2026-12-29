@@ -7,8 +7,9 @@
 //! crate is synchronous: binaries own Tokio. LoopProbe and LoopReply stay
 //! unsent on this pin (OQ-20).
 //!
-//! Generator packet size, interval, and payload family are local defaults
-//! documented in `docs/ENDPOINTS.md`. They are not config keys.
+//! Inner packet rules are the pinned protocol `docs/ENDPOINTS.md`.
+//! Generator settings use a local struct until the config crate exposes
+//! the typed keys from the re-pin.
 
 #![forbid(unsafe_code)]
 
@@ -22,13 +23,17 @@ mod sink;
 mod stats;
 
 pub use defaults::{
-    DEFAULT_BANDWIDTH_WINDOW, DEFAULT_GENERATOR_INTERVAL, DEFAULT_GENERATOR_PACKET_SIZE,
-    DEFAULT_MTU, GEN_DST_IPV4, GEN_DST_IPV6, GEN_SRC_IPV4, GEN_SRC_IPV6,
+    DEFAULT_BANDWIDTH_WINDOW, DEFAULT_GENERATOR_COUNT, DEFAULT_GENERATOR_PACKET_SIZE,
+    DEFAULT_GENERATOR_RATE_PPS, DEFAULT_MTU, GEN_DST_IPV4, GEN_DST_IPV6, GEN_HEADER_LEN, GEN_MAGIC,
+    GEN_SRC_IPV4, GEN_SRC_IPV6,
 };
-pub use generate::{Generator, GeneratorParams};
+pub use generate::{Generator, GeneratorFamily, GeneratorParams, GeneratorSettings};
 pub use r#loop::Loop;
 pub use open::{OpenedEndpoint, open_config_endpoints};
-pub use packet::{Family, classify, swap_addresses};
+pub use packet::{
+    Family, GeneratorHeader, PacketAddrs, build_generator_packet, classify, parse_generator_packet,
+    swap_addresses,
+};
 pub use sink::Sink;
 
 use octorsvpn_config::EndpointKind;
@@ -42,6 +47,12 @@ pub enum EndpointError {
     NotIp,
     /// Packet is shorter than the generator payload layout.
     Truncated,
+    /// Packet is not a generator measurement packet.
+    NotGenerator,
+    /// Generator padding is not zero.
+    BadPadding,
+    /// Reply addresses are not the swapped generator pair.
+    NotReply,
     /// MTU is below the IPv4 floor of 576.
     MtuTooSmall { mtu: u16 },
 }
