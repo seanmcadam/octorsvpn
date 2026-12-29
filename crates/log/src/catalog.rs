@@ -177,7 +177,39 @@ impl Catalog {
                 ));
             }
         }
+        catalog.check_catalog_number_uniqueness()?;
         Ok(catalog)
+    }
+
+    /// Codes introduced after `v1.0.0-draft.7` MUST use a four-digit number
+    /// unused by any other catalog code. Collisions published through
+    /// draft.7 stay, because a code is never renumbered.
+    fn check_catalog_number_uniqueness(&self) -> Result<(), String> {
+        let mut owners: BTreeMap<&str, Vec<&MessageDef>> = BTreeMap::new();
+        for def in self.entries.values() {
+            owners.entry(&def.code[6..]).or_default().push(def);
+        }
+        for (number, codes) in owners {
+            if codes.len() < 2 {
+                continue;
+            }
+            for def in &codes {
+                let newer =
+                    octorsvpn_wire::semver::compare_labels(&def.introduced_in, "v1.0.0-draft.7")?
+                        == std::cmp::Ordering::Greater;
+                if newer {
+                    let names = codes
+                        .iter()
+                        .map(|entry| entry.code.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(format!(
+                        "catalog number {number} is reused by {names}; codes introduced after v1.0.0-draft.7 must use a unique four-digit number"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn check_error_codes_mapping(&self, path: &Path) -> Result<(), String> {
@@ -190,6 +222,19 @@ impl Catalog {
                 "error-codes catalog protocol is {}, pin is {}",
                 file.protocol, PROTOCOL_PIN_TAG
             ));
+        }
+        let mut wire_numbers = BTreeMap::new();
+        for entry in &file.entries {
+            validate_code(&entry.code)?;
+            if let Some(previous) =
+                wire_numbers.insert(entry.code[6..].to_string(), entry.code.clone())
+            {
+                return Err(format!(
+                    "wire catalog number {} is used by both {previous} and {}",
+                    &entry.code[6..],
+                    entry.code
+                ));
+            }
         }
         for entry in file.entries {
             if let Some(introduced_in) = entry.introduced_in.as_deref() {

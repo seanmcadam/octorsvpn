@@ -13,9 +13,9 @@ use crate::addr::{IpPrefix, ListenAddr};
 use crate::duration::parse_duration;
 use crate::error::ConfigError;
 use crate::model::{
-    Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag,
-    GeneratorFamily, GeneratorSettings, Log, Mtu, PathConfig, PathRole, PluginPlaceholder, Protect,
-    Redundancy, RouteTable, Scheduler, Site, UnderlayKind,
+    Api, ApiHistory, ApiListener, ApiTls, Compat, CompatDeny, Config, Endpoint, EndpointKind,
+    Fallback, Frag, GeneratorFamily, GeneratorSettings, Log, Mtu, PathConfig, PathRole,
+    PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site, UnderlayKind,
 };
 use crate::schema::validate_schema;
 
@@ -72,6 +72,20 @@ struct RawConfig {
     log: Option<RawLog>,
     api: Option<RawApi>,
     protect: Option<RawProtect>,
+    compat: Option<RawCompat>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCompat {
+    deny: Option<Vec<RawCompatDeny>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCompatDeny {
+    implementation: String,
+    software_version: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,7 +234,34 @@ fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
         log: apply_log(raw.log),
         api: apply_api(raw.api)?,
         protect: apply_protect(raw.protect),
+        compat: apply_compat(raw.compat)?,
     })
+}
+
+fn apply_compat(raw: Option<RawCompat>) -> Result<Compat, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(Compat::default());
+    };
+    let mut deny = Vec::new();
+    for (index, row) in raw.deny.unwrap_or_default().into_iter().enumerate() {
+        if row.implementation.is_empty() {
+            return Err(ConfigError::invalid(
+                "compat.deny implementation MUST be a non-empty string",
+            )
+            .key(format!("compat.deny[{index}].implementation")));
+        }
+        if row.software_version.is_empty() {
+            return Err(ConfigError::invalid(
+                "compat.deny software_version MUST be a non-empty string",
+            )
+            .key(format!("compat.deny[{index}].software_version")));
+        }
+        deny.push(CompatDeny {
+            implementation: row.implementation,
+            software_version: row.software_version,
+        });
+    }
+    Ok(Compat { deny })
 }
 
 fn apply_site(index: usize, raw: RawSite) -> Result<Site, ConfigError> {

@@ -10,9 +10,10 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.7` |
-| Commit | `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd` |
-| Previous pin | `v1.0.0-draft.6` at `0ef8cfa1600458ad924357809896d4af26a49c23` |
+| Pin | annotated tag `v1.0.0-draft.8` |
+| Commit | `01ecee186cf7c49f43eab9027fcd7574a82aa384` |
+| Tag object | `801361f66f849c4744a5f037625a8dd6864187e8` |
+| Previous pin | `v1.0.0-draft.7` at `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -96,17 +97,18 @@ spec byte tables. Registry files at the pin assign the numbers.
 | --- | --- | --- |
 | Wire version | `u8` | spec §3, offset 0. Version 1 in this pin |
 | Frame type | `u8` | spec §5, `registry/frame-types.json` codes 1–13 |
-| Path ID | `u16` | spec §3, offset 4. Assignment is OQ-21 |
+| Path ID | `u16` | spec §3, offset 4. Sender-local. Unique within a Session. The two ends need not agree |
 | Packet ID | `u64` | spec §2.3. Inner packets start at 1. Control frames MUST carry Packet ID 0; a receiver MUST ignore Packet ID on control frames |
 | Session | `u32` | spec §2.4. Random nonzero boot nonce. Session 0 MUST be rejected as malformed `OVPN-W3001` |
 | Timestamp | `u64` | spec §2.2. On control frames that start an exchange or stand alone, sender monotonic microseconds. On Pong, MTUProbeAck, and LoopReply, echo the request Timestamp unchanged |
-| Node ID | `[u8; 16]` | spec §5.12 offset 24. Format is OQ-3 |
+| Site ID | `u32` | Hello offset 12, HelloAck offset 20. `0` is malformed `OVPN-W3001`. Peer site id equal to the local site id is `OVPN-E7008` at handshake (M8) |
+| Node ID | `[u8; 16]` | spec §5.12 offset 24. 16 random bytes, persisted in the state directory, stable across restarts. All-zero is invalid. Persistence is M8 |
 | Hello nonce | `u64` | spec §5.12 offset 40. Independent of Session |
 | Protocol release | `{ major: u16, minor: u16, patch: u16 }` | spec §5.12. Pin declares `1.0.0` |
 | Feature bits | `u64` | spec §5.12, `registry/feature-bits.json`. Bits 0–7 required, 8–63 optional. None required in this pin. Each row has `introduced_in` (release label) and `planned_for` (plain SemVer that MAY exceed the manifest) |
-| Catalog code on wire | `u16` | HelloAck reject code and Close catalog code. Pin uses the four-digit number (OQ-14) |
-| Implementation id | UTF-8, `1..=32` bytes proposed | spec §5.12. This build sends `octorsvpn` |
-| Software version | UTF-8, `1..=64` bytes proposed | spec §5.12. Example `v0.1.0` or `v0.1.0-dev` |
+| Catalog code on wire | `u16` | HelloAck reject code and Close catalog code. Four-digit catalog number. Codes introduced after draft.7 use a unique number |
+| Implementation id | UTF-8, `1..=32` bytes | spec §5.12. This build sends `octorsvpn` |
+| Software version | UTF-8, `1..=64` bytes, no `+` build metadata | spec §5.12. Example `v0.1.0` or `v0.1.0-dev`. A receiver that sees `+` rejects as `OVPN-W3001` |
 
 ### 2.2 Common header
 
@@ -156,8 +158,8 @@ negotiated scheme MUST drop the frame and count it as `OVPN-W3005`.
 | MTUProbe | 9 | sequence, direction, reserved, probed size, zero pad | §5.9 | yes; size unit is OQ-28 |
 | MTUProbeAck | 10 | same layout; echo sequence, direction, size, Timestamp | §5.10 | yes |
 | Fragment | 11 | fragment bytes plus type 1 critical TLV, 8-byte value; Header length at least 44 | §5.11 | no; later MINOR |
-| Hello | 12 | wire version, min wire version, protocol release, features, node id, nonce, implementation id, software version | §5.12 | yes |
-| HelloAck | 13 | Hello fields plus verdict flags, agreed release, agreed features, reject code, reason | §5.13 | yes |
+| Hello | 12 | wire version, min wire version, protocol release, site id, features, node id, nonce, implementation id, software version | §5.12 | yes |
+| HelloAck | 13 | Hello fields plus verdict flags, agreed release, agreed features, reject code, site id, reason | §5.13 | yes |
 
 HelloAck flags, spec §5.13: bit 0 reject, bit 1 verdict present, bit 2
 defer. Verdict present and defer are mutually exclusive. Agreed fields
@@ -201,8 +203,8 @@ Spec §8.1 path states: `Down`, `Connecting`, `Hello`, `Up`, `Probing`,
 enum PathState { Down, Connecting, Hello, Up, Probing, Closing }
 
 struct Path {
-    id: u16,                 // Path ID; assignment OQ-21
-    name: String,            // config path name; mapping to Path ID is open
+    id: u16,                 // Path ID; sender-local, unique within a Session
+    name: String,            // config path name; not carried on the wire
     state: PathState,
     underlay: UnderlayKind,  // Udp or Tcp
     session: u32,            // local boot nonce
@@ -234,25 +236,28 @@ Handshake, spec §7 and §8.2:
 
 1. First frames on a path are Hello and HelloAck.
 2. Compare protocol release `(MAJOR, MINOR, PATCH)`. Higher release
-   decides (proposed point A, OQ-35).
+   decides (OQ-35, now normative).
 3. Equal release: larger Hello nonce, then lexicographically larger Node
-   ID, then both compute the table verdict (OQ-33).
+   ID, then both compute the table verdict (OQ-33, now normative).
 4. Decision maker uses the embedded compatibility table: wire version,
-   deny list, implementation row, protocol-release rows, required
+   site-id loop (`OVPN-E7008`), deny list (table plus local
+   `compat.deny`), implementation row, protocol-release rows, required
    features, agreed release and features (spec §7.3).
 5. Lower end sends defer and adopts the verdict (spec §7.5).
-6. Proposed point B (OQ-36): on equal protocol release, a reject from
-   either side stands.
-7. Proposed point C (OQ-37): a peer protocol release missing from the
-   deciding end's table is rejected with `OVPN-E7006`.
+6. On equal protocol release, a reject from either side stands (OQ-36,
+   now normative).
+7. A peer protocol release missing from the deciding end's table is
+   rejected with `OVPN-E7006` (OQ-37, now normative).
 
-Until Sean confirms A, B, and C, implement the pin text, including those
-three proposed rules, in one handshake module. A later draft tag that
-reverses a rule changes that module and its tests in the re-pin PR.
+These handshake rules are normative at pin `v1.0.0-draft.8`. M8
+implements them. This re-pin records them and does not implement
+handshake.
 
-Liveness defaults, spec §8.3: Ping interval 1 s, Pong timeout 3 s, Down
-after 3 lost Pings. Hello timeout 1 s, 5 retries (`OVPN-E7004`). Connect
-backoff 1 s doubling to 30 s. Timer defaults are starting values (OQ-32).
+Liveness defaults, spec §8.3, now normative (OQ-32): Ping interval 1 s,
+Pong timeout 3 s, Down after 3 lost Pings. Hello timeout 1 s, 5 retries
+(`OVPN-E7004`). Connect backoff 1 s doubling to 30 s. MTU probe timeout
+1 s, 3 tries per size, re-probe every 10 min. M8 and later milestones
+implement these timers.
 
 Dedup, spec §8.6: sliding window of 4096 Packet IDs. Results: `New`,
 `Duplicate`, `TooOld`, `SessionReset`. Window scope is OQ-22. The pin
@@ -269,12 +274,13 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.7` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.8` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
 and `deny_list` are empty. Hello still declares protocol release
-`1.0.0`.
+`1.0.0`. Local `compat.deny` MAY add deny-list rows and MUST NOT
+remove table entries.
 
 Two declared releases `A` and `B` are compatible when both appear in the
 decision maker's table and:
@@ -286,15 +292,16 @@ decision maker's table and:
 
 Comparison is numeric by MAJOR, then MINOR, then PATCH. Software version
 decides compatibility only through an implementation row or a deny-list
-row. Matching is exact string equality (OQ-6). An unlisted build is
-judged by protocol release alone (OQ-34).
+row. Matching is exact string equality (OQ-6, now normative). An
+unlisted build is judged by protocol release alone (OQ-34, now
+normative).
 
 ### 2.7 Config model
 
 Root object keys, all optional: `sites`, `endpoints`, `scheduler`, `mtu`,
-`frag`, `log`, `api`, `protect`. Unknown fields are rejected. Schema:
-`schema/config.schema.json` (JSON Schema draft 2020-12). Defaults and
-semantic checks: `docs/CONFIG.md`.
+`frag`, `log`, `api`, `protect`, `compat`. Unknown fields are rejected.
+Schema: `schema/config.schema.json` (JSON Schema draft 2020-12). Defaults
+and semantic checks: `docs/CONFIG.md`.
 
 ```rust
 struct Config {
@@ -306,6 +313,7 @@ struct Config {
     log: Log,
     api: Api,
     protect: Protect,
+    compat: Compat, // deny[] of {implementation, software_version}
 }
 
 struct Site {
@@ -357,8 +365,11 @@ replaces the global block as a whole.
   `wire_decode_errors_total{reason}`. Unknown or reserved types use
   `wire_unknown_type_total{type}`. `octovpn_wire_decode_errors_total` is
   deprecated in `v1.0.0-draft.7` and stays in the registry.
-- Messages: every code in `registry/messages.json` (52 entries). Wire
+- Messages: every code in `registry/messages.json` (53 entries). Wire
   codes in `registry/error-codes.json` keep the same code and name.
+  `OVPN-E7008` is the site-id-loop HelloAck reject. Four-digit numbers
+  are unique for codes introduced after draft.7. Collisions published
+  through draft.7 stay, including `E`/`W4001` and `E`/`W8002`.
 - API responses validate against `schema/api/*.schema.json`. Error body
   is the envelope in `schema/api/error.schema.json`. Catalog code in that
   envelope is an `OVPN-` string, not the `u16` wire encoding.
@@ -476,7 +487,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.7`. Original vectors are labelled `v1.0.0-draft.1`; draft.6 vectors are labelled `v1.0.0-draft.6`; draft.7 vectors are labelled `v1.0.0-draft.7`. A claim of `v1.0.0-draft.7` runs the whole corpus of 36 vectors. A claim of `v1.0.0-draft.1` selects the 7 original vectors and skips the 29 later vectors. A claim of `v1.0.0-draft.6` selects 33 vectors and skips the 3 draft.7 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.8`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`. Hello and HelloAck vectors whose bytes now carry site id 1, and the new draft.8 vectors, are labelled `v1.0.0-draft.8`. A claim of `v1.0.0-draft.8` runs the whole corpus of 42 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 38 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 22. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 19 draft.8 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -485,9 +496,9 @@ Pin vectors:
 
 | Name | Expect |
 | --- | --- |
-| `hello-valid` | decode Hello |
-| `helloack-accept` | decode HelloAck, verdict present, not reject |
-| `helloack-reject` | decode HelloAck, reject code 7003 |
+| `hello-valid` | decode Hello, site id 1 |
+| `helloack-accept` | decode HelloAck, verdict present, not reject, site id 1 |
+| `helloack-reject` | decode HelloAck, reject code 7003, site id 1 |
 | `ping-valid` | decode Ping |
 | `header-reserved-flag-bit` | decode succeeds, flags 8 |
 | `truncated-frame` | reject `OVPN-W3001` |
@@ -506,10 +517,10 @@ Pin vectors:
 | `tlv-unknown-critical-rejected` | reject `OVPN-E3004` |
 | `tlv-length-excludes-padding` | decode TLV; Length excludes padding |
 | `ping-reserved-nonzero` | decode Ping; ignore reserved bytes |
-| `hello-max-bounds` | decode Hello at draft bounds |
+| `hello-max-bounds` | decode Hello at normative bounds, site id 1 |
 | `hello-i-over-bound` | reject `OVPN-W3001` |
 | `hello-s-over-bound` | reject `OVPN-W3001` |
-| `helloack-max-bounds` | decode HelloAck at draft bounds |
+| `helloack-max-bounds` | decode HelloAck at normative bounds, site id 1 |
 | `helloack-i-over-bound` | reject `OVPN-W3001` |
 | `helloack-s-over-bound` | reject `OVPN-W3001` |
 | `helloack-r-max-bound` | decode HelloAck reject at `R = 128` |
@@ -521,6 +532,12 @@ Pin vectors:
 | `auth-ext-nonzero` | reject `OVPN-W3005` |
 | `reserved-type-7` | reject `OVPN-W3002` |
 | `reserved-type-8` | reject `OVPN-W3002` |
+| `hello-site-id-zero` | reject `OVPN-W3001` |
+| `helloack-site-id-zero` | reject `OVPN-W3001` |
+| `hello-software-version-plus` | reject `OVPN-W3001` |
+| `hello-version-mismatch` | reject `OVPN-W3001` |
+| `hello-node-id-zero` | reject `OVPN-W3001` |
+| `helloack-site-id-loop` | decode HelloAck reject code 7008; loop check is M8 |
 
 Inner packet vectors in `testdata/inner/` (`generator-ipv4`,
 `generator-ipv6`, `loop-bounce-ipv4`, `loop-bounce-ipv6`) belong to M6.
@@ -554,9 +571,10 @@ tool's root path resolves. Prefer invoking it as
   `schema/examples/invalid-*.json` is rejected. Semantic checks in
   `docs/CONFIG.md` run after schema checks: real address parse, name
   uniqueness, site `id`, path `role`, reserved adaptive keys,
-  `route_table`, generator keys, pre-created TUN/TAP `device`, scheduler
-  `m`, and history window versus memory cap. Each invalid pin example
-  MUST produce the catalog code in `schema/config-invalid-codes.json`.
+  `route_table`, generator keys, `compat.deny`, pre-created TUN/TAP
+  `device`, scheduler `m`, and history window versus memory cap. Each
+  invalid pin example MUST produce the catalog code in
+  `schema/config-invalid-codes.json`.
 - API: live responses validate against `schema/api/*.schema.json`.
   Fixtures under `schema/api/examples/` are the first schema tests.
 - Metrics coverage test: registered series names are a subset of
@@ -573,20 +591,25 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.7`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
-- The verdict function implements spec §7.3 in order. It does not use
-  software version except for implementation-row and deny-list matches.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.8`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- The verdict function implements spec §7.3 in order: wire version,
+  site-id loop, deny list (table plus `compat.deny`), implementation
+  row, protocol releases, required features, agreed release and
+  features. It does not use software version except for
+  implementation-row and deny-list matches.
 - After accept, the path refuses to send a frame or extension that needs
   a feature bit outside the agreed set.
 
 In tests:
 
 - Table fixtures: compatible `v1.0.0`/`v1.0.0` accept; wire version
-  mismatch `OVPN-E7003`; missing release `OVPN-E7006` while point C
-  stands; deny-list match `OVPN-E7005` with a synthetic row; listed build
-  whose declared release disagrees with the row `OVPN-E7001`.
+  mismatch `OVPN-E7003`; missing release `OVPN-E7006`; deny-list match
+  `OVPN-E7005` with a synthetic row or a local `compat.deny` row;
+  site-id loop `OVPN-E7008`; listed build whose declared release
+  disagrees with the row `OVPN-E7001`.
 - Lower end adopts accept and reject.
-- Equal-release tie-break, including proposed point B.
+- Equal-release tie-break: larger Hello nonce, then larger Node ID. A
+  reject from either side stands.
 - A verdict that selects an unadvertised feature: lower end refuses with
   `OVPN-E7007`.
 
@@ -696,10 +719,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.7`, commit `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd`.
+  `v1.0.0-draft.8`, commit `01ecee186cf7c49f43eab9027fcd7574a82aa384`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.7`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.8`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -791,14 +814,16 @@ codec can already write: Data, Ping, Pong, Close, MTUProbe, MTUProbeAck,
 Hello, HelloAck, and TLV skip rules. Fragment, LoopProbe, and LoopReply
 decode from the pin layouts. The fragment extension is a type 1 critical
 TLV with an 8-byte value. Run every pin vector. Fuzz `decode_frame`.
-M4 owns `crates/wire` decode. This re-pin aligns that codec to draft.7.
+M4 owns `crates/wire` decode. This re-pin aligns that codec to draft.8.
 
-Exit: harness passes all 36 pin vectors. Round trip for each decoded
+Exit: harness passes all 42 pin vectors. Round trip for each decoded
 type. Reserved flag bits ignored and counted. Hello payload Flags and
 HelloAck Flags bits 3–7 ignored and counted as `hello_flags` or
 `helloack_flags`. Nonzero Auth / ext with no negotiated scheme is
 `OVPN-W3005`. Types 7 and 8 are unknown (`OVPN-W3002`). HelloAck accept
-MAY carry Agreed features 0.
+MAY carry Agreed features 0. Hello and HelloAck carry a nonzero site
+id. Site id 0, all-zero Node ID, software version `+`, and header
+Version disagreeing with payload Wire version are `OVPN-W3001`.
 
 ```bash
 cargo test -p octorsvpn-wire
@@ -841,7 +866,8 @@ Metrics: `endpoint_*`, `sink_discarded_total`, `loop_bounced_total`,
 
 Scope: UDP sockets on IPv4 and IPv6, DF bit, link MTU, message-too-big
 returned as an error, one frame per datagram, plain protector that copies
-bytes and checks length and version.
+bytes and checks length and version. Path ID is sender-local. A receiver
+identifies the path by the underlay socket (OQ-21, closed in draft.8).
 
 ```bash
 cargo test -p octorsvpn-underlay
@@ -854,8 +880,16 @@ Metrics: `path_tx_frames_total`, `path_rx_frames_total`,
 ### M8 Version handshake
 
 Scope: Hello and HelloAck first on each path. Embed the pin table.
-Implement spec §7, including proposed points A, B, and C as written in
-the pin. Data before Hello is dropped and counted (`OVPN-W3003`).
+Implement spec §7 as written in the pin, including the now-normative
+rulings from draft.8: higher protocol release decides; equal release
+tie-break is larger Hello nonce then larger Node ID; a reject from
+either side stands; unknown peer release is `OVPN-E7006`; site-id loop
+is `OVPN-E7008` after the wire-version check and before the deny list;
+local `compat.deny` adds to the table deny list; Node ID is persisted
+in the state directory; timer defaults are normative. Data before Hello
+is dropped and counted (`OVPN-W3003`). Pin vector
+`helloack-site-id-loop` is a codec decode; the loop check itself is
+this milestone.
 
 ```bash
 cargo test -p octorsvpn-compat
@@ -1117,9 +1151,11 @@ Software version, protocol release, and wire version are independent.
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.
 - No GitHub Releases unless requested.
-- Hello software version is the software tag string. Pre-release
-  suffixes may be included (spec §5.12, OQ-29). Compatibility compares
-  protocol release, not software version, except for table rows.
+- Hello software version is the software tag string without build
+  metadata. Pre-release suffixes are kept. A `+` and anything after it
+  MUST be stripped before send (spec §5.12, OQ-29). Compatibility
+  compares protocol release, not software version, except for table
+  rows.
 - Protocol pin changes are their own PR. The PR updates the submodule
   gitlink, the embedded table, `CHANGES.md`, and any code the new tag
   requires.
@@ -1136,11 +1172,11 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.7` has no stability guarantee. Expect
+- Draft pin. `v1.0.0-draft.8` has no stability guarantee. Expect
   later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
   stay easy to change.
-- Proposed compatibility points A, B, and C can reverse. Keep them in
-  `crates/compat`.
+- Handshake decision rules closed in draft.8 are normative. Keep them
+  in `crates/compat`.
 - Vector label ordering was resolved in `v1.0.0-draft.2`. Registry
   release labels follow the same tag-exact rule as of `v1.0.0-draft.3`.
   The harness compares labels by SemVer precedence. A bare `-draft`
@@ -1150,12 +1186,12 @@ Branch model, decided by Sean:
   conform to this pin.
 - API path `state` enum does not list every spec §8.1 state.
 - Go interop cannot run until a Go build speaks this pin.
-- Timer defaults are unconfirmed (OQ-32).
+- Timer defaults are normative as of `v1.0.0-draft.8` (OQ-32).
 - Public CI may be unable to run netns or `setcap` tests.
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.7` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.8` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
 files. This plan was re-pinned from `v1.0.0-draft.1` to
 `v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
@@ -1204,7 +1240,17 @@ metrics `wire_decode_errors_total{reason}` and
 `v1.0.0-draft.7`. Original vector labels stay `v1.0.0-draft.1`. Draft.6
 vector labels stay `v1.0.0-draft.6`. New vector, metric, and catalog
 labels are `v1.0.0-draft.7`. The compatibility table is unchanged.
-Inner packet vectors belong to M6.
+Inner packet vectors belong to M6. The workspace was then re-pinned
+from `v1.0.0-draft.7` to `v1.0.0-draft.8`. That re-pin carried site id
+in Hello and HelloAck, closed handshake questions OQ-2, OQ-3, OQ-5,
+OQ-6, OQ-7, OQ-8, OQ-14, OQ-19, OQ-21, OQ-29, OQ-30, OQ-32, OQ-33,
+OQ-34, OQ-35, OQ-36, OQ-37, and OQ-38, added `compat.deny` and
+`OVPN-E7008`, and made string bounds, Node ID, software-version `+`,
+and header/payload Version agreement normative for the codec. Manifest
+`protocol` is `v1.0.0-draft.8`. Unchanged vector labels stay. Hello
+and HelloAck vectors whose bytes changed, and the new vectors, are
+labelled `v1.0.0-draft.8`. The compatibility table is unchanged.
+Handshake, Node ID persistence, and timer use belong to M8.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1245,42 +1291,42 @@ blocked.
 | ID | Where | Rust effect | Milestone |
 | --- | --- | --- | --- |
 | OQ-1 | spec §5.11, §6.2 | Closed. Fragment extension is a type 1 critical TLV, 8-byte value, Header length at least 44. Do not send Type 11 on protocol `1.0.0` | M20 |
-| OQ-2 | spec §5.12, §5.13 | Hello layouts are proposals. Pin vectors lock the current bytes. A layout change is a re-pin | M4, M8 |
-| OQ-3 | spec §5.12; CONFIG | Node ID format and whether config carries it. Generate a random 16-byte id at start until decided; do not add a config key | M8 |
+| OQ-2 | spec §5.12, §5.13 | Closed. Hello and HelloAck layouts are confirmed, with Site ID in the former reserved bytes | M4, M8 |
+| OQ-3 | spec §5.12; CONFIG | Closed. Node ID is 16 random bytes, persisted in the state directory, stable across restarts. All-zero is invalid. Persistence is M8; no config key | M8 |
 | OQ-4 | spec §2.3 | Closed. Control frames carry Packet ID 0; receiver ignores Packet ID on control frames. Stand-alone and request Timestamps are send time; replies echo the request Timestamp | M4 |
-| OQ-5 | spec §5.12 | Length bounds are proposals. Enforce the pin bounds | M4 |
-| OQ-6 | spec §7.3 | Deny-list match rule. Pin says exact string equality. No local extra deny list until decided | M8 |
-| OQ-7 | VERSIONING | MTU probe has no feature bit. Treat probe as mandatory for this pin | M16 |
-| OQ-8 | feature-bits registry | Optional bit numbers unconfirmed. Advertise 0 until a later tag assigns bits this build implements | M8 |
+| OQ-5 | spec §5.12 | Closed. UTF-8; `1 <= I <= 32`, `1 <= S <= 64`, `R <= 128` | M4 |
+| OQ-6 | spec §7.3 | Closed. Exact string equality. Local `compat.deny` MAY add entries and MUST NOT remove table entries | M8 |
+| OQ-7 | VERSIONING | Closed. MTU probing is mandatory in `v1.0` and has no feature bit | M16 |
+| OQ-8 | feature-bits registry | Closed. Optional feature bits 8–12 are confirmed | M8 |
 | OQ-9 | spec §3.3, §6.3 | Auth/ext scheme numbers TODO. Send 0; drop nonzero as `OVPN-W3005` | M4, X3 |
 | OQ-10 | spec §5.7, §5.8 | Type 7 and 8 payloads TODO. Do not send them. Treat received type 7 or 8 as unknown `OVPN-W3002` | X2, later |
 | OQ-11 | spec §2.4 | Closed. Session 0 MUST be rejected as malformed `OVPN-W3001` | M8, M11 |
 | OQ-12 | spec §2.7 | Closed. Nonzero reserved payload bytes MUST be ignored and SHOULD be counted in `wire_reserved_nonzero_total{field}` | M4 |
 | OQ-13 | spec §3.1 | Closed. Nonzero reserved header Flag bits 3–15 MUST be ignored and SHOULD be counted as `header_flags` | M4 |
-| OQ-14 | spec §5.6, §5.13; LOGGING | `u16` catalog encoding. Pin and reject vector use 7003. Follow that | M8 |
+| OQ-14 | spec §5.6, §5.13; LOGGING | Closed. HelloAck and Close carry the four-digit catalog number. New codes use a unique four-digit number | M8 |
 | OQ-15 | spec §2.5 | Closed. TCP length prefix counts only the frame bytes; a frame is at most 65535 bytes | M17 |
 | OQ-16 | spec §2.5 | QUIC mapping. No Rust work in v0.x | P1 |
 | OQ-17 | spec §8.5 | Overlap policy. Do not ship reassembly as a wire feature until closed | M20 |
 | OQ-18 | spec §8.5 | Minimum fragment size. Same block as OQ-17 | M20 |
-| OQ-19 | spec §3.2, §5.12 | Header Version versus Hello wire version disagree. Reject path unspecified. Drop the path and log both values; do not invent a new code | M8 |
+| OQ-19 | spec §3.2, §5.12 | Closed. Header Version disagreeing with Hello or HelloAck payload Wire version is malformed `OVPN-W3001` | M4 |
 | OQ-20 | spec §5.4 | LoopProbe not in `v1.0`. Local loop endpoint is unrelated. Do not send Type 4 or 5 | M6, later |
-| OQ-21 | spec §3; CONFIG | Path ID versus path name. Use a local `u16` assigned at start, log the mapping, do not put Path ID in config | M7 |
+| OQ-21 | spec §3; CONFIG | Closed. Path ID is sender-local. Ends need not agree. Receiver identifies the path by the underlay socket. Unique within a Session | M7 |
 | OQ-22 | spec §8.6 | Dedup scope. Follow pin text: per origin Session across paths | M11, M13 |
 | OQ-23 | spec §9 | Error-code numbers are proposals. Use the pin numbers | M1, M8 |
 | OQ-25 | spec §6.1 | Closed. TLV Length is the unpadded value length | M4 |
 | OQ-26 | spec §3.1 | Closed. If Flags bit 0 disagrees with Header length, reject as malformed `OVPN-W3001` | M4 |
 | OQ-27 | spec §3.1 | Closed. Set bit 2 on every copy when sending on more than one path; clear it on a single path. Receiver MUST NOT use bit 2 for dedup. Valid only on Data and Fragment | M13 |
 | OQ-28 | spec §5.9 | MTUProbe size unit and receive-direction procedure. Provisional; no vector in this pin | M16 |
-| OQ-29 | spec §5.12 | Send the full software version string, including `-dev` | M1, M8 |
-| OQ-30 | spec §7.3 | Split among E7001, E7003, E7006. Follow spec §7.3 order | M8 |
+| OQ-29 | spec §5.12 | Closed. Send software version without build metadata. Keep pre-release suffixes. A receiver that sees `+` rejects as `OVPN-W3001` | M1, M8 |
+| OQ-30 | spec §7.3 | Closed. The E7001 / E7003 / E7006 split in spec §7.3 is confirmed | M8 |
 | OQ-31 | spec §3.1 | Closed. Count nonzero reserved header Flag bits in `wire_reserved_nonzero_total{field}` with `field` `header_flags` | M4 |
-| OQ-32 | spec §8 | Timer defaults unconfirmed. Use the pin defaults; fake-clock tests name the values | M8, M9, M16 |
-| OQ-33 | spec §7.2 | Tie-break order unconfirmed. Implement the pin order | M8 |
-| OQ-34 | VERSIONING | Unlisted build judged by protocol release. Implement that | M8 |
-| OQ-35 | spec §7.2 | Proposed point A: higher means higher protocol release. Implement as written | M8 |
-| OQ-36 | spec §7.2 | Proposed point B: on a tie, a reject from either side stands. Implement as written | M8 |
-| OQ-37 | spec §7.3 | Proposed point C: unknown release is rejected. Implement as written | M8 |
-| OQ-38 | spec §13 | Site id on the handshake for loop detection. Config already requires a unique id. Do not invent a handshake field | M8 |
+| OQ-32 | spec §8 | Closed. Timer defaults are normative | M8, M9, M16 |
+| OQ-33 | spec §7.2 | Closed. Tie-break: equal protocol release, then larger Hello nonce, then larger Node ID | M8 |
+| OQ-34 | VERSIONING | Closed. Unlisted build judged by protocol release alone. A listed build MUST declare the protocol release in its table row | M8 |
+| OQ-35 | spec §7.2 | Closed. Higher version means the higher protocol release | M8 |
+| OQ-36 | spec §7.2 | Closed. On equal protocol release, a reject from either side stands | M8 |
+| OQ-37 | spec §7.3 | Closed. Unknown peer protocol release is rejected with `OVPN-E7006` | M8 |
+| OQ-38 | spec §13 | Closed. Hello offset 12 and HelloAck offset 20 carry site id. Site id 0 is `OVPN-W3001`. Peer site id equal to local is `OVPN-E7008` | M8 |
 | API | API open list | Paths other than `/api/v1/metrics`, site key, history query, latency/loss aggregation, histograms, pagination | O2, O5 |
 | LOGGING | LOGGING open list | Subsystem name set, `u16` mapping, `log_messages_total` labels, journal NOTICE versus INFO | M1 |
 | TESTING | TESTING open list | Family-helper interface, netns in public CI, interop software-version rows, histogram assertions | M5, M15, interop |
@@ -1293,54 +1339,54 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.7`. Handshake questions stay
-open. Closed codec questions are listed with the pin's closed text:
+Wire spec section 13, tag `v1.0.0-draft.8`. Closed questions are listed
+with the pin's closed text. Remaining open questions stay open.
 
 - OQ-1 (spec §5.11, §6.2): Closed. The fragment extension is a TLV, type 1, critical flag set, 8-byte value. A Fragment frame has Header length at least 44.
-- OQ-2 (spec §5.12, §5.13): Confirm the Hello and HelloAck payload layouts. They carry protocol release, implementation id, software version, feature bits, and the HelloAck verdict.
-- OQ-3 (spec §5.12): Node ID format, assignment, and whether it is stable across restarts.
+- OQ-2 (spec §5.12, §5.13): Closed. The Hello and HelloAck payload layouts are confirmed, with the Site ID field in the former reserved bytes.
+- OQ-3 (spec §5.12): Closed. Node ID is 16 random bytes, generated on first start, persisted in the implementation state directory, and stable across restarts. All-zero is invalid.
 - OQ-4 (spec §2.3): Closed. Control frames (Hello, HelloAck, Ping, Pong, Close, MTUProbe, MTUProbeAck, LoopProbe, LoopReply) MUST carry Packet ID 0. A receiver MUST ignore Packet ID on control frames. On control frames that start an exchange or stand alone (Hello, HelloAck, Ping, Close, MTUProbe, LoopProbe), Timestamp is the sender's monotonic send time in microseconds. On reply frames (Pong, MTUProbeAck, LoopReply), Timestamp MUST echo the request's Timestamp unchanged.
-- OQ-5 (spec §5.12): Maximum implementation-id, software-version, and reject-reason lengths, and UTF-8 versus ASCII. This Draft proposes `I <= 32`, `S <= 64`, `R <= 128`.
-- OQ-6 (spec §7.3): Confirm exact-string deny-list matching and whether a local deny list MAY add entries beyond the table snapshot.
-- OQ-7 (VERSIONING, spec §8.4): MTU probe is mandatory in the draft `v1.0` contents and therefore has no feature bit. Confirm that choice.
-- OQ-8 (`registry/feature-bits.json`): Confirm the proposed optional feature-bit numbers.
+- OQ-5 (spec §5.12): Closed. Implementation id, software version, and reject reason are UTF-8. `1 <= I <= 32`, `1 <= S <= 64`, and `R <= 128`.
+- OQ-6 (spec §7.3): Closed. Deny-list matching is exact string equality. A local deny list in config MAY add entries beyond the table snapshot. It MUST NOT remove table entries.
+- OQ-7 (VERSIONING, spec §8.4): Closed. MTU probing is mandatory in `v1.0` and has no feature bit.
+- OQ-8 (`registry/feature-bits.json`): Closed. Optional feature bits 8–12 are confirmed.
 - OQ-9 (spec §3.3, §6.3): Auth/crypto scheme numbers for the Auth / ext field, and the extension layout of scheme data.
 - OQ-10 (spec §5.7, §5.8): Payload layouts for type 7 Auth handshake and type 8 RouteAdv.
 - OQ-11 (spec §2.4): Closed. A frame with Session 0 MUST be rejected as malformed (`OVPN-W3001`).
 - OQ-12 (spec §2.7): Closed. Nonzero reserved payload bytes (Ping, Close, MTUProbe, Fragment, Hello payload Flags, HelloAck Flags bits 3–7, and any other reserved payload fields) MUST be ignored and SHOULD be counted in `wire_reserved_nonzero_total{field}`. Hello payload Flags use `hello_flags`. HelloAck reserved Flags bits 3–7 use `helloack_flags`.
 - OQ-13 (spec §3.1): Closed. A nonzero reserved header Flag bit (3–15) MUST be ignored. The receiver SHOULD count it in `wire_reserved_nonzero_total{field}` with `field` `header_flags`. The reserved-bit vector expects a successful decode with the bits ignored.
-- OQ-14 (spec §5.6, §5.13): Catalog code encoding in the HelloAck and Close `u16` fields. This Draft uses the four-digit number.
+- OQ-14 (spec §5.6, §5.13): Closed. HelloAck and Close `u16` fields carry the four-digit catalog number. Catalog numbers are unique across `W` and `E` severities. Codes published through `v1.0.0-draft.7` that already share a four-digit number keep those numbers. Every code introduced after that release MUST use a four-digit number that no other catalog code uses.
 - OQ-15 (spec §2.5): Closed. The TCP length prefix counts only the frame bytes, not the 2 prefix bytes, so a frame is at most 65535 bytes. A sender MUST NOT emit a larger frame.
 - OQ-16 (spec §2.5): QUIC is post-1.0. Mapping details beyond "one frame per datagram" remain open until that work starts.
 - OQ-17 (spec §8.5): Overlapping fragment policy: reject the copy, accept identical overlap, or accept if bytes match.
 - OQ-18 (spec §8.5): Minimum fragment size.
-- OQ-19 (spec §3.2, §5.12): If the common-header Version and the Hello payload Wire version disagree, which reject path applies?
+- OQ-19 (spec §3.2, §5.12): Closed. If the common-header Version disagrees with the Hello or HelloAck payload Wire version, the frame is malformed (`OVPN-W3001`).
 - OQ-20 (spec §5.4, §5.5): LoopProbe/LoopReply: later MINOR (this Draft) or part of `v1.0`?
-- OQ-21 (spec §3): Path ID assignment, uniqueness, and whether both peers use the same Path ID for one path.
+- OQ-21 (spec §3): Closed. Path ID is sender-local. The two ends need not agree. A receiver identifies the path by the underlay socket the frame arrived on. Path ID values MUST be unique within a Session.
 - OQ-22 (spec §8.6): Dedup window scope: per origin Session across all paths, or per path.
 - OQ-23 (spec §9): Error-code numbers remain proposals until the catalog is frozen.
 - OQ-25 (spec §6.1): Closed. TLV Length is the unpadded value length.
 - OQ-26 (spec §3.1): Closed. If Flags bit 0 disagrees with Header length (bit set with Header length 32, or bit clear with Header length greater than 32), the receiver MUST reject the frame as malformed (`OVPN-W3001`).
 - OQ-27 (spec §3.1): Closed. Flags bit 2 (redundant copy) MUST be set on every copy when the sender transmits an inner packet on more than one path, and clear when it sends on exactly one. The receiver MUST NOT use bit 2 for dedup or delivery; dedup keys on Session plus Packet ID. Bit 2 is used only for metrics. It is valid only on Data and Fragment frames. The sender MUST clear it on control frames, and the receiver ignores it there.
 - OQ-28 (spec §5.9): MTUProbe "probed datagram size" unit, and the Direction 1 (receive) probe procedure.
-- OQ-29 (spec §5.12): Software version string: whether pre-release and build metadata are sent in full (this Draft: MAY send the full string).
-- OQ-30 (spec §7.3): Confirm the split among `OVPN-E7001`, `OVPN-E7003`, and `OVPN-E7006`.
+- OQ-29 (spec §5.12): Closed. The software version is sent without build metadata: the sender strips anything from `+` onward. Pre-release suffixes are kept. A receiver that sees `+` MUST reject the frame as malformed (`OVPN-W3001`).
+- OQ-30 (spec §7.3): Closed. The `OVPN-E7001` / `OVPN-E7003` / `OVPN-E7006` split in Section 7.3 is confirmed.
 - OQ-31 (spec §3.1): Closed. A receiver of reserved header Flag bits that are nonzero SHOULD count them in `wire_reserved_nonzero_total{field}` with `field` `header_flags`.
-- OQ-32 (spec §8): Timer defaults are starting values. Confirm them before `v1.0.0` is tagged.
-- OQ-33 (spec §7.2): Confirm the decision-maker tie-break: equal protocol release, then larger Hello nonce, then larger Node ID, then both compute from the table.
-- OQ-34 (VERSIONING): Confirm that an unlisted implementation build is judged by protocol release alone, and that a listed build MUST declare the protocol release in its table row.
-- OQ-35 (spec §7.2): Proposed, pending Sean's confirmation: "higher version" means the higher protocol release.
-- OQ-36 (spec §7.2): Proposed, pending Sean's confirmation: when both ends implement the same protocol release, a reject from either side stands.
-- OQ-37 (spec §7.3): Proposed, pending Sean's confirmation: an unknown peer protocol release missing from the deciding end's table is rejected.
-- OQ-38 (spec §13): The site `id` will be carried in the handshake for loop detection. Config requires a unique unsigned 32-bit site id, and `0` is reserved. This Draft does not add that handshake field.
+- OQ-32 (spec §8): Closed. Timer defaults are normative: Hello timeout 1 s and 5 retries; connect backoff 1 s doubling to 30 s; Ping interval 1 s, Pong timeout 3 s, Down after 3 lost Pings; MTU probe timeout 1 s, 3 tries per size, re-probe every 10 min.
+- OQ-33 (spec §7.2): Closed. Decision-maker tie-break: equal protocol release, then larger Hello nonce, then larger Node ID, then both compute from the table.
+- OQ-34 (VERSIONING): Closed. An unlisted implementation build is judged by protocol release alone. A listed build MUST declare the protocol release in its table row.
+- OQ-35 (spec §7.2): Closed. "Higher version" means the higher protocol release.
+- OQ-36 (spec §7.2): Closed. When both ends implement the same protocol release, a reject from either side stands.
+- OQ-37 (spec §7.3): Closed. An unknown peer protocol release missing from the deciding end's table is rejected (`OVPN-E7006`).
+- OQ-38 (spec §13): Closed. Hello offset 12 and HelloAck offset 20 carry the site id as a `u32`. Site id 0 is malformed (`OVPN-W3001`). If the peer site id equals the local site id, the decision maker rejects with `OVPN-E7008`.
 
 `docs/CONFIG.md` open questions: none. The four earlier questions closed
 in `v1.0.0-draft.5`.
 
-Deferred in `docs/CONFIG.md`, not open for this Draft: Node ID, Path ID,
+Deferred in `docs/CONFIG.md`, not open for this Draft: Path ID,
 proxy keys, generator destination selection beyond the `addresses` list,
-auth/crypto scheme names, site id on the wire, adaptive threshold config
-keys, and TAP MAC route keys.
+auth/crypto scheme names, adaptive threshold config keys, and TAP MAC
+route keys. Node ID has no config key. Site id is carried on the wire.
 
 `docs/API.md` open questions:
 
@@ -1407,7 +1453,10 @@ config keys and `OVPN-E2010` are specified; OQ-12 closed text names
 Hello payload Flags and HelloAck Flags bits 3–7. Handshake open
 questions stay open.
 
-### Open questions for Sean
-
-- Confirm proposed compatibility points A, B, and C before M8 is treated
-  as stable. Until then M8 follows the pin text.
+Resolved in `v1.0.0-draft.8`: OQ-2, OQ-3, OQ-5, OQ-6, OQ-7, OQ-8,
+OQ-14, OQ-19, OQ-21, OQ-29, OQ-30, OQ-32, OQ-33, OQ-34, OQ-35, OQ-36,
+OQ-37, and OQ-38. Hello and HelloAck carry site id. Site id 0 and
+all-zero Node ID are `OVPN-W3001`. Software version `+` is
+`OVPN-W3001`. Header Version disagreeing with payload Wire version is
+`OVPN-W3001`. Local `compat.deny` MAY add deny-list rows. Handshake
+implementation of the now-normative rulings belongs to M8.

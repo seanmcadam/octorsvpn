@@ -60,7 +60,9 @@ pub enum PathError {
 }
 
 /// Local Path ID assignment. Config names the path; the wire carries this
-/// `u16` (OQ-21: assigned at start, not stored in config).
+/// `u16`. Path ID is sender-local and unique within a Session. The two
+/// ends need not agree. A receiver identifies the path by the underlay
+/// socket (OQ-21, closed in `v1.0.0-draft.8`).
 #[derive(Clone, Debug)]
 pub struct PathIds {
     next: u16,

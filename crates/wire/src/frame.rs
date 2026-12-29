@@ -85,7 +85,8 @@ pub struct Hello {
     pub flags: u8,
     pub reserved: u8,
     pub protocol: ProtocolRelease,
-    pub reserved2: u32,
+    /// Local site id. `0` is invalid.
+    pub site_id: u32,
     pub features: u64,
     pub node_id: [u8; 16],
     pub nonce: u64,
@@ -102,7 +103,8 @@ pub struct HelloAck {
     pub protocol: ProtocolRelease,
     pub agreed: ProtocolRelease,
     pub reject_code: u16,
-    pub reserved: u32,
+    /// Local site id. `0` is invalid.
+    pub site_id: u32,
     pub features: u64,
     pub agreed_features: u64,
     pub node_id: [u8; 16],
@@ -236,7 +238,7 @@ pub fn is_control_frame(frame_type: FrameType) -> bool {
     !matches!(frame_type, FrameType::Data | FrameType::Fragment)
 }
 
-/// Pin bounds proposed in spec §5.12 and §5.13 (OQ-5).
+/// Normative bounds in spec §5.12 and §5.13.
 pub const MAX_IMPLEMENTATION_ID: usize = 32;
 pub const MAX_SOFTWARE_VERSION: usize = 64;
 pub const MAX_REJECT_REASON: usize = 128;

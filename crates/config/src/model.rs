@@ -18,6 +18,22 @@ pub struct Config {
     pub log: Log,
     pub api: Api,
     pub protect: Protect,
+    pub compat: Compat,
+}
+
+/// Local compatibility overrides from `docs/CONFIG.md`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compat {
+    /// Additional deny-list rows. These add to the embedded table and
+    /// MUST NOT remove table entries.
+    pub deny: Vec<CompatDeny>,
+}
+
+/// One local deny-list row. Matching is exact string equality.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompatDeny {
+    pub implementation: String,
+    pub software_version: String,
 }
 
 /// Remote peer group.

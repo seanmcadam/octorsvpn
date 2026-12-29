@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.7");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.8");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd"
+        "01ecee186cf7c49f43eab9027fcd7574a82aa384"
     );
 }
 
@@ -44,8 +44,8 @@ fn every_valid_pin_example_loads() {
     }
     names.sort();
     assert_eq!(
-        loaded, 17,
-        "expected seventeen valid pin examples: {names:?}"
+        loaded, 18,
+        "expected eighteen valid pin examples: {names:?}"
     );
 }
 
@@ -80,12 +80,12 @@ fn every_invalid_pin_example_fails_with_named_code() {
     }
     names.sort();
     assert_eq!(
-        rejected, 40,
-        "expected forty invalid pin examples: {names:?}"
+        rejected, 42,
+        "expected forty-two invalid pin examples: {names:?}"
     );
     assert_eq!(
         codes.len(),
-        40,
+        42,
         "config-invalid-codes.json MUST name every invalid fixture"
     );
 }
@@ -122,6 +122,7 @@ fn empty_object_loads_with_defaults() {
     assert_eq!(config.api.history.max_bytes, None);
     assert!(!config.protect.auth.enabled);
     assert!(!config.protect.crypto.enabled);
+    assert!(config.compat.deny.is_empty());
 }
 
 #[test]

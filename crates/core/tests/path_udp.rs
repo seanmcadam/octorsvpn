@@ -12,7 +12,8 @@ use octorsvpn_underlay::{
     Family as UnderlayFamily, PathRole as UnderlayRole, PlainProtector, ProtectError, UdpUnderlay,
 };
 use octorsvpn_wire::{
-    FLAG_RESERVED_MASK, Frame, FrameType, HEADER_LEN, Header, Payload, WIRE_VERSION,
+    FLAG_RESERVED_MASK, Frame, FrameType, HEADER_LEN, Header, Hello, Payload, ProtocolRelease,
+    WIRE_VERSION,
 };
 
 fn registry() -> Registry {
@@ -43,6 +44,44 @@ fn data_frame(payload: &[u8]) -> Frame {
         extensions: Vec::new(),
         extension_bytes: Vec::new(),
         payload: Payload::Data(payload.to_vec()),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn hello_frame(site_id: u32) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Hello.code(),
+            flags: 0,
+            path_id: 0,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us: 1_000,
+            session: 0,
+            payload_len: 0,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Hello(Hello {
+            wire_version: WIRE_VERSION,
+            min_wire_version: WIRE_VERSION,
+            flags: 0,
+            reserved: 0,
+            protocol: ProtocolRelease {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            site_id,
+            features: 0,
+            node_id: [1; 16],
+            nonce: 7,
+            implementation_id: "octorsvpn".to_string(),
+            software_version: "v0.6.0-dev".to_string(),
+        }),
         reserved_payload_nonzero: false,
         reserved_fields: Vec::new(),
     }
@@ -299,6 +338,33 @@ fn path_udp_counts_live_decode_errors_each_family() {
             &[("path", "wan"), ("family", family.as_str())],
             1.0,
         );
+    });
+    coverage.check().expect("ipv4 and ipv6");
+}
+
+#[test]
+fn path_udp_hello_carries_site_id_each_family() {
+    let mut coverage = FamilyCoverage::new();
+    coverage.run_dual_stack("path_udp_hello", |family| {
+        let registry = registry();
+        let mut pair = open_pair(&registry, family);
+        send_frame(&pair.client_path, &pair.client_udp, &hello_frame(1));
+        let got = recv_frame(&mut pair.server_path, &pair.server_udp, &registry);
+        match got.payload {
+            Payload::Hello(hello) => {
+                assert_eq!(hello.site_id, 1);
+                assert_eq!(hello.node_id, [1; 16]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let err = pair
+            .client_path
+            .encode_frame(&hello_frame(0))
+            .expect_err("site id 0");
+        match err {
+            PathError::Encode(reason) => assert_eq!(reason, "site_id_zero"),
+            other => panic!("{other:?}"),
+        }
     });
     coverage.check().expect("ipv4 and ipv6");
 }

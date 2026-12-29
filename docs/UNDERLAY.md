@@ -19,7 +19,7 @@ wire layout.
 | Link MTU | Read from the interface that holds the bound local address. Loopback may report 65536, so the stored value is a `u32`. Recorded as `path_link_mtu_bytes{path,family}`. |
 | Too big | A payload longer than `link MTU` minus IP/UDP overhead, or a kernel `EMSGSIZE`, is `UnderlayError::TooBig`. The path counts `underlay_msg_too_big_total{path,family}`. |
 | Plain protector | Copies bytes. Checks frame length (spec §2.6) and Version (spec §3.2). Overhead is 0. Inner layers never seal or open. |
-| `crates/core` `Path` | Encodes and decodes frames. No sockets. Path ID is a local `u16` assigned at start (OQ-21 on this pin). |
+| `crates/core` `Path` | Encodes and decodes frames. No sockets. Path ID is a sender-local `u16` assigned at start and unique within a Session. The two ends need not agree. A receiver identifies the path by the underlay socket the frame arrived on (OQ-21, closed in `v1.0.0-draft.8`). |
 
 M7 carries decoded frames without a Hello gate. Data before Hello is an
 M8 drop (`OVPN-W3003`). Handshake, ping, and MTU probe wait for later
