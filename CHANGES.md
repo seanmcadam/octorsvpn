@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.0.1 (M0) — 2026-12-29
+
 - M0 skeleton: Cargo workspace (edition 2024, `rust-version = 1.92`),
   GPL-2.0-only `LICENSE`, `crates/wire` and `crates/metrics`, and GitHub
   Actions CI on MSRV 1.92 and stable (`fmt`, `clippy -D warnings`,
