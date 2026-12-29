@@ -3,8 +3,8 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-This tree is at milestone M0: Cargo workspace, CI, metrics registry, and
-the protocol pin. The development plan is in
+This tree is at milestone M1: message catalog, logging, software version,
+and the `octorsvpn` CLI and daemon skeleton. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -34,6 +34,17 @@ selected count. Decode is pending until M4.
 `cargo test -p octorsvpn-metrics` checks the registry and that the JSON
 snapshot contains `octovpn_build_info`, `octovpn_start_time_seconds`,
 and `octovpn_metrics_series`.
+
+`cargo test -p octorsvpn-log` loads `registry/messages.json` and checks
+log records for level, code, msg, subsystem, and version.
+
+```bash
+cargo run -p octorsvpn -- version
+cargo run -p octorsvpn -- help
+```
+
+Until a software tag exists, `octorsvpn version` prints `v0.0.1-dev`.
+`check-config` and `check-privileges` are stubs until M2 and M3.
 
 Release notes accumulate in [`CHANGES.md`](CHANGES.md). Logo art is in
 [`art/`](art/).

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_octorsvpn"))
+}
+
+#[test]
+fn version_prints_the_embedded_string() {
+    let output = bin().arg("version").output().expect("run version");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    let version = stdout.trim();
+    assert!(!version.is_empty(), "version output is empty");
+    assert!(
+        version.starts_with('v'),
+        "version {version:?} does not look like a software tag"
+    );
+    // Until a tag exists the fallback is v0.0.1-dev. After a tag, git
+    // describe supplies the string. Either form is accepted here.
+    assert!(
+        version == "v0.0.1-dev" || version.starts_with("v0."),
+        "unexpected version {version:?}"
+    );
+}
+
+#[test]
+fn help_lists_m1_commands() {
+    let output = bin().arg("help").output().expect("run help");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    for cmd in ["run", "check-config", "check-privileges", "version", "help"] {
+        assert!(stdout.contains(cmd), "help missing {cmd}:\n{stdout}");
+    }
+}
+
+#[test]
+fn check_config_stub_exits_nonzero() {
+    let output = bin()
+        .args(["check-config", "config.json"])
+        .output()
+        .expect("run check-config");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E2001"), "{stderr}");
+}
+
+#[test]
+fn check_privileges_stub_exits_nonzero() {
+    let output = bin()
+        .arg("check-privileges")
+        .output()
+        .expect("run check-privileges");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E6002"), "{stderr}");
+}
+
+#[test]
+fn unknown_command_exits_nonzero() {
+    let output = bin().arg("no-such-command").output().expect("run unknown");
+    assert!(!output.status.success());
+}
+
+#[test]
+fn run_logs_daemon_ready_with_required_fields() {
+    let mut child = bin()
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn run");
+
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let found = line.contains("OVPN-N1001");
+                    lines.push_str(&line);
+                    if found {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+
+    let lines = reader_thread.join().expect("stderr reader");
+    let _ = child.kill();
+    let _ = child.wait();
+    let ready = lines
+        .lines()
+        .find(|line| line.contains("OVPN-N1001"))
+        .map(ToOwned::to_owned);
+
+    let line = ready.expect("daemon ready log line");
+    let rec: serde_json::Value = serde_json::from_str(line.trim()).unwrap_or_else(|err| {
+        panic!("run log is not JSON ({err}): {line}");
+    });
+    assert_eq!(rec["level"], "NOTICE");
+    assert_eq!(rec["code"], "OVPN-N1001");
+    assert_eq!(rec["msg"], "daemon ready");
+    assert_eq!(rec["subsystem"], "core");
+    assert!(rec["version"].as_str().unwrap().starts_with('v'));
+}
+
+#[test]
+fn run_exits_on_sigterm() {
+    let mut child = bin()
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn run");
+
+    thread::sleep(Duration::from_millis(200));
+    let pid = child.id();
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .expect("kill");
+    assert!(status.success());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            assert!(status.success(), "run exited {status}");
+            return;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("run did not exit after SIGTERM");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}

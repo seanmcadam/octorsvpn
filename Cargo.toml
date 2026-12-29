@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/wire",
     "crates/metrics",
+    "crates/log",
+    "bins/octorsvpn",
 ]
 
 [workspace.package]

@@ -7,6 +7,16 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M1 catalog, logging, version, and CLI: load `registry/messages.json`
+  from the pin (append-only `OVPN-xxxx` codes), structured logging per
+  `docs/LOGGING.md` (eight syslog levels, required fields, stack at ERR
+  and above, panic recovered at task boundaries and logged at CRIT),
+  version from `git describe --tags --dirty` with fallback `v0.0.1-dev`,
+  and one `octorsvpn` binary with `run`, `check-config` (stub until M2),
+  `check-privileges` (stub until M3), `version`, and `help`. Metrics:
+  `log_messages_total{level,code}` and `octovpn_build_info`. systemd
+  notify is deferred. `octorsvpncfg` and `octorsvpn-peer` stay out until
+  M2 and M6.
 - M0 skeleton: Cargo workspace (edition 2024, `rust-version = 1.92`),
   GPL-2.0-only `LICENSE`, `crates/wire` and `crates/metrics`, and GitHub
   Actions CI on MSRV 1.92 and stable (`fmt`, `clippy -D warnings`,
