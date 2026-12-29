@@ -15,10 +15,11 @@ fn ipv4_path_listen_below_1024_requires_bind_service() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [{
               "name": "wan-v4",
-              "listen": "0.0.0.0:443",
-              "remote": "192.0.2.10:4500"
+              "role": "server",
+              "listen": "0.0.0.0:443"
             }]
           }],
           "api": {"listeners": [{"address": "127.0.0.1:9100"}]}
@@ -43,10 +44,11 @@ fn ipv6_path_listen_below_1024_requires_bind_service() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [{
               "name": "wan-v6",
-              "listen": "[::]:443",
-              "remote": "[2001:db8::10]:4500"
+              "role": "server",
+              "listen": "[::]:443"
             }]
           }],
           "api": {"listeners": [{"address": "[::1]:9100"}]}
@@ -122,8 +124,10 @@ fn ipv4_connect_only_path_needs_no_bind_service() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [{
               "name": "wan-v4",
+              "role": "client",
               "remote": "192.0.2.10:443"
             }]
           }],
@@ -140,8 +144,10 @@ fn ipv6_connect_only_path_needs_no_bind_service() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [{
               "name": "wan-v6",
+              "role": "client",
               "remote": "[2001:db8::10]:443"
             }]
           }],

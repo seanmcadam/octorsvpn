@@ -22,17 +22,17 @@ const WIRE_CODES: &[(&str, &str)] = &[
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.4");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.5");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "3de88fed65be3946f6402a003af3ed556f84de8d"
+        "867ab36344e9787103c2642ba567883d3ea14bdc"
     );
 }
 
 #[test]
 fn catalog_loads_every_pin_code() {
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 46);
+    assert_eq!(catalog.len(), 50);
     for code in catalog.codes() {
         assert!(
             code.starts_with("OVPN-"),
@@ -46,6 +46,10 @@ fn catalog_loads_every_pin_code() {
     }
     assert!(catalog.get("OVPN-N1001").is_some());
     assert!(catalog.get("OVPN-E1003").is_some());
+    assert!(catalog.get("OVPN-E2006").is_some());
+    assert!(catalog.get("OVPN-E2007").is_some());
+    assert!(catalog.get("OVPN-E2008").is_some());
+    assert!(catalog.get("OVPN-E2009").is_some());
     assert!(catalog.get("OVPN-E9999").is_none());
 }
 
@@ -90,7 +94,7 @@ fn catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.4",
+  "protocol": "v1.0.0-draft.5",
   "append_only": true,
   "error_codes_mapping": { "codes": [] },
   "entries": [

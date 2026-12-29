@@ -5,16 +5,17 @@ use std::time::Duration;
 
 use octorsvpn_config::{
     CONFIG_SCHEMA_JSON, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, check_protocol_pin,
-    config_examples_dir, config_schema_path, load_path, load_str,
+    config_examples_dir, config_schema_path, load_path, load_str, protocol_root,
 };
+use serde_json::Value;
 
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.4");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.5");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "3de88fed65be3946f6402a003af3ed556f84de8d"
+        "867ab36344e9787103c2642ba567883d3ea14bdc"
     );
 }
 
@@ -42,16 +43,17 @@ fn every_valid_pin_example_loads() {
         loaded += 1;
     }
     names.sort();
-    assert_eq!(
-        loaded, 13,
-        "expected thirteen valid pin examples: {names:?}"
-    );
+    assert_eq!(loaded, 16, "expected sixteen valid pin examples: {names:?}");
 }
 
 #[test]
-fn every_invalid_pin_example_fails() {
+fn every_invalid_pin_example_fails_with_named_code() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let dir = config_examples_dir();
+    let codes_path = protocol_root().join("schema/config-invalid-codes.json");
+    let codes_text = fs::read_to_string(&codes_path).expect("read config-invalid-codes.json");
+    let codes: Value = serde_json::from_str(&codes_text).expect("parse config-invalid-codes.json");
+    let codes = codes.as_object().expect("catalog-code map");
     let mut rejected = 0;
     let mut names = Vec::new();
     for entry in fs::read_dir(&dir).expect("read examples") {
@@ -60,10 +62,14 @@ fn every_invalid_pin_example_fails() {
         if !name.starts_with("invalid-") || !name.ends_with(".json") {
             continue;
         }
+        let expected = codes
+            .get(&name)
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("{name} missing from config-invalid-codes.json"));
         let err = load_path(&path).expect_err(&format!("{name} MUST be rejected"));
-        assert!(
-            err.code.starts_with("OVPN-E200"),
-            "{name} rejected with unexpected code {}: {err}",
+        assert_eq!(
+            err.code, expected,
+            "{name} rejected with {} ({err}), expected {expected}",
             err.code
         );
         names.push(name);
@@ -71,8 +77,13 @@ fn every_invalid_pin_example_fails() {
     }
     names.sort();
     assert_eq!(
-        rejected, 24,
-        "expected twenty-four invalid pin examples: {names:?}"
+        rejected, 36,
+        "expected thirty-six invalid pin examples: {names:?}"
+    );
+    assert_eq!(
+        codes.len(),
+        36,
+        "config-invalid-codes.json MUST name every invalid fixture"
     );
 }
 

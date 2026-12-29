@@ -14,7 +14,8 @@ use crate::duration::parse_duration;
 use crate::error::ConfigError;
 use crate::model::{
     Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag, Log, Mtu,
-    PathConfig, PluginPlaceholder, Protect, Redundancy, Scheduler, Site, UnderlayKind,
+    PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site,
+    UnderlayKind,
 };
 use crate::schema::validate_schema;
 
@@ -77,7 +78,7 @@ struct RawConfig {
 #[serde(deny_unknown_fields)]
 struct RawSite {
     name: String,
-    id: Option<u32>,
+    id: u32,
     #[serde(default)]
     prefixes: Vec<String>,
     #[serde(default)]
@@ -91,10 +92,11 @@ struct RawSite {
 #[serde(deny_unknown_fields)]
 struct RawPath {
     name: String,
+    role: String,
     underlay: Option<String>,
     fallback: Option<String>,
     listen: Option<String>,
-    remote: String,
+    remote: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +110,7 @@ struct RawEndpoint {
     device: Option<String>,
     precreated: Option<bool>,
     listen: Option<String>,
+    route_table: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +257,16 @@ fn apply_site(index: usize, raw: RawSite) -> Result<Site, ConfigError> {
 }
 
 fn apply_path(key: &str, raw: RawPath) -> Result<PathConfig, ConfigError> {
+    let role = match raw.role.as_str() {
+        "server" => PathRole::Server,
+        "client" => PathRole::Client,
+        other => {
+            return Err(ConfigError::invalid_path_role(format!(
+                "path role {other:?} is not allowed"
+            ))
+            .key(format!("{key}.role")));
+        }
+    };
     let underlay = match raw.underlay.as_deref().unwrap_or("udp") {
         "udp" => UnderlayKind::Udp,
         "tcp" => UnderlayKind::Tcp,
@@ -276,9 +289,40 @@ fn apply_path(key: &str, raw: RawPath) -> Result<PathConfig, ConfigError> {
         Some(listen) => Some(ListenAddr::parse(&format!("{key}.listen"), &listen)?),
         None => None,
     };
-    let remote = ListenAddr::parse(&format!("{key}.remote"), &raw.remote)?;
+    let remote = match raw.remote {
+        Some(remote) => Some(ListenAddr::parse(&format!("{key}.remote"), &remote)?),
+        None => None,
+    };
+    match role {
+        PathRole::Server if listen.is_none() => {
+            return Err(
+                ConfigError::invalid_path_role("server path requires listen")
+                    .key(format!("{key}.listen")),
+            );
+        }
+        PathRole::Server if remote.is_some() => {
+            return Err(
+                ConfigError::invalid_path_role("server path MUST NOT set remote")
+                    .key(format!("{key}.remote")),
+            );
+        }
+        PathRole::Client if remote.is_none() => {
+            return Err(
+                ConfigError::invalid_path_role("client path requires remote")
+                    .key(format!("{key}.remote")),
+            );
+        }
+        PathRole::Client if listen.is_some() => {
+            return Err(
+                ConfigError::invalid_path_role("client path MUST NOT set listen")
+                    .key(format!("{key}.listen")),
+            );
+        }
+        _ => {}
+    }
     Ok(PathConfig {
         name: raw.name,
+        role,
         underlay,
         fallback,
         listen,
@@ -311,6 +355,7 @@ fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> 
         Some(listen) => Some(ListenAddr::parse(&format!("{key}.listen"), &listen)?),
         None => None,
     };
+    let route_table = apply_route_table(key, kind, raw.route_table)?;
     Ok(Endpoint {
         name: raw.name,
         kind,
@@ -318,7 +363,66 @@ fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> 
         device: raw.device.unwrap_or_default(),
         precreated: raw.precreated.unwrap_or(false),
         listen,
+        route_table,
     })
+}
+
+fn apply_route_table(
+    key: &str,
+    kind: EndpointKind,
+    raw: Option<serde_json::Value>,
+) -> Result<Option<RouteTable>, ConfigError> {
+    match (kind, raw) {
+        (EndpointKind::Tun, None) => Ok(Some(RouteTable::default())),
+        (EndpointKind::Tun, Some(value)) => {
+            parse_route_table(&format!("{key}.route_table"), &value).map(Some)
+        }
+        (_, None) => Ok(None),
+        (_, Some(_)) => Err(ConfigError::invalid_route_table(
+            "route_table is valid only on a tun endpoint",
+        )
+        .key(format!("{key}.route_table"))),
+    }
+}
+
+fn parse_route_table(key: &str, value: &serde_json::Value) -> Result<RouteTable, ConfigError> {
+    match value {
+        serde_json::Value::Number(number) => {
+            let Some(id) = number.as_u64() else {
+                return Err(
+                    ConfigError::invalid_route_table("route_table number is out of range")
+                        .key(key.to_string()),
+                );
+            };
+            if id > u64::from(u32::MAX) {
+                return Err(
+                    ConfigError::invalid_route_table("route_table number is out of range")
+                        .key(key.to_string())
+                        .value(id.to_string()),
+                );
+            }
+            Ok(RouteTable::Id(id as u32))
+        }
+        serde_json::Value::String(name) if route_table_name_valid(name) => {
+            Ok(RouteTable::Name(name.clone()))
+        }
+        other => Err(ConfigError::invalid_route_table(
+            "route_table is not a Linux table name or number",
+        )
+        .key(key.to_string())
+        .value(other.to_string())),
+    }
+}
+
+fn route_table_name_valid(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
 }
 
 fn apply_scheduler(key: &str, raw: Option<RawScheduler>) -> Result<Scheduler, ConfigError> {
@@ -534,6 +638,7 @@ fn parse_optional_duration(
 
 fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
     unique_names("sites", config.sites.iter().map(|site| site.name.as_str()))?;
+    unique_site_ids(config)?;
     unique_names(
         "endpoints",
         config
@@ -542,6 +647,10 @@ fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
             .map(|endpoint| endpoint.name.as_str()),
     )?;
     for (index, site) in config.sites.iter().enumerate() {
+        if site.id == 0 {
+            return Err(ConfigError::invalid_site_id("site id 0 is reserved")
+                .key(format!("sites[{index}].id")));
+        }
         unique_names(
             &format!("sites[{index}].paths"),
             site.paths.iter().map(|path| path.name.as_str()),
@@ -626,6 +735,20 @@ fn check_scheduler(key: &str, scheduler: Option<&Scheduler>) -> Result<(), Confi
         ))
         .key(key))
     }
+}
+
+fn unique_site_ids(config: &Config) -> Result<(), ConfigError> {
+    let mut seen = BTreeSet::new();
+    for (index, site) in config.sites.iter().enumerate() {
+        if !seen.insert(site.id) {
+            return Err(
+                ConfigError::invalid_site_id(format!("duplicate site id {}", site.id))
+                    .key(format!("sites[{index}].id"))
+                    .value(site.id.to_string()),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn unique_names<'a>(key: &str, names: impl Iterator<Item = &'a str>) -> Result<(), ConfigError> {

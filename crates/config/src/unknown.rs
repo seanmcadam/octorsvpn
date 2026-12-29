@@ -17,7 +17,7 @@ const ROOT: &[&str] = &[
     "protect",
 ];
 const SITE: &[&str] = &["name", "id", "prefixes", "paths", "endpoints", "scheduler"];
-const PATH: &[&str] = &["name", "underlay", "fallback", "listen", "remote"];
+const PATH: &[&str] = &["name", "role", "underlay", "fallback", "listen", "remote"];
 const ENDPOINT: &[&str] = &[
     "name",
     "type",
@@ -25,8 +25,16 @@ const ENDPOINT: &[&str] = &[
     "device",
     "precreated",
     "listen",
+    "route_table",
 ];
 const SCHEDULER: &[&str] = &["redundancy", "m", "adaptive"];
+const RESERVED_SCHEDULER: &[&str] = &[
+    "demote_loss_ratio",
+    "recover_loss_ratio",
+    "adapt_hold",
+    "rank_hysteresis",
+    "target_loss_ratio",
+];
 const MTU: &[&str] = &[
     "max",
     "probe_interval",
@@ -50,6 +58,36 @@ const HISTORY: &[&str] = &[
 ];
 const PROTECT: &[&str] = &["auth", "crypto"];
 const PLUGIN: &[&str] = &["enabled", "scheme"];
+
+/// Reject reserved adaptive keys (`OVPN-E2007`) before unknown-field checks.
+pub fn reject_reserved_keys(instance: &Value) -> Result<(), ConfigError> {
+    let Some(root) = instance.as_object() else {
+        return Ok(());
+    };
+    if let Some(scheduler) = root.get("scheduler") {
+        reject_reserved_scheduler("scheduler", scheduler)?;
+    }
+    if let Some(sites) = root.get("sites").and_then(Value::as_array) {
+        for (index, site) in sites.iter().enumerate() {
+            if let Some(scheduler) = site.get("scheduler") {
+                reject_reserved_scheduler(&format!("sites[{index}].scheduler"), scheduler)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_reserved_scheduler(key: &str, value: &Value) -> Result<(), ConfigError> {
+    let Some(obj) = value.as_object() else {
+        return Ok(());
+    };
+    for reserved in RESERVED_SCHEDULER {
+        if obj.contains_key(*reserved) {
+            return Err(ConfigError::reserved_key(format!("{key}.{reserved}")));
+        }
+    }
+    Ok(())
+}
 
 /// Reject the first unknown field. `log.subsystems` keys are open.
 pub fn reject_unknown_fields(instance: &Value) -> Result<(), ConfigError> {

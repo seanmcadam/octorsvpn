@@ -75,6 +75,23 @@ impl ConfigError {
         .key("api.tls")
         .value(format!("cert_file={cert_file} key_file={key_file}"))
     }
+
+    pub fn invalid_site_id(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2006", reason)
+    }
+
+    pub fn reserved_key(key: impl Into<String>) -> Self {
+        let key = key.into();
+        Self::new("OVPN-E2007", format!("reserved config key {key}")).key(key)
+    }
+
+    pub fn invalid_path_role(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2008", reason)
+    }
+
+    pub fn invalid_route_table(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2009", reason)
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -103,6 +120,10 @@ fn catalog_message(code: &str) -> &'static str {
         "OVPN-E2003" => "history window and memory cap both set",
         "OVPN-E2004" => "invalid address or prefix",
         "OVPN-E2005" => "TLS cert and key must both be set or both empty",
+        "OVPN-E2006" => "invalid site id",
+        "OVPN-E2007" => "reserved config key",
+        "OVPN-E2008" => "invalid path role",
+        "OVPN-E2009" => "invalid route table",
         _ => "invalid config",
     }
 }

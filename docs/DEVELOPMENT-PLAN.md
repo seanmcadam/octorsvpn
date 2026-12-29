@@ -10,9 +10,9 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.4` |
-| Commit | `3de88fed65be3946f6402a003af3ed556f84de8d` |
-| Previous pin | `v1.0.0-draft.3` at `279b30cac3677f851d6c2b69b4296db2bd688f91` |
+| Pin | annotated tag `v1.0.0-draft.5` |
+| Commit | `867ab36344e9787103c2642ba567883d3ea14bdc` |
+| Previous pin | `v1.0.0-draft.4` at `3de88fed65be3946f6402a003af3ed556f84de8d` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -259,7 +259,7 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.4` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.5` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
@@ -300,7 +300,7 @@ struct Config {
 
 struct Site {
     name: String,
-    id: Option<u32>,          // assignment open
+    id: u32,                  // required; 1..=4294967295; 0 reserved; unique
     prefixes: Vec<IpPrefix>,
     paths: Vec<PathConfig>,
     endpoints: Vec<Endpoint>,
@@ -309,25 +309,33 @@ struct Site {
 
 struct PathConfig {
     name: String,
+    role: PathRole,           // server binds listen; client dials remote
     underlay: UnderlayKind,   // udp default; tcp allowed; quic rejected
     fallback: Fallback,       // empty or tcp
-    listen: Option<SocketAddr>,
-    remote: SocketAddr,       // required; IPv6 must be [addr]:port
+    listen: Option<SocketAddr>, // required for server; omitted for client
+    remote: Option<SocketAddr>, // required for client; omitted for server
 }
 ```
 
 Endpoint types: `loop`, `sink`, `generator`, `tun`, `tap`, `proxy`.
-A pre-created TUN or TAP requires a non-empty `device`. Scheduler
-redundancy `n` / `n+1` / `n+m`: `m` is allowed only with `n+m`.
-A per-site `scheduler` replaces the global block as a whole. Open
-config items are listed in section 8.
+A pre-created TUN or TAP requires a non-empty `device`. A TUN records
+`route_table` (default `main`) and installs site prefixes there at M21.
+A TAP adds no IP routes; MAC keys wait for M22. Scheduler redundancy
+`n` / `n+1` / `n+m`: `m` is allowed only with `n+m`. Adaptive defaults
+are normative (`demote_loss_ratio` 0.05, `recover_loss_ratio` 0.02,
+`adapt_hold` 30s, `rank_hysteresis` 5ms, `target_loss_ratio` 0.01);
+those config keys are reserved (`OVPN-E2007`). A per-site `scheduler`
+replaces the global block as a whole.
 
 ### 2.8 Metrics, messages, API
 
-- Metrics: every series in `registry/metrics.json` (123 entries at this
+- Metrics: every series in `registry/metrics.json` (128 entries at this
   pin) once the corresponding function exists. Names, types, units, and
-  labels are append-only.
-- Messages: every code in `registry/messages.json` (46 entries). Wire
+  labels are append-only. Config load and reload series are
+  `config_loads_total{result}`, `config_validation_errors_total{code}`,
+  `config_reloads_total{result}`, `config_reload_restart_required_total`,
+  and `config_last_reload_success_timestamp_seconds`.
+- Messages: every code in `registry/messages.json` (50 entries). Wire
   codes in `registry/error-codes.json` keep the same code and name.
 - API responses validate against `schema/api/*.schema.json`. Error body
   is the envelope in `schema/api/error.schema.json`. Catalog code in that
@@ -446,7 +454,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.4` and every current vector label is `v1.0.0-draft.1`, so a claim of `v1.0.0-draft.4` runs the whole corpus. A later vector labelled `v1.0.0-draft.4` is skipped by a claim of `v1.0.0-draft.1` and run by a claim of `v1.0.0`. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.5` and every current vector label is `v1.0.0-draft.1`, so a claim of `v1.0.0-draft.5` runs the whole corpus. A later vector labelled `v1.0.0-draft.5` is skipped by a claim of `v1.0.0-draft.1` and run by a claim of `v1.0.0`. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -490,8 +498,10 @@ tool's root path resolves. Prefer invoking it as
 - Config: every `schema/examples/valid-*.json` loads. Every
   `schema/examples/invalid-*.json` is rejected. Semantic checks in
   `docs/CONFIG.md` run after schema checks: real address parse, name
-  uniqueness, pre-created TUN/TAP `device`, scheduler `m`, and history
-  window versus memory cap.
+  uniqueness, site `id`, path `role`, reserved adaptive keys,
+  `route_table`, pre-created TUN/TAP `device`, scheduler `m`, and
+  history window versus memory cap. Each invalid pin example MUST
+  produce the catalog code in `schema/config-invalid-codes.json`.
 - API: live responses validate against `schema/api/*.schema.json`.
   Fixtures under `schema/api/examples/` are the first schema tests.
 - Metrics coverage test: registered series names are a subset of
@@ -508,7 +518,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.4`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.5`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order. It does not use
   software version except for implementation-row and deny-list matches.
 - After accept, the path refuses to send a frame or extension that needs
@@ -631,10 +641,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.4`, commit `3de88fed65be3946f6402a003af3ed556f84de8d`.
+  `v1.0.0-draft.5`, commit `867ab36344e9787103c2642ba567883d3ea14bdc`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.4`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.5`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -707,6 +717,7 @@ Scope: required caps from config, effective caps, non-zero exit with the
 `preflight_effective_caps{cap}`, `preflight_missing_caps`. Loop, sink,
 and generator need no caps. TUN/TAP need `CAP_NET_ADMIN` unless
 `precreated`. A listener below port 1024 needs `CAP_NET_BIND_SERVICE`.
+A path `listen` counts only when `role` is `server`.
 
 Divergence from Go: read capabilities with the `caps` crate or a small
 `capget` wrapper, not `golang.org/x/sys/unix`. Same preflight contract.
@@ -1010,6 +1021,9 @@ IPv4 and IPv6.
   pin default: HTTP on `127.0.0.1:9100` and `[::1]:9100`.
 - `SIGHUP` reloads `log` settings, API TLS certificate and key, and the
   API allowlist. Other changes need a restart. The project is Linux-only.
+  Loads and reloads record the config metrics named in section 2.8.
+- Site `id` is required. Path `role` is `server` or `client`. Reserved
+  adaptive keys are rejected. TUN `route_table` defaults to `main`.
 - IPv6 listen and remote addresses MUST be bracketed. Unbracketed
   `::1:9100` is rejected.
 - `octorsvpn check-config` and `octorsvpncfg validate` share the config
@@ -1053,7 +1067,7 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.4` has no stability guarantee. Expect
+- Draft pin. `v1.0.0-draft.5` has no stability guarantee. Expect
   later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
   stay easy to change.
 - Proposed compatibility points A, B, and C can reverse. Keep them in
@@ -1091,7 +1105,15 @@ window versus memory cap, TCP fallback on TCP, and Linux-only `SIGHUP`
 reload of log settings, TLS cert/key, and API allowlist. Manifest
 `protocol` is `v1.0.0-draft.4`. Vector and registry `introduced_in`
 labels stay `v1.0.0-draft.1`. Wire layouts and the compatibility table
-are unchanged.
+are unchanged. The workspace was then re-pinned from `v1.0.0-draft.4`
+to `v1.0.0-draft.5`. That re-pin closed the remaining CONFIG questions:
+site `id`, adaptive scheduler defaults, path `role`, and TUN versus TAP
+routes. It added catalog codes `OVPN-E2006`..`OVPN-E2009` and the
+config load and reload metrics. Manifest `protocol` is
+`v1.0.0-draft.5`. Existing vector and registry `introduced_in` labels
+stay `v1.0.0-draft.1`. New metric and catalog labels are
+`v1.0.0-draft.5`. Wire layouts and the compatibility table are
+unchanged. Spec section 13 adds OQ-38.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1167,7 +1189,7 @@ blocked.
 | OQ-35 | spec §7.2 | Proposed point A: higher means higher protocol release. Implement as written | M8 |
 | OQ-36 | spec §7.2 | Proposed point B: on a tie, a reject from either side stands. Implement as written | M8 |
 | OQ-37 | spec §7.3 | Proposed point C: unknown release is rejected. Implement as written | M8 |
-| CONFIG | CONFIG open list | Site id assignment, adaptive thresholds, listen versus connect-only, TAP versus TUN route keys | M2, M14, M18, M22 |
+| OQ-38 | spec §13 | Site id on the handshake for loop detection. Config already requires a unique id. Do not invent a handshake field | M8 |
 | API | API open list | Paths other than `/api/v1/metrics`, site key, history query, latency/loss aggregation, histograms, pagination | O2, O5 |
 | LOGGING | LOGGING open list | Subsystem name set, `u16` mapping, `log_messages_total` labels, journal NOTICE versus INFO | M1 |
 | TESTING | TESTING open list | Family-helper interface, netns in public CI, interop software-version rows, histogram assertions | M5, M15, interop |
@@ -1180,8 +1202,8 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.4`. The open-question text is
-unchanged from `v1.0.0-draft.2`:
+Wire spec section 13, tag `v1.0.0-draft.5`. OQ-1 through OQ-37 are
+unchanged from `v1.0.0-draft.2`. OQ-38 is new:
 
 - OQ-1 (spec §5.11, §6.2): Fragment extension encoding: raw 8-byte block after the 32-byte header (Header length at least 40), or TLV type 1 with a 4-byte TLV header plus 8-byte value (Header length at least 44)? The design plan states both.
 - OQ-2 (spec §5.12, §5.13): Confirm the Hello and HelloAck payload layouts. They carry protocol release, implementation id, software version, feature bits, and the HelloAck verdict.
@@ -1219,16 +1241,14 @@ unchanged from `v1.0.0-draft.2`:
 - OQ-35 (spec §7.2): Proposed, pending Sean's confirmation: "higher version" means the higher protocol release.
 - OQ-36 (spec §7.2): Proposed, pending Sean's confirmation: when both ends implement the same protocol release, a reject from either side stands.
 - OQ-37 (spec §7.3): Proposed, pending Sean's confirmation: an unknown peer protocol release missing from the deciding end's table is rejected.
+- OQ-38 (spec §13): The site `id` will be carried in the handshake for loop detection. Config requires a unique unsigned 32-bit site id, and `0` is reserved. This Draft does not add that handshake field.
 
-`docs/CONFIG.md` open questions:
-
-- Site `id` assignment rules.
-- Adaptive loss thresholds and hold times.
-- Underlay listen versus connect-only.
-- TAP versus TUN route installation keys.
+`docs/CONFIG.md` open questions: none. The four earlier questions closed
+in `v1.0.0-draft.5`.
 
 Deferred in `docs/CONFIG.md`, not open for this Draft: Node ID, Path ID,
-proxy keys, generator keys, and auth/crypto scheme names.
+proxy keys, generator keys, auth/crypto scheme names, site id on the
+wire, adaptive threshold config keys, and TAP MAC route keys.
 
 `docs/API.md` open questions:
 
@@ -1273,6 +1293,13 @@ the global block as a whole; `m` is allowed only with `n+m`;
 to window `1h`; TCP fallback on a TCP underlay is rejected; `SIGHUP`
 reloads log settings, API TLS cert/key, and the API allowlist; the
 project is Linux-only. Spec section 13 open questions are unchanged.
+
+Resolved in `v1.0.0-draft.5`: site `id` is required, unique, and in
+`1..=4294967295`; adaptive scheduler defaults are normative and the
+matching config keys are reserved; path `role` is `server` or `client`;
+a TUN installs site prefixes into `route_table` (default `main`) and a
+TAP adds no IP routes. Catalog codes `OVPN-E2006`..`OVPN-E2009` and
+config load/reload metrics were added. Spec section 13 adds OQ-38.
 
 ### Open questions for Sean
 

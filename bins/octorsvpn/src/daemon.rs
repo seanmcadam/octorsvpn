@@ -6,9 +6,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use octorsvpn_config::{Config, HangupReload, load_path, load_str};
+use octorsvpn_config::{Config, ConfigError, HangupReload, load_path, load_str};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
-use octorsvpn_metrics::{Registry, register_process};
+use octorsvpn_metrics::{
+    Registry, record_load, record_reload, record_reload_restart_required, record_reload_success,
+    record_validation_error, register_process, register_reload_timestamp,
+};
 use octorsvpn_priv::{
     CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, apply_metrics,
     current_exe_fix, run_preflight,
@@ -29,9 +32,10 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     let catalog = Catalog::load_pinned()?;
     let registry = Arc::new(Registry::from_pinned_catalog()?);
     register_process(&registry, VERSION, COMMIT, SystemTime::now())?;
+    register_reload_timestamp(&registry)?;
 
     let config = match &config_path {
-        Some(path) => Some(load_path(path).map_err(|err| err.to_string())?),
+        Some(path) => Some(load_recorded(path, &registry)?),
         None => None,
     };
     let preflight_config = match &config {
@@ -82,6 +86,7 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     // API listener, TLS serving, and allowlist enforcement land in O2.
     // Keep the hangup-reloadable subset so SIGHUP can refresh it now.
     let mut hangup_state = config.as_ref().map(Config::hangup_reload);
+    let running_config = config.clone();
 
     // Arm signals before the ready log so a hangup or terminate that
     // arrives as soon as the process is ready is handled, not fatal.
@@ -99,7 +104,9 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
                 // need a restart. Linux-only; the signal is SIGHUP.
                 if let Err(err) = reload_on_hangup(
                     &logger,
+                    &registry,
                     config_path.as_deref(),
+                    running_config.as_ref(),
                     &mut hangup_state,
                 ) {
                     let _ = logger.emit(
@@ -132,22 +139,62 @@ fn apply_log_builder(builder: LoggerBuilder, config: &Config) -> Result<LoggerBu
     Ok(builder)
 }
 
+fn load_recorded(path: &str, registry: &Registry) -> Result<Config, String> {
+    match load_path(path) {
+        Ok(config) => {
+            record_load(registry, true)?;
+            Ok(config)
+        }
+        Err(err) => {
+            record_load(registry, false)?;
+            record_validation_error(registry, err.code)?;
+            Err(err.to_string())
+        }
+    }
+}
+
 fn reload_on_hangup(
     logger: &Logger,
+    registry: &Registry,
     config_path: Option<&str>,
+    running: Option<&Config>,
     hangup_state: &mut Option<HangupReload>,
 ) -> Result<(), String> {
     let Some(path) = config_path else {
         logger.set_level(Level::DEFAULT);
         return Ok(());
     };
-    let config = load_path(path).map_err(|err| err.to_string())?;
+    let loaded = load_path(path);
+    record_load(registry, loaded.is_ok())?;
+    record_reload(registry, loaded.is_ok())?;
+    let config = match loaded {
+        Ok(config) => config,
+        Err(err) => {
+            record_validation_error(registry, err.code)?;
+            return Err(config_error_text(&err));
+        }
+    };
+    if restart_required(running, &config) {
+        record_reload_restart_required(registry)?;
+    }
     let reload = config.hangup_reload();
     apply_log_reload(logger, &reload)?;
     // TLS cert/key bytes and allowlist enforcement bind in O2. Keep the
     // reloaded paths and prefixes so that listener can pick them up.
     *hangup_state = Some(reload);
+    record_reload_success(registry, SystemTime::now())?;
     Ok(())
+}
+
+fn restart_required(running: Option<&Config>, loaded: &Config) -> bool {
+    let Some(running) = running else {
+        return false;
+    };
+    running.sites != loaded.sites || running.endpoints != loaded.endpoints
+}
+
+fn config_error_text(err: &ConfigError) -> String {
+    err.to_string()
 }
 
 fn apply_log_reload(logger: &Logger, reload: &HangupReload) -> Result<(), String> {

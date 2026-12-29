@@ -43,6 +43,17 @@ fn validate_rejects_unknown_field() {
 }
 
 #[test]
+fn validate_rejects_missing_site_id() {
+    let output = bin()
+        .args(["validate", &example("invalid-site-id-missing.json")])
+        .output()
+        .expect("validate");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("OVPN-E2006"), "{stderr}");
+}
+
+#[test]
 fn init_then_validate() {
     let dir = temp_dir();
     let path = dir.join("c.json");

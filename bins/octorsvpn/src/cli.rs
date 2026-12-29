@@ -6,6 +6,7 @@ use std::env;
 use std::process::ExitCode;
 
 use octorsvpn_config::{Config, load_path, load_str};
+use octorsvpn_metrics::{Registry, record_load, record_validation_error};
 use octorsvpn_priv::{
     CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, current_exe_fix, run_preflight,
 };
@@ -64,7 +65,7 @@ pub fn main() -> ExitCode {
                 );
                 return ExitCode::from(2);
             };
-            match load_path(&path) {
+            match load_and_record(&path) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("{err} version={VERSION}");
@@ -129,7 +130,26 @@ fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
 
 fn load_optional_config(path: Option<&str>) -> Result<Config, String> {
     match path {
-        Some(path) => load_path(path).map_err(|err| err.to_string()),
+        Some(path) => load_and_record(path),
         None => load_str("{}").map_err(|err| err.to_string()),
+    }
+}
+
+fn load_and_record(path: &str) -> Result<Config, String> {
+    let registry = Registry::from_pinned_catalog().ok();
+    match load_path(path) {
+        Ok(config) => {
+            if let Some(registry) = &registry {
+                let _ = record_load(registry, true);
+            }
+            Ok(config)
+        }
+        Err(err) => {
+            if let Some(registry) = &registry {
+                let _ = record_load(registry, false);
+                let _ = record_validation_error(registry, err.code);
+            }
+            Err(err.to_string())
+        }
     }
 }

@@ -5,8 +5,9 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use octorsvpn_metrics::{
-    Catalog, Labels, NAME_BUILD_INFO, NAME_SERIES, NAME_START_TIME, Registry, check_protocol_pin,
-    register_process,
+    Catalog, Labels, NAME_BUILD_INFO, NAME_LAST_RELOAD, NAME_LOADS, NAME_SERIES, NAME_START_TIME,
+    Registry, check_protocol_pin, record_load, record_reload, record_reload_restart_required,
+    record_reload_success, record_validation_error, register_process, register_reload_timestamp,
 };
 use serde_json::Value;
 
@@ -56,7 +57,20 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 123);
+    assert_eq!(catalog.len(), 128);
+    assert!(catalog.get("config_loads_total").is_some());
+    assert!(catalog.get("config_validation_errors_total").is_some());
+    assert!(catalog.get("config_reloads_total").is_some());
+    assert!(
+        catalog
+            .get("config_reload_restart_required_total")
+            .is_some()
+    );
+    assert!(
+        catalog
+            .get("config_last_reload_success_timestamp_seconds")
+            .is_some()
+    );
     assert!(catalog.get(NAME_BUILD_INFO).is_some());
     assert!(catalog.get(NAME_START_TIME).is_some());
     assert!(catalog.get(NAME_SERIES).is_some());
@@ -70,7 +84,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.4",
+  "protocol": "v1.0.0-draft.5",
   "entries": [
     {
       "name": "octovpn_build_info",
@@ -285,4 +299,50 @@ fn snapshot_requires_version() {
     let registry = registry();
     let err = registry.snapshot().to_pretty_json().unwrap_err();
     assert!(err.contains("version is empty"), "{err}");
+}
+
+#[test]
+fn config_load_and_reload_metrics_record() {
+    let registry = registry();
+    register_reload_timestamp(&registry).unwrap();
+    record_load(&registry, true).unwrap();
+    record_load(&registry, false).unwrap();
+    record_validation_error(&registry, "OVPN-E2006").unwrap();
+    record_reload(&registry, true).unwrap();
+    record_reload_restart_required(&registry).unwrap();
+    record_reload_success(&registry, UNIX_EPOCH + Duration::from_secs(1_700_000_100)).unwrap();
+
+    let (_json, snap) = snapshot_json(&registry);
+    assert_eq!(
+        find_sample(&snap, NAME_LOADS, &labels(&[("result", "ok")]))["value"],
+        1.0
+    );
+    assert_eq!(
+        find_sample(&snap, NAME_LOADS, &labels(&[("result", "error")]))["value"],
+        1.0
+    );
+    assert_eq!(
+        find_sample(
+            &snap,
+            "config_validation_errors_total",
+            &labels(&[("code", "OVPN-E2006")])
+        )["value"],
+        1.0
+    );
+    assert_eq!(
+        find_sample(&snap, "config_reloads_total", &labels(&[("result", "ok")]))["value"],
+        1.0
+    );
+    assert_eq!(
+        find_sample(
+            &snap,
+            "config_reload_restart_required_total",
+            &Labels::new()
+        )["value"],
+        1.0
+    );
+    assert_eq!(
+        find_sample(&snap, NAME_LAST_RELOAD, &Labels::new())["value"],
+        1_700_000_100.0
+    );
 }

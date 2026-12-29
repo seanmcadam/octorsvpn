@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use octorsvpn_config::load_str;
+use octorsvpn_config::{PathRole, RouteTable, Scheduler, load_str};
 
 #[test]
 fn duplicate_site_names_rejected() {
-    let err = load_str(r#"{"sites":[{"name":"lab"},{"name":"lab"}]}"#).expect_err("dup site");
+    let err = load_str(r#"{"sites":[{"name":"lab","id":1},{"name":"lab","id":2}]}"#)
+        .expect_err("dup site");
     assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn duplicate_site_ids_rejected() {
+    let err = load_str(r#"{"sites":[{"name":"east","id":1},{"name":"west","id":1}]}"#)
+        .expect_err("dup site id");
+    assert_eq!(err.code, "OVPN-E2006");
+}
+
+#[test]
+fn missing_site_id_rejected() {
+    let err = load_str(r#"{"sites":[{"name":"lab"}]}"#).expect_err("missing site id");
+    assert_eq!(err.code, "OVPN-E2006");
+}
+
+#[test]
+fn zero_site_id_rejected() {
+    let err = load_str(r#"{"sites":[{"name":"lab","id":0}]}"#).expect_err("site id 0");
+    assert_eq!(err.code, "OVPN-E2006");
 }
 
 #[test]
@@ -14,9 +34,10 @@ fn duplicate_path_names_in_one_site_rejected() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [
-              {"name": "wan", "remote": "192.0.2.10:4500"},
-              {"name": "wan", "remote": "192.0.2.11:4500"}
+              {"name": "wan", "role": "client", "remote": "192.0.2.10:4500"},
+              {"name": "wan", "role": "client", "remote": "192.0.2.11:4500"}
             ]
           }]
         }"#,
@@ -30,8 +51,8 @@ fn same_path_name_on_two_sites_accepted() {
     load_str(
         r#"{
           "sites": [
-            {"name": "a", "paths": [{"name": "wan", "remote": "192.0.2.10:4500"}]},
-            {"name": "b", "paths": [{"name": "wan", "remote": "192.0.2.11:4500"}]}
+            {"name": "a", "id": 1, "paths": [{"name": "wan", "role": "client", "remote": "192.0.2.10:4500"}]},
+            {"name": "b", "id": 2, "paths": [{"name": "wan", "role": "client", "remote": "192.0.2.11:4500"}]}
           ]
         }"#,
     )
@@ -44,6 +65,7 @@ fn duplicate_endpoint_names_in_one_site_rejected() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "endpoints": [
               {"name": "octo0", "type": "tun"},
               {"name": "octo0", "type": "loop"}
@@ -75,8 +97,10 @@ fn tcp_underlay_with_tcp_fallback_rejected() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "paths": [{
               "name": "wan",
+              "role": "client",
               "underlay": "tcp",
               "fallback": "tcp",
               "remote": "192.0.2.10:4500"
@@ -122,14 +146,68 @@ fn redundancy_n1_with_m_rejected() {
 }
 
 #[test]
+fn reserved_adaptive_keys_rejected() {
+    let err = load_str(r#"{"scheduler":{"adapt_hold":"30s"}}"#).expect_err("reserved key");
+    assert_eq!(err.code, "OVPN-E2007");
+}
+
+#[test]
+fn path_role_required() {
+    let err = load_str(
+        r#"{"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","remote":"192.0.2.10:4500"}]}]}"#,
+    )
+    .expect_err("missing role");
+    assert_eq!(err.code, "OVPN-E2008");
+}
+
+#[test]
+fn server_path_loads_listen_only() {
+    let config = load_str(
+        r#"{"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","role":"server","listen":"0.0.0.0:4500"}]}]}"#,
+    )
+    .expect("server path");
+    let path = &config.sites[0].paths[0];
+    assert_eq!(path.role, PathRole::Server);
+    assert!(path.listen.is_some());
+    assert!(path.remote.is_none());
+}
+
+#[test]
+fn tun_route_table_defaults_to_main() {
+    let config =
+        load_str(r#"{"endpoints":[{"name":"octo0","type":"tun"}]}"#).expect("tun default table");
+    assert_eq!(
+        config.endpoints[0].route_table,
+        Some(RouteTable::Name("main".to_string()))
+    );
+}
+
+#[test]
+fn tap_route_table_rejected() {
+    let err = load_str(r#"{"endpoints":[{"name":"tap0","type":"tap","route_table":"main"}]}"#)
+        .expect_err("tap route_table");
+    assert_eq!(err.code, "OVPN-E2009");
+}
+
+#[test]
+fn adaptive_defaults_are_normative() {
+    assert_eq!(Scheduler::DEMOTE_LOSS_RATIO, 0.05);
+    assert_eq!(Scheduler::RECOVER_LOSS_RATIO, 0.02);
+    assert_eq!(Scheduler::ADAPT_HOLD.as_secs(), 30);
+    assert_eq!(Scheduler::RANK_HYSTERESIS.as_millis(), 5);
+    assert_eq!(Scheduler::TARGET_LOSS_RATIO, 0.01);
+}
+
+#[test]
 fn per_site_scheduler_replaces_global_whole() {
     let config = load_str(
         r#"{
           "scheduler": {"redundancy": "n+m", "m": 2, "adaptive": false},
           "sites": [{
             "name": "lab",
+            "id": 1,
             "scheduler": {"redundancy": "n+1"},
-            "paths": [{"name": "wan", "remote": "192.0.2.10:4500"}]
+            "paths": [{"name": "wan", "role": "client", "remote": "192.0.2.10:4500"}]
           }]
         }"#,
     )

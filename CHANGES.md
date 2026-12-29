@@ -7,6 +7,31 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.4` (commit `3de88fed65be3946f6402a003af3ed556f84de8d`)
+  to annotated tag `v1.0.0-draft.5` (commit
+  `867ab36344e9787103c2642ba567883d3ea14bdc`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.5`. Vector and existing registry
+  `introduced_in` labels remain `v1.0.0-draft.1`. New metric and
+  catalog `introduced_in` labels are `v1.0.0-draft.5`. The vector
+  harness claimed release is `v1.0.0-draft.5`.
+- Align config to draft.5 `docs/CONFIG.md`: site `id` is required
+  (`1..=4294967295`, `0` reserved, unique); path `role` is `server`
+  or `client`; adaptive scheduler defaults are normative and their
+  config keys are reserved (`OVPN-E2007`); a TUN records `route_table`
+  (default `main`) and a TAP MUST NOT set that key. Catalog codes
+  `OVPN-E2006`..`OVPN-E2009` are loaded. Config tests load all 16
+  valid pin examples and reject all 36 invalid pin examples with the
+  code named in `schema/config-invalid-codes.json`.
+- Record `config_loads_total{result}`,
+  `config_validation_errors_total{code}`,
+  `config_reloads_total{result}`,
+  `config_reload_restart_required_total`, and
+  `config_last_reload_success_timestamp_seconds` on load, check-config,
+  and `SIGHUP`.
+- Privilege preflight requires `CAP_NET_BIND_SERVICE` for a path
+  `listen` below port 1024 only when `role` is `server`.
 - M3 privilege preflight: `crates/priv` computes required Linux
   capabilities from config, reads the effective set with `capget`, and
   records `preflight_ok`, `preflight_required_caps{cap}`,

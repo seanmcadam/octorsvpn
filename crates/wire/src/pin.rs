@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Annotated protocol tag this workspace pins.
-pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.4";
+pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.5";
 
 /// Commit of [`PROTOCOL_PIN_TAG`].
-pub const PROTOCOL_PIN_COMMIT: &str = "3de88fed65be3946f6402a003af3ed556f84de8d";
+pub const PROTOCOL_PIN_COMMIT: &str = "867ab36344e9787103c2642ba567883d3ea14bdc";
 
 /// Submodule path relative to the workspace root.
 pub const PROTOCOL_SUBMODULE: &str = "third_party/octovpn-protocol";
