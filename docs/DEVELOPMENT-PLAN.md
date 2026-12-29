@@ -660,13 +660,11 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT.
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.0.1-dev` if the first tag follows the Go numbering. Hello sends
-  this string.
+  `v0.1.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
-- Divergence from Go: one `octorsvpn` binary with subcommands, plus
-  `octorsvpncfg` and `octorsvpn-peer` as separate binaries. Go also
+- Divergence from Go: one `octorsvpn` binary with subcommands. Go also
   splits `octovpn-api` into its own process. The protocol allows the
   daemon to serve the API. O2 serves the API from the daemon process
   unless a later measurement shows the split is required. The JSON
@@ -684,9 +682,9 @@ Metrics: `log_messages_total{level,code}`, `octovpn_build_info`.
 
 ### M2 Config
 
-Scope: section 6. Embed the pinned schema. `octorsvpncfg init`,
-`validate`, `fmt`, `cert`. Pretty-printed JSON, 2-space indent, trailing
-newline.
+Scope: section 6. Embed the pinned schema. Separate `octorsvpncfg`
+binary: `init`, `validate`, `fmt`, `cert`. Pretty-printed JSON, 2-space
+indent, trailing newline.
 
 Exit: every valid pin example loads; every invalid pin example fails;
 `fmt` is idempotent; IPv4 and IPv6 fixtures both run.
@@ -747,10 +745,10 @@ cargo test -p octorsvpn-core --test testkit
 
 ### M6 Loop, sink, generator
 
-Scope: endpoint trait; loop, sink, generator in the daemon and in
-`octorsvpn-peer`. Generator parameters that the schema does not yet name
-stay out of the config file. Local test defaults are documented and are
-not written back into the shared schema.
+Scope: endpoint trait; loop, sink, generator in the daemon and in the
+separate `octorsvpn-peer` binary. Generator parameters that the schema
+does not yet name stay out of the config file. Local test defaults are
+documented and are not written back into the shared schema.
 
 ```bash
 cargo test -p octorsvpn-endpoint
@@ -1022,7 +1020,8 @@ Software version, protocol release, and wire version are independent.
   iteration. This matches the Go plan numbering so `v0.10.x` means M10
   on both sides.
 - First tag: `v0.0.1` after M0, matching the Go plan start. M0 is
-  complete and tagged `v0.0.1`. Untagged builds report `v0.0.1-dev`.
+  complete and tagged `v0.0.1`. M1 is complete and tagged `v0.1.0`.
+  Untagged builds report `v0.1.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.

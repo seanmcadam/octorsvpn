@@ -7,11 +7,13 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.1.0 (M1) — 2026-12-29
+
 - M1 catalog, logging, version, and CLI: load `registry/messages.json`
   from the pin (append-only `OVPN-xxxx` codes), structured logging per
   `docs/LOGGING.md` (eight syslog levels, required fields, stack at ERR
   and above, panic recovered at task boundaries and logged at CRIT),
-  version from `git describe --tags --dirty` with fallback `v0.0.1-dev`,
+  version from `git describe --tags --dirty` with fallback `v0.1.0-dev`,
   and one `octorsvpn` binary with `run`, `check-config` (stub until M2),
   `check-privileges` (stub until M3), `version`, and `help`. Metrics:
   `log_messages_total{level,code}` and `octovpn_build_info`. systemd

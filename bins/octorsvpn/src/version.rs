@@ -2,7 +2,7 @@
 
 //! Software version embedded at build time.
 
-/// Version string from `git describe --tags --dirty`, or `v0.0.1-dev`.
+/// Version string from `git describe --tags --dirty`, or `v0.1.0-dev`.
 ///
 /// Hello sends this string (OQ-29: include the full string, including
 /// `-dev`).

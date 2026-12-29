@@ -6,7 +6,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-const FALLBACK_VERSION: &str = "v0.0.1-dev";
+const FALLBACK_VERSION: &str = "v0.1.0-dev";
 
 fn main() {
     let workspace = workspace_root();

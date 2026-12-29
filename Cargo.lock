@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "octorsvpn-log",
  "octorsvpn-metrics",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-log"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "octorsvpn-metrics",
  "serde",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-metrics"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-wire"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
