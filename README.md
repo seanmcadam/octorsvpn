@@ -3,7 +3,7 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-M6 is complete and tagged `v0.6.0`: JSON config load, schema
+M7 is complete and tagged `v0.7.0`: JSON config load, schema
 validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, a
 `decode_frame` fuzz target, the `crates/core` test kit:
@@ -12,7 +12,7 @@ asserter, and family coverage helper, and loop, sink, and
 generator endpoints in `crates/endpoint`, started from
 `octorsvpn run`, with the `octorsvpn-peer` binary. Inner packet
 rules are the protocol `docs/ENDPOINTS.md`; generator keys are typed
-on the config endpoint. M7 adds the UDP underlay in `crates/underlay`
+on the config endpoint, and the UDP underlay in `crates/underlay`
 and a single path in `crates/core`: IPv4 and IPv6 sockets, Don't
 Fragment, link MTU, message-too-big as an error, one frame per
 datagram, and a plain protector that copies bytes and checks length
@@ -117,7 +117,7 @@ cargo run -p octorsvpn -- check-privileges third_party/octovpn-protocol/schema/e
 cargo run -p octorsvpn-peer -- --mode loop
 ```
 
-`octorsvpn version` prints `git describe --tags --dirty`, or `v0.6.0-dev`
+`octorsvpn version` prints `git describe --tags --dirty`, or `v0.7.0-dev`
 when no software tag is available. `check-config` loads and validates a
 config file. `check-privileges [PATH]` reports whether the process holds
 the capabilities the config needs and prints a `setcap` fix on failure.
