@@ -8,6 +8,7 @@ members = [
     "crates/config",
     "crates/priv",
     "crates/endpoint",
+    "crates/underlay",
     "bins/octorsvpn",
     "bins/octorsvpncfg",
     "bins/octorsvpn-peer",

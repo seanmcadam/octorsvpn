@@ -85,8 +85,9 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
         ));
     }
 
-    // M6: start loop, sink, and generator. Paths and TUN wait for later
-    // milestones. Generator emit is driven when a site reads the endpoint.
+    // M6: start loop, sink, and generator. UDP underlay and Path exist
+    // as libraries in M7. The daemon opens paths at M10. TUN waits for
+    // M21. Generator emit is driven when a site reads the endpoint.
     let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
     let opened = match &config {
         Some(config) => open_config_endpoints(config, clock, &registry)?,

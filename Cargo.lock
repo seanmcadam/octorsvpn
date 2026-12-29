@@ -650,7 +650,9 @@ dependencies = [
 name = "octorsvpn-core"
 version = "0.5.0"
 dependencies = [
+ "octorsvpn-config",
  "octorsvpn-metrics",
+ "octorsvpn-underlay",
  "octorsvpn-wire",
  "serde_json",
 ]
@@ -704,6 +706,16 @@ dependencies = [
  "libc",
  "octorsvpn-config",
  "octorsvpn-metrics",
+]
+
+[[package]]
+name = "octorsvpn-underlay"
+version = "0.5.0"
+dependencies = [
+ "libc",
+ "octorsvpn-core",
+ "octorsvpn-metrics",
+ "octorsvpn-wire",
 ]
 
 [[package]]

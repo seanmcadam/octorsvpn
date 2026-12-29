@@ -12,7 +12,12 @@ asserter, and family coverage helper. M6 adds loop, sink, and
 generator endpoints in `crates/endpoint`, starts them from
 `octorsvpn run`, and ships the `octorsvpn-peer` binary. Inner packet
 rules are the protocol `docs/ENDPOINTS.md`; generator keys are typed
-on the config endpoint. The development plan is in
+on the config endpoint. M7 adds the UDP underlay in `crates/underlay`
+and a single path in `crates/core`: IPv4 and IPv6 sockets, Don't
+Fragment, link MTU, message-too-big as an error, one frame per
+datagram, and a plain protector that copies bytes and checks length
+and version. Implementation notes are in
+[`docs/UNDERLAY.md`](docs/UNDERLAY.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -54,6 +59,13 @@ both run. The pin inner vectors `generator-ipv4`, `generator-ipv6`,
 `loop-bounce-ipv4`, and `loop-bounce-ipv6` must pass. Assertions use
 the metrics snapshot. Inner packet rules are the protocol
 `docs/ENDPOINTS.md`.
+
+`cargo test -p octorsvpn-underlay` opens UDP sockets on `127.0.0.1` and
+`::1`, checks Don't Fragment and link MTU, and fails an oversize send
+locally. `cargo test -p octorsvpn-core --test path_udp` sends one frame
+each way on a single path, counts too-big and live wire decode errors,
+and asserts the M7 series from the metrics snapshot. Implementation
+notes are in [`docs/UNDERLAY.md`](docs/UNDERLAY.md).
 
 Fuzzing needs nightly and stays out of required CI:
 

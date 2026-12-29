@@ -7,6 +7,23 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M7 UDP underlay and single path: `crates/underlay` opens IPv4 and IPv6
+  UDP sockets. Role `server` binds `listen` and accepts the first peer
+  only. Role `client` dials `remote` only. Each datagram is one frame.
+  Don't Fragment is set so an oversize send fails locally. Link MTU is
+  read from the local interface. The plain protector copies bytes and
+  checks length and version. `crates/core` `Path` encodes and decodes
+  frames with no sockets. Path ID is a local `u16` assigned at start
+  (OQ-21 on this pin). M7 carries decoded frames without a Hello gate;
+  that drop lands in M8. A live path increments
+  `wire_decode_errors_total{reason}`, `wire_unknown_type_total{type}`,
+  and `wire_reserved_nonzero_total{field}`. Tests cover UDP loopback,
+  oversize send, decode errors, and one path on `127.0.0.1` and `::1`.
+  Metrics: `path_tx_frames_total`, `path_rx_frames_total`,
+  `underlay_msg_too_big_total`, `path_link_mtu_bytes`. The package
+  notes are in `docs/UNDERLAY.md`.
+  `cargo test -p octorsvpn-underlay` and
+  `cargo test -p octorsvpn-core --test path_udp`.
 - M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
   trait and the three M6 types. Inner packets follow the pinned
   protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner
