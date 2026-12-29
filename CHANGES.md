@@ -32,6 +32,9 @@ tag, and a fresh Unreleased section stays at the top.
   and `SIGHUP`.
 - Privilege preflight requires `CAP_NET_BIND_SERVICE` for a path
   `listen` below port 1024 only when `role` is `server`.
+
+## v0.3.0 (M3) — 2026-12-29
+
 - M3 privilege preflight: `crates/priv` computes required Linux
   capabilities from config, reads the effective set with `capget`, and
   records `preflight_ok`, `preflight_required_caps{cap}`,
