@@ -17,22 +17,23 @@ const WIRE_CODES: &[(&str, &str)] = &[
     ("OVPN-E7005", "known-bad-build"),
     ("OVPN-E7006", "incompatible-protocol-release"),
     ("OVPN-E7007", "verdict-unadvertised-feature"),
+    ("OVPN-W3005", "unsupported-auth-ext-scheme"),
 ];
 
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.6");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.7");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "0ef8cfa1600458ad924357809896d4af26a49c23"
+        "5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd"
     );
 }
 
 #[test]
 fn catalog_loads_every_pin_code() {
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 50);
+    assert_eq!(catalog.len(), 52);
     for code in catalog.codes() {
         assert!(
             code.starts_with("OVPN-"),
@@ -50,6 +51,8 @@ fn catalog_loads_every_pin_code() {
     assert!(catalog.get("OVPN-E2007").is_some());
     assert!(catalog.get("OVPN-E2008").is_some());
     assert!(catalog.get("OVPN-E2009").is_some());
+    assert!(catalog.get("OVPN-E2010").is_some());
+    assert!(catalog.get("OVPN-W3005").is_some());
     assert!(catalog.get("OVPN-E9999").is_none());
 }
 
@@ -94,7 +97,7 @@ fn catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.6",
+  "protocol": "v1.0.0-draft.7",
   "append_only": true,
   "error_codes_mapping": { "codes": [] },
   "entries": [

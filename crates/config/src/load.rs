@@ -13,9 +13,9 @@ use crate::addr::{IpPrefix, ListenAddr};
 use crate::duration::parse_duration;
 use crate::error::ConfigError;
 use crate::model::{
-    Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag, Log, Mtu,
-    PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site,
-    UnderlayKind,
+    Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag,
+    GeneratorFamily, GeneratorSettings, Log, Mtu, PathConfig, PathRole, PluginPlaceholder, Protect,
+    Redundancy, RouteTable, Scheduler, Site, UnderlayKind,
 };
 use crate::schema::validate_schema;
 
@@ -111,6 +111,10 @@ struct RawEndpoint {
     precreated: Option<bool>,
     listen: Option<String>,
     route_table: Option<serde_json::Value>,
+    packet_size: Option<u64>,
+    rate_pps: Option<u64>,
+    family: Option<String>,
+    count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -351,6 +355,7 @@ fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> 
             address,
         )?);
     }
+    let generator = apply_generator(key, kind, &raw)?;
     let listen = match raw.listen {
         Some(listen) => Some(ListenAddr::parse(&format!("{key}.listen"), &listen)?),
         None => None,
@@ -364,7 +369,72 @@ fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> 
         precreated: raw.precreated.unwrap_or(false),
         listen,
         route_table,
+        generator,
     })
+}
+
+fn apply_generator(
+    key: &str,
+    kind: EndpointKind,
+    raw: &RawEndpoint,
+) -> Result<Option<GeneratorSettings>, ConfigError> {
+    let present = raw.packet_size.is_some()
+        || raw.rate_pps.is_some()
+        || raw.family.is_some()
+        || raw.count.is_some();
+    if kind != EndpointKind::Generator {
+        if present {
+            return Err(ConfigError::invalid_generator(
+                "generator keys are valid only on a generator endpoint",
+            )
+            .key(key.to_string()));
+        }
+        return Ok(None);
+    }
+    let defaults = GeneratorSettings::default();
+    let family = match raw.family.as_deref() {
+        None => defaults.family,
+        Some("ipv4") => GeneratorFamily::Ipv4,
+        Some("ipv6") => GeneratorFamily::Ipv6,
+        Some("both") => GeneratorFamily::Both,
+        Some(other) => {
+            return Err(
+                ConfigError::invalid_generator("family is not ipv4, ipv6, or both")
+                    .key(format!("{key}.family"))
+                    .value(other),
+            );
+        }
+    };
+    let packet_size = match raw.packet_size {
+        None => defaults.packet_size,
+        Some(value) => u32::try_from(value).map_err(|_| {
+            ConfigError::invalid_generator("packet_size is out of range")
+                .key(format!("{key}.packet_size"))
+                .value(value.to_string())
+        })?,
+    };
+    let minimum = u64::from(family.min_packet_size());
+    if u64::from(packet_size) < minimum || packet_size > GeneratorSettings::MTU {
+        return Err(ConfigError::invalid_generator(
+            "packet_size is outside the family minimum and endpoint MTU",
+        )
+        .key(format!("{key}.packet_size"))
+        .value(packet_size.to_string()));
+    }
+    let rate_pps = raw.rate_pps.unwrap_or(defaults.rate_pps);
+    if rate_pps < 1 {
+        return Err(
+            ConfigError::invalid_generator("rate_pps MUST be at least 1")
+                .key(format!("{key}.rate_pps"))
+                .value(rate_pps.to_string()),
+        );
+    }
+    Ok(Some(GeneratorSettings {
+        packet_size,
+        rate_pps,
+        family,
+        count: raw.count.unwrap_or(defaults.count),
+    }))
 }
 
 fn apply_route_table(

@@ -14,17 +14,51 @@ tag, and a fresh Unreleased section stays at the top.
   leaves every other byte unchanged. Sink parses and validates the
   20-byte `OVG1` generator header and discards the packet. Generator
   emits that header (sequence from 1, sender monotonic `send_ts_us`)
-  with zero padding. Settings are `packet_size` 128, `rate_pps` 100,
-  `family` `both` (alternating IPv4 then IPv6 on one sequence), and
-  `count` 0. Endpoint MTU is 1500. Inner vectors `generator-ipv4`,
-  `generator-ipv6`, `loop-bounce-ipv4`, and `loop-bounce-ipv6` pass.
-  `octorsvpn run` starts those endpoints from config. `octorsvpn-peer
-  --mode loop|sink|generator` runs the same types. LoopProbe and
-  LoopReply stay unsent (OQ-20). `cargo test -p octorsvpn-endpoint`.
-  The protocol submodule on this branch is commit
-  `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd` so those vectors can run.
-  The re-pin PR owns `crates/wire`, metrics renames, and the config
-  crate.
+  with zero padding. Settings come from the typed config endpoint:
+  `packet_size` 128, `rate_pps` 100, `family` `both` (alternating IPv4
+  then IPv6 on one sequence), and `count` 0. Endpoint MTU is 1500.
+  Inner vectors `generator-ipv4`, `generator-ipv6`, `loop-bounce-ipv4`,
+  and `loop-bounce-ipv6` pass. `octorsvpn run` starts those endpoints
+  from config. `octorsvpn-peer --mode loop|sink|generator` runs the
+  same types. LoopProbe and LoopReply stay unsent (OQ-20).
+  `cargo test -p octorsvpn-endpoint`.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.6` (commit `0ef8cfa1600458ad924357809896d4af26a49c23`)
+  to annotated tag `v1.0.0-draft.7` (tag object
+  `7b1140c1eb1f2a17005365c500c5cff058459d99`, commit
+  `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.7`. Original vector labels remain
+  `v1.0.0-draft.1`. Draft.6 vector labels remain `v1.0.0-draft.6`. New
+  vector, metric, and catalog `introduced_in` labels are
+  `v1.0.0-draft.7`. Existing registry `introduced_in` labels stay
+  unchanged. The vector harness claimed release is `v1.0.0-draft.7`.
+- Align the M4 wire codec to draft.7: a nonzero Auth / ext value with
+  no negotiated scheme is dropped as `OVPN-W3005`; reserved types 7 and
+  8 are unknown (`OVPN-W3002`); HelloAck accept MAY carry Agreed
+  features 0. The pin vector harness runs all 36 vectors, none skipped.
+  New `.hex` files `auth-ext-nonzero`, `reserved-type-7`, and
+  `reserved-type-8` are in the `decode_frame` fuzz seed corpus.
+- Keep unprefixed metric names. Load `wire_decode_errors_total{reason}`
+  and `wire_unknown_type_total{type}`. `octovpn_wire_decode_errors_total`
+  stays in the registry with `deprecated_in` `v1.0.0-draft.7`.
+  `wire_reserved_nonzero_total{field}` is unchanged. The registry now
+  loads 131 entries.
+- Align config to draft.7 `docs/CONFIG.md` and the schema: generator
+  keys `packet_size` (default 128, minimum 40 for `ipv4` and 60 for
+  `ipv6` or `both`, maximum 1500), `rate_pps` (default 100, minimum 1),
+  `family` (`ipv4`, `ipv6`, or `both`; default `both`), and `count`
+  (default 0, unlimited). Those keys on a non-generator endpoint, an
+  out-of-range `packet_size`, `rate_pps` 0, or an unknown `family` are
+  `OVPN-E2010`. Parsed generator settings are typed on the config
+  endpoint. Catalog codes `OVPN-W3005` and `OVPN-E2010` load (52
+  codes). Config tests load all 17 valid pin examples and reject all 40
+  invalid pin examples with the code named in
+  `schema/config-invalid-codes.json`.
+- Inner packet vectors `generator-ipv4`, `generator-ipv6`,
+  `loop-bounce-ipv4`, and `loop-bounce-ipv6` belong to M6. The wire
+  harness on `dev` loads only `testdata/wire` and does not auto-load
+  `testdata/inner`. Endpoint behavior is not implemented here.
 
 ## v0.5.0 (M5) — 2026-12-29
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use octorsvpn_config::{PathRole, RouteTable, Scheduler, load_str};
+use octorsvpn_config::{GeneratorFamily, PathRole, RouteTable, Scheduler, load_str};
 
 #[test]
 fn duplicate_site_names_rejected() {
@@ -247,6 +247,66 @@ fn per_site_scheduler_replaces_global_whole() {
         effective.adaptive,
         "omitted per-site adaptive takes the schema default, not the global value"
     );
+}
+
+#[test]
+fn generator_defaults_are_typed() {
+    let config =
+        load_str(r#"{"endpoints":[{"name":"gen0","type":"generator"}]}"#).expect("generator");
+    let settings = config.endpoints[0]
+        .generator
+        .as_ref()
+        .expect("generator settings");
+    assert_eq!(settings.packet_size, 128);
+    assert_eq!(settings.rate_pps, 100);
+    assert_eq!(settings.family, GeneratorFamily::Both);
+    assert_eq!(settings.count, 0);
+    assert!(config.endpoints[0].route_table.is_none());
+}
+
+#[test]
+fn valid_generator_example_exposes_settings() {
+    let config = load_str(
+        r#"{
+          "endpoints": [{
+            "name": "gen0",
+            "type": "generator",
+            "packet_size": 128,
+            "rate_pps": 100,
+            "family": "both",
+            "count": 0
+          }]
+        }"#,
+    )
+    .expect("valid generator keys");
+    let settings = config.endpoints[0]
+        .generator
+        .as_ref()
+        .expect("generator settings");
+    assert_eq!(settings.packet_size, 128);
+    assert_eq!(settings.family, GeneratorFamily::Both);
+}
+
+#[test]
+fn generator_keys_on_loop_are_e2010() {
+    let err = load_str(
+        r#"{"endpoints":[{"name":"loop0","type":"loop","packet_size":128,"rate_pps":100}]}"#,
+    )
+    .expect_err("generator keys on loop");
+    assert_eq!(err.code, "OVPN-E2010");
+}
+
+#[test]
+fn generator_packet_size_family_minimum() {
+    load_str(
+        r#"{"endpoints":[{"name":"gen0","type":"generator","family":"ipv4","packet_size":40}]}"#,
+    )
+    .expect("ipv4 minimum");
+    let err = load_str(
+        r#"{"endpoints":[{"name":"gen0","type":"generator","family":"both","packet_size":40}]}"#,
+    )
+    .expect_err("both requires 60");
+    assert_eq!(err.code, "OVPN-E2010");
 }
 
 #[test]

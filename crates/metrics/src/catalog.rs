@@ -44,6 +44,8 @@ pub struct MetricDef {
     pub kind: MetricType,
     pub unit: String,
     pub labels: Vec<String>,
+    /// Empty when the series is current. Set to the release that deprecated it.
+    pub deprecated_in: String,
 }
 
 /// Allowed series loaded from the pin.
@@ -122,6 +124,7 @@ impl Catalog {
                 kind: MetricType::parse(&entry.kind)?,
                 unit: entry.unit,
                 labels: entry.labels,
+                deprecated_in: entry.deprecated_in,
             };
             if entries.insert(entry.name.clone(), def).is_some() {
                 return Err(format!("duplicate metric name {}", entry.name));

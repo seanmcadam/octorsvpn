@@ -57,11 +57,26 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 129);
+    assert_eq!(catalog.len(), 131);
     let reserved = catalog
         .get("wire_reserved_nonzero_total")
         .expect("wire_reserved_nonzero_total");
     assert_eq!(reserved.labels, vec!["field".to_string()]);
+    assert!(reserved.deprecated_in.is_empty());
+    let decode_errors = catalog
+        .get("wire_decode_errors_total")
+        .expect("wire_decode_errors_total");
+    assert_eq!(decode_errors.labels, vec!["reason".to_string()]);
+    assert!(decode_errors.deprecated_in.is_empty());
+    let unknown_type = catalog
+        .get("wire_unknown_type_total")
+        .expect("wire_unknown_type_total");
+    assert_eq!(unknown_type.labels, vec!["type".to_string()]);
+    let deprecated = catalog
+        .get("octovpn_wire_decode_errors_total")
+        .expect("octovpn_wire_decode_errors_total");
+    assert_eq!(deprecated.labels, vec!["reason".to_string()]);
+    assert_eq!(deprecated.deprecated_in, "v1.0.0-draft.7");
     assert!(catalog.get("config_loads_total").is_some());
     assert!(catalog.get("config_validation_errors_total").is_some());
     assert!(catalog.get("config_reloads_total").is_some());
@@ -88,7 +103,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.6",
+  "protocol": "v1.0.0-draft.7",
   "entries": [
     {
       "name": "octovpn_build_info",

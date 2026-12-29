@@ -26,6 +26,10 @@ const ENDPOINT: &[&str] = &[
     "precreated",
     "listen",
     "route_table",
+    "packet_size",
+    "rate_pps",
+    "family",
+    "count",
 ];
 const SCHEDULER: &[&str] = &["redundancy", "m", "adaptive"];
 const RESERVED_SCHEDULER: &[&str] = &[
