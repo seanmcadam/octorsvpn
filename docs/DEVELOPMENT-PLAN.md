@@ -10,8 +10,9 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.1` |
-| Commit | `8bb528729319a9b7932b83d0314afd6ff455e737` |
+| Pin | annotated tag `v1.0.0-draft.2` |
+| Commit | `7caf80aab26a87f0065397616cad6ebbd9621b39` |
+| Previous pin | `v1.0.0-draft.1` at `8bb528729319a9b7932b83d0314afd6ff455e737` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -258,9 +259,12 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin snapshot `current.recorded_in` is `v1.0.0-draft.1`. The only protocol
-release row is `v1.0.0`, wire version 1, `min_compatible_protocol`
-`v1.0.0`, status `draft`. `implementations` and `deny_list` are empty.
+Pin `v1.0.0-draft.2` did not change `registry/compatibility.json`.
+Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
+protocol release row is `v1.0.0`, wire version 1,
+`min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
+and `deny_list` are empty. Hello still declares protocol release
+`1.0.0`.
 
 Two declared releases `A` and `B` are compatible when both appear in the
 decision maker's table and:
@@ -440,7 +444,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Run every vector whose `protocol` label is in the claimed set. At this pin the manifest `protocol` is `v1.0.0-draft.1` and each vector `protocol` is `v1.0.0-draft`. Both labels belong to this pin. Do not skip a vector because the label is not the tag string.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.2` and every current vector label is `v1.0.0-draft.1`, so a claim of `v1.0.0-draft.2` runs the whole corpus. A later vector labelled `v1.0.0-draft.2` is skipped by a claim of `v1.0.0-draft.1` and run by a claim of `v1.0.0`. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -501,7 +505,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.2`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order. It does not use
   software version except for implementation-row and deny-list matches.
 - After accept, the path refuses to send a frame or extension that needs
@@ -624,10 +628,11 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.1`, commit `8bb528729319a9b7932b83d0314afd6ff455e737`.
+  `v1.0.0-draft.2`, commit `7caf80aab26a87f0065397616cad6ebbd9621b39`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
-  bytes, check the pin tag, and fail if a required vector name is
-  missing. Do not decode yet.
+  bytes, check the pin tag, check that each vector label is valid SemVer
+  and `<=` the claimed release `v1.0.0-draft.2`, and fail if a required
+  vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
 
@@ -1041,14 +1046,13 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.1` has no stability guarantee. Expect
-  `v1.0.0-draft.2` and later before `v1.0.0`. Handshake, MTU, and
+- Draft pin. `v1.0.0-draft.2` has no stability guarantee. Expect
+  `v1.0.0-draft.3` and later before `v1.0.0`. Handshake, MTU, and
   fragment code must stay easy to change.
 - Proposed compatibility points A, B, and C can reverse. Keep them in
   `crates/compat`.
-- Vector protocol labels are `v1.0.0-draft` while the tag is
-  `v1.0.0-draft.1`. A harness that requires the tag string will skip the
-  corpus. Section 4.1 accepts both labels for this pin.
+- Vector label ordering was resolved in `v1.0.0-draft.2`. The harness
+  compares labels by SemVer precedence. A bare `-draft` label is invalid.
 - Fragmentation is in the Go software milestone M20 and in the protocol
   as a later MINOR. Sending Type 11 on protocol `1.0.0` would not
   conform to this pin.
@@ -1059,9 +1063,12 @@ Branch model, decided by Sean:
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.2` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.3` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
-files.
+files. This plan was re-pinned from `v1.0.0-draft.1` to
+`v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
+label-ordering rule. It did not change the wire layouts, the
+compatibility table, or the open-question text.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1150,7 +1157,8 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.1`:
+Wire spec section 13, tag `v1.0.0-draft.2`. The open-question text is
+unchanged from `v1.0.0-draft.1`:
 
 - OQ-1 (spec §5.11, §6.2): Fragment extension encoding: raw 8-byte block after the 32-byte header (Header length at least 40), or TLV type 1 with a 4-byte TLV header plus 8-byte value (Header length at least 44)? The design plan states both.
 - OQ-2 (spec §5.12, §5.13): Confirm the Hello and HelloAck payload layouts. They carry protocol release, implementation id, software version, feature bits, and the HelloAck verdict.
@@ -1225,10 +1233,8 @@ Wire spec section 13, tag `v1.0.0-draft.1`:
 - Interop matrix software-version rows.
 - Histogram assertions: no histogram metric is registered yet.
 
-Additional pin observation, not numbered in the spec: vector `protocol`
-labels remain `v1.0.0-draft` while the tag and manifest `protocol` are
-`v1.0.0-draft.1`. The conformance rule "protocol less than or equal to
-the claimed release" needs an ordering for those labels.
+Resolved in `v1.0.0-draft.2`: vector labels are exact release tags, and
+labels compare with claimed releases by SemVer 2.0.0 precedence.
 
 ### Open questions for Sean
 
