@@ -190,6 +190,30 @@ fn tap_route_table_rejected() {
 }
 
 #[test]
+fn invalid_route_table_name_rejected() {
+    let err = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":"1table"}]}"#)
+        .expect_err("route_table name");
+    assert_eq!(err.code, "OVPN-E2009");
+}
+
+#[test]
+fn numeric_route_table_bounds() {
+    let zero = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":0}]}"#)
+        .expect("table 0");
+    assert_eq!(zero.endpoints[0].route_table, Some(RouteTable::Id(0)));
+    let max = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":4294967295}]}"#)
+        .expect("table u32 max");
+    assert_eq!(
+        max.endpoints[0].route_table,
+        Some(RouteTable::Id(4_294_967_295))
+    );
+    let over =
+        load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":4294967296}]}"#)
+            .expect_err("table over u32");
+    assert_eq!(over.code, "OVPN-E2009");
+}
+
+#[test]
 fn adaptive_defaults_are_normative() {
     assert_eq!(Scheduler::DEMOTE_LOSS_RATIO, 0.05);
     assert_eq!(Scheduler::RECOVER_LOSS_RATIO, 0.02);

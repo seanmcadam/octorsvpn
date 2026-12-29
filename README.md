@@ -54,7 +54,8 @@ pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and
 `[::1]:9100`. Site `id` is required and unique. Path `role` is
-`server` or `client`.
+`server` or `client`. A TUN `route_table` is a Linux table name matching
+`^[A-Za-z_][A-Za-z0-9_.-]*$` or a number in `0..=4294967295`.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

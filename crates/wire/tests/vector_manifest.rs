@@ -49,11 +49,11 @@ fn vector_manifest_selects_claimed_release() {
 }
 
 #[test]
-fn claim_draft1_selects_draft1_vectors() {
+fn claim_draft1_selects_original_vectors() {
     let report = run_harness("v1.0.0-draft.1").unwrap_or_else(|err| panic!("{err}"));
     eprintln!(
-        "vector harness: claim {}, selected {}",
-        report.claim, report.selected
+        "vector harness: claim {}, selected {}, skipped {}",
+        report.claim, report.selected, report.skipped
     );
     assert_eq!(report.selected, 7);
     assert_eq!(report.skipped, 26);

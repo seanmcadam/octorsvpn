@@ -25,6 +25,27 @@ tag, and a fresh Unreleased section stays at the top.
   Decode errors expose a `reason` label for
   `octovpn_wire_decode_errors_total{reason}`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.5` (commit `867ab36344e9787103c2642ba567883d3ea14bdc`)
+  to annotated tag `v1.0.0-draft.6` (commit
+  `0ef8cfa1600458ad924357809896d4af26a49c23`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.6`. Original vector labels remain
+  `v1.0.0-draft.1`. New vector and metric `introduced_in` labels are
+  `v1.0.0-draft.6`. Existing registry `introduced_in` labels stay
+  unchanged. The vector harness claimed release is `v1.0.0-draft.6`.
+  The re-pin skeleton harness loaded all 33 pin vectors. M4 decodes them.
+- Align config to draft.6 `docs/CONFIG.md` and the schema: a TUN
+  `route_table` name MUST match `^[A-Za-z_][A-Za-z0-9_.-]*$`, a numeric
+  table is `0..=4294967295`, and an invalid name is `OVPN-E2009`.
+  Config tests load all 16 valid pin examples and reject all 37 invalid
+  pin examples with the code named in `schema/config-invalid-codes.json`.
+- Load catalog code set unchanged (50 codes). Load the new metric
+  `wire_reserved_nonzero_total{field}` (129 registry entries).
+- Record the draft.6 reserved-field ruling: Hello payload Flags and
+  HelloAck Flags bits 3–7 are reserved; receivers ignore nonzero values
+  and SHOULD count them as `hello_flags` or `helloack_flags`. Wire-codec
+  behavior for that ruling lands with M4.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.4` (commit `3de88fed65be3946f6402a003af3ed556f84de8d`)
   to annotated tag `v1.0.0-draft.5` (commit
   `867ab36344e9787103c2642ba567883d3ea14bdc`). Hello still declares

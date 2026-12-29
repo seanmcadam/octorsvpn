@@ -58,6 +58,10 @@ fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(catalog.len(), 129);
+    let reserved = catalog
+        .get("wire_reserved_nonzero_total")
+        .expect("wire_reserved_nonzero_total");
+    assert_eq!(reserved.labels, vec!["field".to_string()]);
     assert!(catalog.get("config_loads_total").is_some());
     assert!(catalog.get("config_validation_errors_total").is_some());
     assert!(catalog.get("config_reloads_total").is_some());

@@ -54,6 +54,17 @@ fn validate_rejects_missing_site_id() {
 }
 
 #[test]
+fn validate_rejects_invalid_route_table_name() {
+    let output = bin()
+        .args(["validate", &example("invalid-route-table-name.json")])
+        .output()
+        .expect("validate");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("OVPN-E2009"), "{stderr}");
+}
+
+#[test]
 fn init_then_validate() {
     let dir = temp_dir();
     let path = dir.join("c.json");
