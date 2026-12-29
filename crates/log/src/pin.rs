@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Annotated protocol tag this workspace pins.
-pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.7";
+pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.8";
 
 /// Commit of [`PROTOCOL_PIN_TAG`].
-pub const PROTOCOL_PIN_COMMIT: &str = "5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd";
+pub const PROTOCOL_PIN_COMMIT: &str = "01ecee186cf7c49f43eab9027fcd7574a82aa384";
 
 const PROTOCOL_SUBMODULE: &str = "third_party/octovpn-protocol";
 

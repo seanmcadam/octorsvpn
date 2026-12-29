@@ -72,7 +72,7 @@ fn manifest() -> Value {
 #[test]
 fn inner_vectors_all_pass() {
     let manifest = manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.7");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.8");
     let vectors = manifest["vectors"].as_array().expect("vectors");
     let mut seen = Vec::new();
     for vector in vectors {

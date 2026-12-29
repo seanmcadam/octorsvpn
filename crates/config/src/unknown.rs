@@ -15,7 +15,10 @@ const ROOT: &[&str] = &[
     "log",
     "api",
     "protect",
+    "compat",
 ];
+const COMPAT: &[&str] = &["deny"];
+const COMPAT_DENY: &[&str] = &["implementation", "software_version"];
 const SITE: &[&str] = &["name", "id", "prefixes", "paths", "endpoints", "scheduler"];
 const PATH: &[&str] = &["name", "role", "underlay", "fallback", "listen", "remote"];
 const ENDPOINT: &[&str] = &[
@@ -122,6 +125,22 @@ pub fn reject_unknown_fields(instance: &Value) -> Result<(), ConfigError> {
     }
     if let Some(protect) = root.get("protect") {
         walk_protect(protect)?;
+    }
+    if let Some(compat) = root.get("compat") {
+        walk_compat(compat)?;
+    }
+    Ok(())
+}
+
+fn walk_compat(value: &Value) -> Result<(), ConfigError> {
+    let Some(obj) = value.as_object() else {
+        return Ok(());
+    };
+    check_keys("compat", obj, COMPAT)?;
+    if let Some(deny) = obj.get("deny") {
+        walk_array("compat.deny", deny, |key, row| {
+            walk_object(key, row, COMPAT_DENY)
+        })?;
     }
     Ok(())
 }

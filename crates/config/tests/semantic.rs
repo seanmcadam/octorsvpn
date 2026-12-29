@@ -310,6 +310,30 @@ fn generator_packet_size_family_minimum() {
 }
 
 #[test]
+fn valid_compat_deny_is_typed() {
+    let config = load_str(
+        r#"{
+          "compat": {
+            "deny": [
+              {"implementation": "octovpn", "software_version": "v0.0.1"}
+            ]
+          }
+        }"#,
+    )
+    .expect("compat deny");
+    assert_eq!(config.compat.deny.len(), 1);
+    assert_eq!(config.compat.deny[0].implementation, "octovpn");
+    assert_eq!(config.compat.deny[0].software_version, "v0.0.1");
+}
+
+#[test]
+fn compat_deny_missing_version_is_e2001() {
+    let err = load_str(r#"{"compat":{"deny":[{"implementation":"octovpn"}]}}"#)
+        .expect_err("missing software_version");
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
 fn hangup_reload_exposes_log_allow_and_tls() {
     let config = load_str(
         r#"{

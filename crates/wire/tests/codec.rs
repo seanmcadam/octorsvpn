@@ -3,9 +3,9 @@
 //! Codec behavior beyond the pin vectors: round trip, reserved bits, TLV skip.
 
 use octorsvpn_wire::{
-    Close, DecodeError, FLAG_EXTENSION, FLAG_RESERVED_MASK, Frame, FrameType, HEADER_LEN, Header,
-    Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping, ProtocolRelease, Tlv, WIRE_VERSION,
-    decode, encode,
+    Close, DecodeError, EncodeError, FLAG_EXTENSION, FLAG_RESERVED_MASK, Frame, FrameType,
+    HEADER_LEN, Header, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping, ProtocolRelease, Tlv,
+    WIRE_VERSION, decode, encode,
 };
 
 fn header(frame_type: FrameType, payload_len: u16) -> Header {
@@ -98,7 +98,7 @@ fn round_trip_each_writable_type() {
                 minor: 0,
                 patch: 0,
             },
-            reserved2: 0,
+            site_id: 1,
             features: 0,
             node_id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
             nonce: 7,
@@ -123,7 +123,7 @@ fn round_trip_each_writable_type() {
                 patch: 0,
             },
             reject_code: 0,
-            reserved: 0,
+            site_id: 1,
             features: 0,
             agreed_features: 0,
             node_id: [1; 16],
@@ -221,7 +221,7 @@ fn unknown_critical_tlv_is_rejected() {
 
 #[test]
 fn hello_with_unsupported_header_version_still_decodes() {
-    let hello = frame(
+    let mut hello = frame(
         FrameType::Hello,
         Payload::Hello(Hello {
             wire_version: 2,
@@ -233,16 +233,16 @@ fn hello_with_unsupported_header_version_still_decodes() {
                 minor: 0,
                 patch: 0,
             },
-            reserved2: 0,
+            site_id: 1,
             features: 0,
-            node_id: [0; 16],
+            node_id: [1; 16],
             nonce: 1,
             implementation_id: "octorsvpn".to_string(),
             software_version: "v0.3.0-dev".to_string(),
         }),
     );
-    let mut bytes = encode(&hello).unwrap();
-    bytes[0] = 2;
+    hello.header.version = 2;
+    let bytes = encode(&hello).unwrap();
     let decoded = decode(&bytes).unwrap();
     assert_eq!(decoded.header.version, 2);
 }
@@ -301,7 +301,7 @@ fn helloack_accept_allows_agreed_features_zero() {
                 patch: 0,
             },
             reject_code: 0,
-            reserved: 0,
+            site_id: 1,
             features: 0,
             agreed_features: 0,
             node_id: [1; 16],
@@ -382,4 +382,81 @@ fn decode_never_panics_on_prefixes_of_a_ping() {
         let err = decode(&bytes[..n]).unwrap_err();
         assert_eq!(err.code(), Some("OVPN-W3001"), "prefix {n}");
     }
+}
+
+fn sample_hello() -> Frame {
+    frame(
+        FrameType::Hello,
+        Payload::Hello(Hello {
+            wire_version: 1,
+            min_wire_version: 1,
+            flags: 0,
+            reserved: 0,
+            protocol: ProtocolRelease {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            site_id: 1,
+            features: 0,
+            node_id: [1; 16],
+            nonce: 7,
+            implementation_id: "octorsvpn".to_string(),
+            software_version: "v0.5.0-dev".to_string(),
+        }),
+    )
+}
+
+#[test]
+fn hello_site_id_zero_is_malformed() {
+    let mut hello = sample_hello();
+    if let Payload::Hello(payload) = &mut hello.payload {
+        payload.site_id = 0;
+    }
+    let err = encode(&hello).unwrap_err();
+    assert_eq!(
+        err,
+        EncodeError::Invalid {
+            reason: "site_id_zero"
+        }
+    );
+    let mut bytes = encode(&sample_hello()).unwrap();
+    // Hello payload starts at byte 32; site id is payload offset 12.
+    bytes[44..48].copy_from_slice(&0u32.to_be_bytes());
+    let err = decode(&bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "site_id_zero");
+}
+
+#[test]
+fn hello_software_version_plus_is_malformed() {
+    let mut hello = sample_hello();
+    if let Payload::Hello(payload) = &mut hello.payload {
+        payload.software_version = "v0.5.0+meta".to_string();
+    }
+    assert!(encode(&hello).is_err());
+}
+
+#[test]
+fn hello_all_zero_node_id_is_malformed() {
+    let mut hello = sample_hello();
+    if let Payload::Hello(payload) = &mut hello.payload {
+        payload.node_id = [0; 16];
+    }
+    assert!(encode(&hello).is_err());
+    let mut bytes = encode(&sample_hello()).unwrap();
+    bytes[56..72].fill(0);
+    let err = decode(&bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "node_id_zero");
+}
+
+#[test]
+fn hello_header_version_mismatch_is_malformed() {
+    let mut bytes = encode(&sample_hello()).unwrap();
+    // Payload Wire version is at header_len 32.
+    bytes[32] = 2;
+    let err = decode(&bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "hello_version_mismatch");
 }

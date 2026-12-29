@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.7");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.8");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd"
+        "01ecee186cf7c49f43eab9027fcd7574a82aa384"
     );
 }
 
@@ -32,11 +32,11 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.7");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.7");
+    assert_eq!(report.claim, "v1.0.0-draft.8");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.8");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.selected, 36);
+    assert_eq!(report.selected, 42);
     for name in REQUIRED_VECTORS {
         assert!(
             report
@@ -55,28 +55,35 @@ fn claim_draft1_selects_original_vectors() {
         "vector harness: claim {}, selected {}, skipped {}",
         report.claim, report.selected, report.skipped
     );
-    assert_eq!(report.selected, 7);
-    assert_eq!(report.skipped, 29);
+    assert_eq!(report.selected, 4);
+    assert_eq!(report.skipped, 38);
 }
 
 #[test]
-fn claim_draft5_skips_draft6_vectors() {
+fn claim_draft5_skips_later_vectors() {
     let report = run_harness("v1.0.0-draft.5").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 7);
-    assert_eq!(report.skipped, 29);
+    assert_eq!(report.selected, 4);
+    assert_eq!(report.skipped, 38);
 }
 
 #[test]
-fn claim_draft6_skips_draft7_vectors() {
+fn claim_draft6_skips_draft7_and_draft8_vectors() {
     let report = run_harness("v1.0.0-draft.6").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 33);
-    assert_eq!(report.skipped, 3);
+    assert_eq!(report.selected, 20);
+    assert_eq!(report.skipped, 22);
+}
+
+#[test]
+fn claim_draft7_skips_draft8_vectors() {
+    let report = run_harness("v1.0.0-draft.7").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 23);
+    assert_eq!(report.skipped, 19);
 }
 
 #[test]
 fn claim_stable_v1_selects_current_corpus() {
     let report = run_harness("v1.0.0").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 36);
+    assert_eq!(report.selected, 42);
 }
 
 #[test]
@@ -86,10 +93,10 @@ fn pin_vectors_decode_reject_and_round_trip() {
         "decode harness: claim {}, decoded {}, rejected {}, skipped {}, passed {:?}",
         report.claim, report.decoded, report.rejected, report.skipped, report.passed
     );
-    assert_eq!(report.decoded, 22);
-    assert_eq!(report.rejected, 14);
+    assert_eq!(report.decoded, 23);
+    assert_eq!(report.rejected, 19);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.passed.len(), 36);
+    assert_eq!(report.passed.len(), 42);
     for name in REQUIRED_VECTORS {
         assert!(
             report.passed.iter().any(|passed| passed == name),
@@ -102,5 +109,21 @@ fn pin_vectors_decode_reject_and_round_trip() {
 fn family_independent_codec() {
     // Pure codec tests have no address family (`docs/TESTING.md`).
     let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.passed.len(), 36);
+    assert_eq!(report.passed.len(), 42);
+}
+
+#[test]
+fn helloack_site_id_loop_is_codec_accept_loop_check_is_m8() {
+    // Pin vector helloack-site-id-loop expects a successful HelloAck decode
+    // with reject code 7008. Peer site id == local site id is a handshake
+    // rule (OVPN-E7008) checked after the wire-version check and before the
+    // deny list. The codec does not implement that handshake check.
+    let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        report
+            .passed
+            .iter()
+            .any(|name| name == "helloack-site-id-loop"),
+        "helloack-site-id-loop must decode at the codec"
+    );
 }

@@ -7,6 +7,53 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.7` (tag object
+  `7b1140c1eb1f2a17005365c500c5cff058459d99`, commit
+  `5b68ed13bd8dc1c30c471e9d7b833d32f4911ddd`) to annotated tag
+  `v1.0.0-draft.8` (tag object
+  `801361f66f849c4744a5f037625a8dd6864187e8`, commit
+  `01ecee186cf7c49f43eab9027fcd7574a82aa384`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.8`. Original vector labels that
+  did not change stay `v1.0.0-draft.1`. Draft.6 and draft.7 labels stay
+  on vectors whose bytes did not change. Hello and HelloAck vectors
+  whose bytes now carry site id 1, and the new draft.8 vectors, are
+  labelled `v1.0.0-draft.8`. Existing registry `introduced_in` labels
+  stay unchanged. New catalog label is `v1.0.0-draft.8`. The vector
+  harness claimed release is `v1.0.0-draft.8`.
+- Align the M4 wire codec to draft.8: Hello payload offset 12 and
+  HelloAck payload offset 20 carry site id as a `u32`. Site id 0 is
+  `OVPN-W3001`. Node ID is 16 bytes; all-zero is `OVPN-W3001`.
+  Implementation id, software version, and reject reason are UTF-8 with
+  normative bounds `1..=32`, `1..=64`, and `R <= 128`. A software
+  version that contains `+` is `OVPN-W3001`. Header Version that
+  disagrees with the Hello or HelloAck payload Wire version is
+  `OVPN-W3001`. The pin vector harness runs all 42 vectors, none
+  skipped. New `.hex` files `hello-site-id-zero`,
+  `helloack-site-id-zero`, `helloack-site-id-loop`,
+  `hello-software-version-plus`, `hello-version-mismatch`, and
+  `hello-node-id-zero` are in the `decode_frame` fuzz seed corpus.
+  Vector `helloack-site-id-loop` expects a codec decode with reject
+  code 7008. The peer site id == local site id check (`OVPN-E7008`) is
+  handshake-level and belongs to M8.
+- Align config to draft.8 `docs/CONFIG.md` and the schema: top-level
+  `compat.deny[]` of `{implementation, software_version}` loads as
+  typed config for M8. Those rows add to the compatibility table deny
+  list and cannot remove table entries. A missing deny-row field is
+  `OVPN-E2001`. Schema `packet_size` minimum is 40 for `ipv4` and 60
+  for `ipv6` or `both`; the new fixture
+  `invalid-generator-packet-size-ipv6.json` is `OVPN-E2010`. Catalog
+  code `OVPN-E7008` loads (53 codes). Four-digit catalog numbers are
+  unique for codes introduced after draft.7; collisions published
+  through draft.7 stay. Config tests load all 18 valid pin examples
+  and reject all 42 invalid pin examples with the code named in
+  `schema/config-invalid-codes.json`.
+- Record draft.8 handshake rulings as now-normative for M8: Node ID
+  persistence in the state dir, timer defaults, decision-maker
+  tie-break (nonce then Node ID), and OQ-30, OQ-33, OQ-34, OQ-35,
+  OQ-36, and OQ-37. This re-pin does not implement handshake or
+  runtime behavior.
 - M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
   trait and the three M6 types. Inner packets follow the pinned
   protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner

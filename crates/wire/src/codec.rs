@@ -91,6 +91,7 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
     }
 
     let (payload, mut reserved_fields) = decode_payload(frame_type, payload_bytes, &extensions)?;
+    check_hello_header_version(header.version, &payload)?;
     if header.reserved_flags_nonzero() {
         reserved_fields.push("header_flags");
     }
@@ -126,6 +127,7 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, EncodeError> {
     if frame_type == FrameType::Fragment && header_len_u16 < FRAGMENT_HEADER_LEN {
         return Err(EncodeError::invalid("fragment_extension"));
     }
+    check_hello_header_version_encode(frame.header.version, &frame.payload)?;
 
     let mut header = frame.header;
     header.frame_type = frame_type.code();
@@ -250,7 +252,7 @@ fn decode_payload(
             if hello.flags != 0 {
                 reserved.push("hello_flags");
             }
-            if hello.reserved != 0 || hello.reserved2 != 0 {
+            if hello.reserved != 0 {
                 reserved.push("hello");
             }
             Payload::Hello(hello)
@@ -259,9 +261,6 @@ fn decode_payload(
             let ack = decode_helloack(payload)?;
             if ack.flags & 0xF8 != 0 {
                 reserved.push("helloack_flags");
-            }
-            if ack.reserved != 0 {
-                reserved.push("helloack");
             }
             Payload::HelloAck(ack)
         }
@@ -402,8 +401,14 @@ fn decode_hello(payload: &[u8]) -> Result<Hello, DecodeError> {
     let ver_start = id_start + i_len;
     let implementation_id = utf8(&payload[id_start..ver_start], "implementation_id")?;
     let software_version = utf8(&payload[ver_start..], "software_version")?;
+    check_software_version(&software_version)?;
+    let site_id = read_u32(payload, 12);
+    if site_id == 0 {
+        return Err(DecodeError::malformed("site_id_zero"));
+    }
     let mut node_id = [0u8; 16];
     node_id.copy_from_slice(&payload[24..40]);
+    check_node_id(&node_id)?;
     Ok(Hello {
         wire_version: payload[0],
         min_wire_version: payload[1],
@@ -414,7 +419,7 @@ fn decode_hello(payload: &[u8]) -> Result<Hello, DecodeError> {
             minor: read_u16(payload, 8),
             patch: read_u16(payload, 10),
         },
-        reserved2: read_u32(payload, 12),
+        site_id,
         features: read_u64(payload, 16),
         node_id,
         nonce: read_u64(payload, 40),
@@ -432,6 +437,15 @@ fn encode_hello(hello: &Hello) -> Result<Vec<u8>, EncodeError> {
     if !(1..=MAX_SOFTWARE_VERSION).contains(&s.len()) {
         return Err(EncodeError::invalid("software_version_length"));
     }
+    if hello.software_version.contains('+') {
+        return Err(EncodeError::invalid("software_version_plus"));
+    }
+    if hello.site_id == 0 {
+        return Err(EncodeError::invalid("site_id_zero"));
+    }
+    if hello.node_id == [0u8; 16] {
+        return Err(EncodeError::invalid("node_id_zero"));
+    }
     let mut out = Vec::with_capacity(HELLO_FIXED_LEN + i.len() + s.len());
     out.push(hello.wire_version);
     out.push(hello.min_wire_version);
@@ -442,7 +456,7 @@ fn encode_hello(hello: &Hello) -> Result<Vec<u8>, EncodeError> {
     out.extend_from_slice(&hello.protocol.major.to_be_bytes());
     out.extend_from_slice(&hello.protocol.minor.to_be_bytes());
     out.extend_from_slice(&hello.protocol.patch.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&hello.site_id.to_be_bytes());
     out.extend_from_slice(&hello.features.to_be_bytes());
     out.extend_from_slice(&hello.node_id);
     out.extend_from_slice(&hello.nonce.to_be_bytes());
@@ -481,9 +495,15 @@ fn decode_helloack(payload: &[u8]) -> Result<HelloAck, DecodeError> {
     let reason_start = ver_start + s_len;
     let implementation_id = utf8(&payload[id_start..ver_start], "implementation_id")?;
     let software_version = utf8(&payload[ver_start..reason_start], "software_version")?;
+    check_software_version(&software_version)?;
     let reason = utf8(&payload[reason_start..], "reason")?;
+    let site_id = read_u32(payload, 20);
+    if site_id == 0 {
+        return Err(DecodeError::malformed("site_id_zero"));
+    }
     let mut node_id = [0u8; 16];
     node_id.copy_from_slice(&payload[40..56]);
+    check_node_id(&node_id)?;
     let ack = HelloAck {
         wire_version: payload[0],
         min_wire_version: payload[1],
@@ -499,7 +519,7 @@ fn decode_helloack(payload: &[u8]) -> Result<HelloAck, DecodeError> {
             patch: read_u16(payload, 16),
         },
         reject_code: read_u16(payload, 18),
-        reserved: read_u32(payload, 20),
+        site_id,
         features: read_u64(payload, 24),
         agreed_features: read_u64(payload, 32),
         node_id,
@@ -552,6 +572,15 @@ fn encode_helloack(ack: &HelloAck) -> Result<Vec<u8>, EncodeError> {
     if !(1..=MAX_SOFTWARE_VERSION).contains(&s.len()) {
         return Err(EncodeError::invalid("software_version_length"));
     }
+    if ack.software_version.contains('+') {
+        return Err(EncodeError::invalid("software_version_plus"));
+    }
+    if ack.site_id == 0 {
+        return Err(EncodeError::invalid("site_id_zero"));
+    }
+    if ack.node_id == [0u8; 16] {
+        return Err(EncodeError::invalid("node_id_zero"));
+    }
     if ack.reject() {
         if r.len() > MAX_REJECT_REASON {
             return Err(EncodeError::invalid("reason_length"));
@@ -573,7 +602,7 @@ fn encode_helloack(ack: &HelloAck) -> Result<Vec<u8>, EncodeError> {
     out.extend_from_slice(&ack.agreed.minor.to_be_bytes());
     out.extend_from_slice(&ack.agreed.patch.to_be_bytes());
     out.extend_from_slice(&ack.reject_code.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&ack.site_id.to_be_bytes());
     out.extend_from_slice(&ack.features.to_be_bytes());
     out.extend_from_slice(&ack.agreed_features.to_be_bytes());
     out.extend_from_slice(&ack.node_id);
@@ -582,6 +611,47 @@ fn encode_helloack(ack: &HelloAck) -> Result<Vec<u8>, EncodeError> {
     out.extend_from_slice(s);
     out.extend_from_slice(r);
     Ok(out)
+}
+
+fn check_software_version(software_version: &str) -> Result<(), DecodeError> {
+    if software_version.contains('+') {
+        return Err(DecodeError::malformed("software_version_plus"));
+    }
+    Ok(())
+}
+
+fn check_node_id(node_id: &[u8; 16]) -> Result<(), DecodeError> {
+    if node_id == &[0u8; 16] {
+        return Err(DecodeError::malformed("node_id_zero"));
+    }
+    Ok(())
+}
+
+fn check_hello_header_version(header_version: u8, payload: &Payload) -> Result<(), DecodeError> {
+    match payload {
+        Payload::Hello(hello) if header_version != hello.wire_version => {
+            Err(DecodeError::malformed("hello_version_mismatch"))
+        }
+        Payload::HelloAck(ack) if header_version != ack.wire_version => {
+            Err(DecodeError::malformed("helloack_version_mismatch"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_hello_header_version_encode(
+    header_version: u8,
+    payload: &Payload,
+) -> Result<(), EncodeError> {
+    match payload {
+        Payload::Hello(hello) if header_version != hello.wire_version => {
+            Err(EncodeError::invalid("hello_version_mismatch"))
+        }
+        Payload::HelloAck(ack) if header_version != ack.wire_version => {
+            Err(EncodeError::invalid("helloack_version_mismatch"))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn utf8(bytes: &[u8], field: &'static str) -> Result<String, DecodeError> {

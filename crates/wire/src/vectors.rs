@@ -17,7 +17,7 @@ use crate::pin::{check_protocol_pin_at, protocol_root, protocol_tags};
 use crate::semver::{check_release_label, compare_labels, has_bare_prerelease, parse};
 
 /// Protocol release this build claims for vector selection.
-pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.7";
+pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.8";
 
 /// Vector names the pin requires.
 pub const REQUIRED_VECTORS: &[&str] = &[
@@ -125,7 +125,16 @@ pub fn run_harness_at(protocol_root: &Path, claim: &str) -> Result<HarnessReport
         if !names.contains(*required) {
             return Err(format!("missing required vector {required}"));
         }
-        if !selected_names.iter().any(|name| name == required) {
+        let vector = manifest
+            .vectors
+            .iter()
+            .find(|vector| vector.name == *required)
+            .expect("required vector name is present");
+        // A required vector MUST be selected when its label is <= the claim.
+        // Hello and HelloAck bytes changed in draft.8, so those labels moved.
+        if compare_labels(&vector.protocol, claim)? != Ordering::Greater
+            && !selected_names.iter().any(|name| name == required)
+        {
             return Err(format!(
                 "required vector {required} is not selected by claim {claim}"
             ));
