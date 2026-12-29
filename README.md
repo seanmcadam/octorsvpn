@@ -5,7 +5,8 @@ simultaneous paths, following the octovpn-protocol wire spec.
 
 M2 is complete and tagged `v0.2.0`: JSON config load, schema
 validation, and the `octorsvpncfg` tool. M3 adds Linux capability
-preflight. The development plan is in
+preflight. M4 adds the wire codec, pin-vector decode, and a
+`decode_frame` fuzz target. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -28,9 +29,17 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-`cargo test -p octorsvpn-wire --test vector_manifest` loads the pin
-manifest, selects vectors by SemVer 2.0.0 precedence, and reports the
-selected count. Decode is pending until M4.
+`cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
+runs every pin vector (decode, reject, re-encode), and checks TLV skip
+rules. The codec is family-independent.
+
+Fuzzing needs nightly and stays out of required CI:
+
+```bash
+cargo +nightly fuzz run decode_frame --manifest-path crates/wire/fuzz/Cargo.toml -- -max_total_time=30
+```
+
+See [`crates/wire/fuzz/README.md`](crates/wire/fuzz/README.md).
 
 `cargo test -p octorsvpn-metrics` checks the registry and that the JSON
 snapshot contains `octovpn_build_info`, `octovpn_start_time_seconds`,

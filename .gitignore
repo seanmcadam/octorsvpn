@@ -1,2 +1,5 @@
 /target
 **/*.rs.bk
+crates/wire/fuzz/target
+crates/wire/fuzz/artifacts
+crates/wire/fuzz/coverage

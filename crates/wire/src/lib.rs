@@ -2,18 +2,40 @@
 
 //! Wire crate for octorsvpn.
 //!
-//! M0 pins octovpn-protocol and loads the conformance vector corpus.
-//! Encode and decode land in M4.
+//! Encode and decode follow the pinned `spec/octovpn-wire-v1.md`. The crate
+//! has no sockets and no async runtime.
 
 #![forbid(unsafe_code)]
 
+pub mod codec;
+pub mod error;
+pub mod frame;
+pub mod header;
+pub mod json;
 pub mod pin;
 pub mod semver;
+pub mod tlv;
 pub mod vectors;
 
+pub use codec::{decode, encode};
+pub use error::{
+    CODE_MALFORMED, CODE_UNKNOWN_CRITICAL_EXT, CODE_UNKNOWN_TYPE, DecodeError, EncodeError,
+};
+pub use frame::{
+    Close, Frame, FrameType, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping, ProtocolRelease,
+};
+pub use header::{
+    FLAG_CRITICAL, FLAG_EXTENSION, FLAG_REDUNDANT, FLAG_RESERVED_MASK, HEADER_LEN, Header,
+    WIRE_VERSION,
+};
+pub use json::{compare_decode_json, frame_to_decode_json};
 pub use pin::{
     PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, PROTOCOL_SUBMODULE, check_protocol_pin,
     check_protocol_pin_at, protocol_root, protocol_tags, workspace_root,
 };
 pub use semver::{check_release_label, parse_planned_for};
-pub use vectors::{CLAIMED_RELEASE, HarnessReport, REQUIRED_VECTORS, run_harness};
+pub use tlv::{EXT_FRAGMENT, TLV_FLAG_CRITICAL, Tlv};
+pub use vectors::{
+    CLAIMED_RELEASE, DecodeHarnessReport, HarnessReport, REQUIRED_VECTORS, run_decode_harness,
+    run_harness,
+};

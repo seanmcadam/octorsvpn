@@ -7,6 +7,22 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M4 wire codec: `crates/wire` encodes and decodes wire version 1 from
+  the pinned `spec/octovpn-wire-v1.md`. Types the codec writes: Data,
+  Ping, Pong, Close, MTUProbe, MTUProbeAck, Hello, and HelloAck. TLV
+  skip rules follow spec §6: unknown non-critical TLVs are skipped;
+  unknown critical TLVs are `OVPN-E3004`. LoopProbe and LoopReply decode
+  from the pin layouts. Fragment keeps the extension area opaque
+  (OQ-1). AuthHandshake and RouteAdv keep the payload opaque (OQ-10).
+  Reserved header Flag bits 3–15 are ignored and re-encoded as zero.
+  Nonzero reserved payload bytes are ignored and recorded so a caller
+  can count them (OQ-12). The pin vector harness decodes all seven
+  vectors, checks reject codes, and re-encodes decode vectors.
+  `cargo-fuzz` target `decode_frame` is documented under
+  `crates/wire/fuzz` and stays out of required CI (nightly). Decode
+  errors expose a `reason` label for
+  `octovpn_wire_decode_errors_total{reason}`; incrementing that series
+  waits until a path decodes frames.
 - M3 privilege preflight: `crates/priv` computes required Linux
   capabilities from config, reads the effective set with `capget`, and
   records `preflight_ok`, `preflight_required_caps{cap}`,
