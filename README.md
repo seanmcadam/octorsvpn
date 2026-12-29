@@ -13,7 +13,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.5`.
+annotated tag `v1.0.0-draft.6`.
 
 ## Build and test
 
@@ -30,8 +30,8 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (decode, reject, re-encode), and checks TLV skip
-rules. The codec is family-independent.
+runs every pin vector (33 at `v1.0.0-draft.6`: decode, reject,
+re-encode), and checks TLV skip rules. The codec is family-independent.
 
 Fuzzing needs nightly and stays out of required CI:
 
@@ -49,7 +49,7 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(16 at this pin), rejects every `invalid-*.json` example (36 at this
+(16 at this pin), rejects every `invalid-*.json` example (37 at this
 pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and

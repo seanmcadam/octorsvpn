@@ -22,7 +22,8 @@ pub use error::{
     CODE_MALFORMED, CODE_UNKNOWN_CRITICAL_EXT, CODE_UNKNOWN_TYPE, DecodeError, EncodeError,
 };
 pub use frame::{
-    Close, Frame, FrameType, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping, ProtocolRelease,
+    Close, Fragment, Frame, FrameType, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping,
+    ProtocolRelease, is_control_frame,
 };
 pub use header::{
     FLAG_CRITICAL, FLAG_EXTENSION, FLAG_REDUNDANT, FLAG_RESERVED_MASK, HEADER_LEN, Header,

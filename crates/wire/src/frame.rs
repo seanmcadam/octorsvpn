@@ -160,17 +160,55 @@ pub struct LoopProbe {
     pub send_ts: u64,
 }
 
+/// Fragment extension value plus fragment payload bytes. Spec §5.11.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Fragment {
+    pub offset: u16,
+    pub original_length: u16,
+    pub flags: u8,
+    pub reserved: u8,
+    pub reserved2: u16,
+    pub bytes: Vec<u8>,
+}
+
+impl Fragment {
+    /// Fragment flags bit 0.
+    pub fn more_fragments(&self) -> bool {
+        self.flags & 0x01 != 0
+    }
+}
+
 /// One decoded frame.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Frame {
     pub header: Header,
     /// TLV list when the extension area was parsed as TLVs.
     pub extensions: Vec<crate::tlv::Tlv>,
-    /// Raw extension bytes. Used for Fragment, whose encoding is OQ-1.
+    /// Raw extension bytes.
     pub extension_bytes: Vec<u8>,
     pub payload: Payload,
-    /// Nonzero reserved payload bytes were present (OQ-12). Decode still succeeds.
+    /// Nonzero reserved payload bytes were present. Decode still succeeds.
     pub reserved_payload_nonzero: bool,
+    /// `wire_reserved_nonzero_total{field}` labels for ignored reserved fields.
+    pub reserved_fields: Vec<&'static str>,
+}
+
+impl Frame {
+    /// Header for a reply that echoes `request` Timestamp. Packet ID is 0.
+    pub fn reply_header(request: &Header, frame_type: FrameType, session: u32) -> Header {
+        Header {
+            version: crate::header::WIRE_VERSION,
+            frame_type: frame_type.code(),
+            flags: 0,
+            path_id: request.path_id,
+            header_len: crate::header::HEADER_LEN,
+            packet_id: 0,
+            timestamp_us: request.timestamp_us,
+            session,
+            payload_len: 0,
+            auth_ext: 0,
+        }
+    }
 }
 
 /// Decoded payload.
@@ -188,10 +226,14 @@ pub enum Payload {
     RouteAdv(Vec<u8>),
     MtuProbe(MtuProbe),
     MtuProbeAck(MtuProbe),
-    /// Fragment bytes. The extension stays in [`Frame::extension_bytes`] (OQ-1).
-    Fragment(Vec<u8>),
+    Fragment(Fragment),
     Hello(Hello),
     HelloAck(HelloAck),
+}
+
+/// Control frames listed by spec §2.3. Packet ID is 0; receivers ignore it.
+pub fn is_control_frame(frame_type: FrameType) -> bool {
+    !matches!(frame_type, FrameType::Data | FrameType::Fragment)
 }
 
 /// Pin bounds proposed in spec §5.12 and §5.13 (OQ-5).

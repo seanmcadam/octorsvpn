@@ -57,7 +57,7 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 128);
+    assert_eq!(catalog.len(), 129);
     assert!(catalog.get("config_loads_total").is_some());
     assert!(catalog.get("config_validation_errors_total").is_some());
     assert!(catalog.get("config_reloads_total").is_some());
@@ -84,7 +84,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.5",
+  "protocol": "v1.0.0-draft.6",
   "entries": [
     {
       "name": "octovpn_build_info",

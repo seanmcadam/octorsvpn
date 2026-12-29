@@ -17,6 +17,8 @@ pub struct Tlv {
     pub ext_type: u8,
     pub flags: u8,
     pub value: Vec<u8>,
+    /// Zero padding bytes after the value so the TLV is a multiple of 4.
+    pub padding_len: u8,
 }
 
 impl Tlv {
@@ -65,14 +67,14 @@ pub fn parse_tlvs(area: &[u8], header_critical: bool) -> Result<Vec<Tlv>, Decode
             ext_type,
             flags,
             value: area[value_start..value_end].to_vec(),
+            padding_len: pad as u8,
         };
         if tlv.critical() && !tlv.known() {
             return Err(DecodeError::UnknownCriticalExtension { ext_type });
         }
-        // Unknown non-critical TLVs are skipped. Known TLVs are kept.
-        if tlv.known() {
-            out.push(tlv);
-        }
+        // Unknown non-critical TLVs are skipped for processing and kept so
+        // a decode can report them. Known TLVs are kept.
+        out.push(tlv);
         off = tlv_end;
     }
     Ok(out)
@@ -89,6 +91,11 @@ pub fn encode_tlvs(tlvs: &[Tlv]) -> Vec<u8> {
         out.extend_from_slice(&tlv.value);
         let unpadded = 4 + tlv.value.len();
         let pad = (4 - (unpadded % 4)) % 4;
+        let pad = if tlv.padding_len == 0 {
+            pad
+        } else {
+            tlv.padding_len as usize
+        };
         out.extend(std::iter::repeat_n(0, pad));
     }
     out

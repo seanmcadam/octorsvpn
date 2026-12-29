@@ -17,7 +17,7 @@ use crate::pin::{check_protocol_pin_at, protocol_root, protocol_tags};
 use crate::semver::{check_release_label, compare_labels, has_bare_prerelease, parse};
 
 /// Protocol release this build claims for vector selection.
-pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.5";
+pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.6";
 
 /// Vector names the pin requires.
 pub const REQUIRED_VECTORS: &[&str] = &[
@@ -171,7 +171,10 @@ pub fn run_decode_harness_at(
             let encoded =
                 encode(&frame).map_err(|err| format!("{}: encode: {err}", vector.name))?;
             let expected_bytes = clear_reserved_flag_bits(&vector.bytes);
-            if encoded != expected_bytes {
+            // Unique encoding zeros reserved sender fields. When the input
+            // already has those fields zero, re-encode MUST match the bytes
+            // with reserved header Flag bits cleared.
+            if !frame.reserved_payload_nonzero && encoded != expected_bytes {
                 return Err(format!(
                     "{}: re-encode mismatch (reserved flag bits cleared on encode)",
                     vector.name

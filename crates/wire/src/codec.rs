@@ -4,13 +4,21 @@
 
 use crate::error::{DecodeError, EncodeError};
 use crate::frame::{
-    Close, Frame, FrameType, HELLO_FIXED_LEN, HELLOACK_FIXED_LEN, Hello, HelloAck, LoopProbe,
-    MAX_IMPLEMENTATION_ID, MAX_REJECT_REASON, MAX_SOFTWARE_VERSION, MtuProbe, Payload, Ping,
-    ProtocolRelease,
+    Close, Fragment, Frame, FrameType, HELLO_FIXED_LEN, HELLOACK_FIXED_LEN, Hello, HelloAck,
+    LoopProbe, MAX_IMPLEMENTATION_ID, MAX_REJECT_REASON, MAX_SOFTWARE_VERSION, MtuProbe, Payload,
+    Ping, ProtocolRelease, is_control_frame,
 };
-use crate::header::{FLAG_CRITICAL, FLAG_EXTENSION, HEADER_LEN, Header, WIRE_VERSION, read_u16};
-use crate::header::{read_u32, read_u64};
-use crate::tlv::{encode_tlvs, parse_tlvs};
+use crate::header::{
+    FLAG_CRITICAL, FLAG_EXTENSION, FLAG_REDUNDANT, HEADER_LEN, Header, WIRE_VERSION, read_u16,
+    read_u32, read_u64,
+};
+use crate::tlv::{EXT_FRAGMENT, TLV_FLAG_CRITICAL, Tlv, encode_tlvs, parse_tlvs};
+
+/// Largest frame a TCP length prefix can carry (OQ-15).
+pub const MAX_FRAME_LEN: usize = 65535;
+
+/// Minimum Fragment header length: 32-byte header plus 12-byte TLV.
+pub const FRAGMENT_HEADER_LEN: u16 = 44;
 
 /// Decode one frame. The slice MUST be exactly one frame.
 pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
@@ -32,6 +40,9 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
     if buf.len() != frame_len {
         return Err(DecodeError::malformed("length_mismatch"));
     }
+    if header.session == 0 {
+        return Err(DecodeError::malformed("session_zero"));
+    }
 
     if header.auth_ext != 0 {
         return Err(DecodeError::AuthExt {
@@ -52,7 +63,6 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
     let bit0 = header.flags & FLAG_EXTENSION != 0;
     let has_extension = header.header_len > HEADER_LEN;
     if bit0 != has_extension {
-        // Plan OQ-26: reject as malformed until the pin closes the question.
         return Err(DecodeError::malformed("extension_flag"));
     }
 
@@ -60,13 +70,7 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
     let payload_bytes = &buf[header_len..];
     let header_critical = header.flags & FLAG_CRITICAL != 0;
 
-    let extensions = if frame_type == FrameType::Fragment {
-        // OQ-1: do not parse the fragment extension as a raw block or a TLV.
-        if !has_extension {
-            return Err(DecodeError::malformed("fragment_extension"));
-        }
-        Vec::new()
-    } else if has_extension {
+    let extensions = if has_extension {
         parse_tlvs(&extension_bytes, header_critical)?
     } else {
         if header_critical {
@@ -75,7 +79,15 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
         Vec::new()
     };
 
-    let (payload, reserved_payload_nonzero) = decode_payload(frame_type, payload_bytes)?;
+    if frame_type == FrameType::Fragment {
+        check_fragment_extension(header.header_len, &extensions)?;
+    }
+
+    let (payload, mut reserved_fields) = decode_payload(frame_type, payload_bytes, &extensions)?;
+    if header.reserved_flags_nonzero() {
+        reserved_fields.push("header_flags");
+    }
+    let reserved_payload_nonzero = reserved_fields.iter().any(|field| *field != "header_flags");
 
     Ok(Frame {
         header,
@@ -83,6 +95,7 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
         extension_bytes,
         payload,
         reserved_payload_nonzero,
+        reserved_fields,
     })
 }
 
@@ -90,6 +103,9 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
 pub fn encode(frame: &Frame) -> Result<Vec<u8>, EncodeError> {
     let frame_type = FrameType::from_code(frame.header.frame_type)
         .ok_or_else(|| EncodeError::invalid("frame_type"))?;
+    if frame.header.session == 0 {
+        return Err(EncodeError::invalid("session_zero"));
+    }
     let payload = encode_payload(frame_type, &frame.payload)?;
     let extension = encode_extension(frame_type, frame)?;
     let header_len = HEADER_LEN as usize + extension.len();
@@ -97,12 +113,22 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, EncodeError> {
         u16::try_from(header_len).map_err(|_| EncodeError::invalid("header_length"))?;
     let payload_len =
         u16::try_from(payload.len()).map_err(|_| EncodeError::invalid("payload_length"))?;
+    if header_len + payload.len() > MAX_FRAME_LEN {
+        return Err(EncodeError::invalid("frame_length"));
+    }
+    if frame_type == FrameType::Fragment && header_len_u16 < FRAGMENT_HEADER_LEN {
+        return Err(EncodeError::invalid("fragment_extension"));
+    }
 
     let mut header = frame.header;
     header.frame_type = frame_type.code();
     header.header_len = header_len_u16;
     header.payload_len = payload_len;
     header.auth_ext = 0;
+    if is_control_frame(frame_type) {
+        header.packet_id = 0;
+        header.flags &= !FLAG_REDUNDANT;
+    }
     if header_len_u16 > HEADER_LEN {
         header.flags |= FLAG_EXTENSION;
     } else {
@@ -119,10 +145,17 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, EncodeError> {
 
 fn encode_extension(frame_type: FrameType, frame: &Frame) -> Result<Vec<u8>, EncodeError> {
     if frame_type == FrameType::Fragment {
-        if frame.extension_bytes.is_empty() {
-            return Err(EncodeError::invalid("fragment_extension"));
-        }
-        return Ok(frame.extension_bytes.clone());
+        let Payload::Fragment(fragment) = &frame.payload else {
+            return Err(EncodeError::invalid("payload_type"));
+        };
+        let value = fragment_value(fragment);
+        let tlv = Tlv {
+            ext_type: EXT_FRAGMENT,
+            flags: TLV_FLAG_CRITICAL,
+            value,
+            padding_len: 0,
+        };
+        return Ok(encode_tlvs(&[tlv]));
     }
     if !frame.extensions.is_empty() {
         for tlv in &frame.extensions {
@@ -138,47 +171,95 @@ fn encode_extension(frame_type: FrameType, frame: &Frame) -> Result<Vec<u8>, Enc
     Ok(Vec::new())
 }
 
-fn decode_payload(frame_type: FrameType, payload: &[u8]) -> Result<(Payload, bool), DecodeError> {
-    match frame_type {
-        FrameType::Data => Ok((Payload::Data(payload.to_vec()), false)),
+fn check_fragment_extension(header_len: u16, extensions: &[Tlv]) -> Result<(), DecodeError> {
+    if header_len < FRAGMENT_HEADER_LEN {
+        return Err(DecodeError::malformed("fragment_extension"));
+    }
+    let Some(tlv) = extensions.iter().find(|tlv| tlv.ext_type == EXT_FRAGMENT) else {
+        return Err(DecodeError::malformed("fragment_extension"));
+    };
+    if !tlv.critical() || tlv.value.len() != 8 {
+        return Err(DecodeError::malformed("fragment_extension"));
+    }
+    Ok(())
+}
+
+fn decode_payload(
+    frame_type: FrameType,
+    payload: &[u8],
+    extensions: &[Tlv],
+) -> Result<(Payload, Vec<&'static str>), DecodeError> {
+    let mut reserved = Vec::new();
+    let decoded = match frame_type {
+        FrameType::Data => Payload::Data(payload.to_vec()),
         FrameType::Ping => {
             let ping = decode_ping(payload)?;
-            Ok((Payload::Ping(ping), ping.reserved != 0))
+            if ping.reserved != 0 {
+                reserved.push("ping");
+            }
+            Payload::Ping(ping)
         }
         FrameType::Pong => {
             let ping = decode_ping(payload)?;
-            Ok((Payload::Pong(ping), ping.reserved != 0))
+            if ping.reserved != 0 {
+                reserved.push("pong");
+            }
+            Payload::Pong(ping)
         }
-        FrameType::LoopProbe => Ok((Payload::LoopProbe(decode_loop(payload)?), false)),
-        FrameType::LoopReply => Ok((Payload::LoopReply(decode_loop(payload)?), false)),
+        FrameType::LoopProbe => Payload::LoopProbe(decode_loop(payload)?),
+        FrameType::LoopReply => Payload::LoopReply(decode_loop(payload)?),
         FrameType::Close => {
             let close = decode_close(payload)?;
-            Ok((Payload::Close(close), close.reserved != 0))
+            if close.reserved != 0 {
+                reserved.push("close");
+            }
+            Payload::Close(close)
         }
-        FrameType::AuthHandshake => Ok((Payload::AuthHandshake(payload.to_vec()), false)),
-        FrameType::RouteAdv => Ok((Payload::RouteAdv(payload.to_vec()), false)),
+        FrameType::AuthHandshake => Payload::AuthHandshake(payload.to_vec()),
+        FrameType::RouteAdv => Payload::RouteAdv(payload.to_vec()),
         FrameType::MtuProbe => {
             let probe = decode_mtu(payload)?;
-            let reserved = probe.reserved != 0 || probe.padding.iter().any(|b| *b != 0);
-            Ok((Payload::MtuProbe(probe), reserved))
+            if probe.reserved != 0 || probe.padding.iter().any(|b| *b != 0) {
+                reserved.push("mtuprobe");
+            }
+            Payload::MtuProbe(probe)
         }
         FrameType::MtuProbeAck => {
             let probe = decode_mtu(payload)?;
-            let reserved = probe.reserved != 0 || probe.padding.iter().any(|b| *b != 0);
-            Ok((Payload::MtuProbeAck(probe), reserved))
+            if probe.reserved != 0 || probe.padding.iter().any(|b| *b != 0) {
+                reserved.push("mtuprobeack");
+            }
+            Payload::MtuProbeAck(probe)
         }
-        FrameType::Fragment => Ok((Payload::Fragment(payload.to_vec()), false)),
+        FrameType::Fragment => {
+            let fragment = decode_fragment(payload, extensions)?;
+            if fragment.flags & !0x01 != 0 || fragment.reserved != 0 || fragment.reserved2 != 0 {
+                reserved.push("fragment");
+            }
+            Payload::Fragment(fragment)
+        }
         FrameType::Hello => {
             let hello = decode_hello(payload)?;
-            let reserved = hello.flags != 0 || hello.reserved != 0 || hello.reserved2 != 0;
-            Ok((Payload::Hello(hello), reserved))
+            if hello.flags != 0 {
+                reserved.push("hello_flags");
+            }
+            if hello.reserved != 0 || hello.reserved2 != 0 {
+                reserved.push("hello");
+            }
+            Payload::Hello(hello)
         }
         FrameType::HelloAck => {
             let ack = decode_helloack(payload)?;
-            let reserved = ack.flags & 0xF8 != 0 || ack.reserved != 0;
-            Ok((Payload::HelloAck(ack), reserved))
+            if ack.flags & 0xF8 != 0 {
+                reserved.push("helloack_flags");
+            }
+            if ack.reserved != 0 {
+                reserved.push("helloack");
+            }
+            Payload::HelloAck(ack)
         }
-    }
+    };
+    Ok((decoded, reserved))
 }
 
 fn encode_payload(frame_type: FrameType, payload: &Payload) -> Result<Vec<u8>, EncodeError> {
@@ -204,8 +285,8 @@ fn encode_payload(frame_type: FrameType, payload: &Payload) -> Result<Vec<u8>, E
             Ok(out)
         }
         (FrameType::AuthHandshake, Payload::AuthHandshake(bytes))
-        | (FrameType::RouteAdv, Payload::RouteAdv(bytes))
-        | (FrameType::Fragment, Payload::Fragment(bytes)) => Ok(bytes.clone()),
+        | (FrameType::RouteAdv, Payload::RouteAdv(bytes)) => Ok(bytes.clone()),
+        (FrameType::Fragment, Payload::Fragment(fragment)) => Ok(fragment.bytes.clone()),
         (FrameType::MtuProbe, Payload::MtuProbe(probe))
         | (FrameType::MtuProbeAck, Payload::MtuProbeAck(probe)) => encode_mtu(probe),
         (FrameType::Hello, Payload::Hello(hello)) => encode_hello(hello),
@@ -267,6 +348,34 @@ fn encode_mtu(probe: &MtuProbe) -> Result<Vec<u8>, EncodeError> {
     Ok(out)
 }
 
+fn decode_fragment(payload: &[u8], extensions: &[Tlv]) -> Result<Fragment, DecodeError> {
+    let tlv = extensions
+        .iter()
+        .find(|tlv| tlv.ext_type == EXT_FRAGMENT)
+        .ok_or_else(|| DecodeError::malformed("fragment_extension"))?;
+    if tlv.value.len() != 8 {
+        return Err(DecodeError::malformed("fragment_extension"));
+    }
+    Ok(Fragment {
+        offset: read_u16(&tlv.value, 0),
+        original_length: read_u16(&tlv.value, 2),
+        flags: tlv.value[4],
+        reserved: tlv.value[5],
+        reserved2: read_u16(&tlv.value, 6),
+        bytes: payload.to_vec(),
+    })
+}
+
+fn fragment_value(fragment: &Fragment) -> Vec<u8> {
+    let mut value = Vec::with_capacity(8);
+    value.extend_from_slice(&fragment.offset.to_be_bytes());
+    value.extend_from_slice(&fragment.original_length.to_be_bytes());
+    value.push(fragment.flags & 0x01);
+    value.push(0);
+    value.extend_from_slice(&0u16.to_be_bytes());
+    value
+}
+
 fn decode_hello(payload: &[u8]) -> Result<Hello, DecodeError> {
     if payload.len() < HELLO_FIXED_LEN {
         return Err(DecodeError::malformed("hello_length"));
@@ -276,10 +385,10 @@ fn decode_hello(payload: &[u8]) -> Result<Hello, DecodeError> {
     if payload.len() != HELLO_FIXED_LEN + i_len + s_len {
         return Err(DecodeError::malformed("hello_length"));
     }
-    if !(1..=MAX_IMPLEMENTATION_ID).contains(&i_len) {
+    if i_len == 0 || i_len > MAX_IMPLEMENTATION_ID {
         return Err(DecodeError::malformed("implementation_id_length"));
     }
-    if !(1..=MAX_SOFTWARE_VERSION).contains(&s_len) {
+    if s_len == 0 || s_len > MAX_SOFTWARE_VERSION {
         return Err(DecodeError::malformed("software_version_length"));
     }
     let id_start = HELLO_FIXED_LEN;
@@ -345,10 +454,10 @@ fn decode_helloack(payload: &[u8]) -> Result<HelloAck, DecodeError> {
     if payload.len() != HELLOACK_FIXED_LEN + i_len + s_len + r_len {
         return Err(DecodeError::malformed("helloack_length"));
     }
-    if !(1..=MAX_IMPLEMENTATION_ID).contains(&i_len) {
+    if i_len == 0 || i_len > MAX_IMPLEMENTATION_ID {
         return Err(DecodeError::malformed("implementation_id_length"));
     }
-    if !(1..=MAX_SOFTWARE_VERSION).contains(&s_len) {
+    if s_len == 0 || s_len > MAX_SOFTWARE_VERSION {
         return Err(DecodeError::malformed("software_version_length"));
     }
     let flags = payload[2];

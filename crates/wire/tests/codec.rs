@@ -30,6 +30,7 @@ fn frame(frame_type: FrameType, payload: Payload) -> Frame {
         extension_bytes: Vec::new(),
         payload,
         reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
     }
 }
 
@@ -185,8 +186,10 @@ fn unknown_noncritical_tlv_is_skipped() {
         ext_type: 99,
         flags: 0,
         value: vec![1, 2, 3],
+        padding_len: 0,
     });
-    // encode writes the TLV; decode skips the unknown non-critical type.
+    // encode writes the TLV; decode keeps the unknown non-critical type
+    // and does not act on it.
     let bytes = encode(&original).unwrap();
     assert!(bytes.len() > HEADER_LEN as usize + 1);
     assert_eq!(
@@ -194,7 +197,8 @@ fn unknown_noncritical_tlv_is_skipped() {
         FLAG_EXTENSION
     );
     let decoded = decode(&bytes).unwrap();
-    assert!(decoded.extensions.is_empty());
+    assert_eq!(decoded.extensions.len(), 1);
+    assert_eq!(decoded.extensions[0].ext_type, 99);
     match decoded.payload {
         Payload::Data(data) => assert_eq!(data, b"x"),
         other => panic!("unexpected {other:?}"),
@@ -208,6 +212,7 @@ fn unknown_critical_tlv_is_rejected() {
         ext_type: 99,
         flags: 1,
         value: vec![1, 2, 3],
+        padding_len: 0,
     });
     let bytes = encode(&original).unwrap();
     let err = decode(&bytes).unwrap_err();
@@ -268,6 +273,37 @@ fn loop_probe_round_trip() {
             send_ts: 11,
         }),
     ));
+}
+
+#[test]
+fn session_zero_is_malformed() {
+    let mut bytes = encode(&frame(
+        FrameType::Ping,
+        Payload::Ping(Ping {
+            sequence: 1,
+            reserved: 0,
+        }),
+    ))
+    .unwrap();
+    bytes[24..28].copy_from_slice(&0u32.to_be_bytes());
+    let err = decode(&bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "session_zero");
+}
+
+#[test]
+fn reply_header_echoes_request_timestamp() {
+    let ping = frame(
+        FrameType::Ping,
+        Payload::Ping(Ping {
+            sequence: 1,
+            reserved: 0,
+        }),
+    );
+    let reply = Frame::reply_header(&ping.header, FrameType::Pong, 0x1111_1111);
+    assert_eq!(reply.timestamp_us, ping.header.timestamp_us);
+    assert_eq!(reply.packet_id, 0);
+    assert_eq!(reply.frame_type, FrameType::Pong.code());
 }
 
 #[test]

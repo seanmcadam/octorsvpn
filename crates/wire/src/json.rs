@@ -4,8 +4,11 @@
 
 use serde_json::{Value, json};
 
-use crate::frame::{Frame, FrameType, Hello, HelloAck, Payload, Ping};
+use crate::frame::{
+    Close, Fragment, Frame, FrameType, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping,
+};
 use crate::header::Header;
+use crate::tlv::Tlv;
 
 /// JSON object with the same keys as a pin `expect.decode` object.
 pub fn frame_to_decode_json(frame: &Frame) -> Value {
@@ -14,6 +17,12 @@ pub fn frame_to_decode_json(frame: &Frame) -> Value {
     let mut obj = header_json(header, frame_type);
     if header.reserved_flags_nonzero() {
         obj["flags_reserved_nonzero"] = json!(true);
+    }
+    if frame.reserved_payload_nonzero {
+        obj["reserved_payload_nonzero"] = json!(true);
+    }
+    if !frame.extensions.is_empty() && frame_type != Some(FrameType::Fragment) {
+        obj["extensions"] = Value::Array(frame.extensions.iter().map(tlv_json).collect());
     }
     match &frame.payload {
         Payload::Hello(hello) => {
@@ -24,6 +33,24 @@ pub fn frame_to_decode_json(frame: &Frame) -> Value {
         }
         Payload::Ping(ping) | Payload::Pong(ping) => {
             obj["ping"] = ping_json(*ping);
+        }
+        Payload::Data(bytes) => {
+            obj["data"] = json!({ "bytes_hex": hex_lower(bytes) });
+        }
+        Payload::Close(close) => {
+            obj["close"] = close_json(*close);
+        }
+        Payload::MtuProbe(probe) | Payload::MtuProbeAck(probe) => {
+            obj["mtuprobe"] = mtu_json(probe);
+        }
+        Payload::LoopProbe(probe) => {
+            obj["loopprobe"] = loop_json(*probe);
+        }
+        Payload::LoopReply(probe) => {
+            obj["loopreply"] = loop_json(*probe);
+        }
+        Payload::Fragment(fragment) => {
+            obj["fragment"] = fragment_json(fragment, &frame.extensions);
         }
         _ => {}
     }
@@ -102,6 +129,61 @@ fn ping_json(ping: Ping) -> Value {
     })
 }
 
+fn close_json(close: Close) -> Value {
+    json!({
+        "code": close.catalog,
+        "reserved": close.reserved,
+    })
+}
+
+fn mtu_json(probe: &MtuProbe) -> Value {
+    json!({
+        "sequence": probe.sequence,
+        "direction": probe.direction,
+        "reserved": probe.reserved,
+        "probed_size": probe.probed_size,
+        "padding_hex": hex_lower(&probe.padding),
+    })
+}
+
+fn loop_json(probe: LoopProbe) -> Value {
+    json!({
+        "generator_sequence": probe.generator_seq,
+        "send_timestamp_us": probe.send_ts,
+    })
+}
+
+fn fragment_json(fragment: &Fragment, extensions: &[Tlv]) -> Value {
+    let tlv = extensions.iter().find(|tlv| tlv.ext_type == 1);
+    json!({
+        "extension_type": tlv.map(|tlv| tlv.ext_type).unwrap_or(0),
+        "extension_flags": tlv.map(|tlv| tlv.flags).unwrap_or(0),
+        "extension_critical": tlv.map(|tlv| tlv.critical()).unwrap_or(false),
+        "extension_length": tlv.map(|tlv| tlv.value.len()).unwrap_or(0),
+        "offset": fragment.offset,
+        "original_length": fragment.original_length,
+        "fragment_flags": fragment.flags,
+        "more_fragments": fragment.more_fragments(),
+        "reserved": fragment.reserved,
+        "reserved2": fragment.reserved2,
+        "bytes_hex": hex_lower(&fragment.bytes),
+    })
+}
+
+fn tlv_json(tlv: &Tlv) -> Value {
+    let mut obj = json!({
+        "type": tlv.ext_type,
+        "flags": tlv.flags,
+        "critical": tlv.critical(),
+        "length": tlv.value.len(),
+        "padding_length": tlv.padding_len,
+    });
+    if !tlv.value.is_empty() {
+        obj["value_hex"] = json!(hex_lower(&tlv.value));
+    }
+    obj
+}
+
 /// Compare every field listed in `expected` against `got`.
 pub fn compare_decode_json(name: &str, expected: &Value, got: &Value) -> Result<(), String> {
     compare_value(name, "", expected, got)
@@ -123,6 +205,22 @@ fn compare_value(name: &str, path: &str, expected: &Value, got: &Value) -> Resul
                     return Err(format!("{name}: missing field {child}"));
                 };
                 compare_value(name, &child, exp, got_child)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            let Some(got_items) = got.as_array() else {
+                return Err(format!("{name}: {path} expected array, got {got}"));
+            };
+            if items.len() != got_items.len() {
+                return Err(format!(
+                    "{name}: {path} expected {} items, got {}",
+                    items.len(),
+                    got_items.len()
+                ));
+            }
+            for (index, (exp, got_item)) in items.iter().zip(got_items.iter()).enumerate() {
+                compare_value(name, &format!("{path}[{index}]"), exp, got_item)?;
             }
             Ok(())
         }
