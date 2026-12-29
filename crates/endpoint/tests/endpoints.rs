@@ -72,7 +72,7 @@ fn sink_discards_ipv4_and_ipv6() {
         );
         metrics.assert_eq("endpoint_mtu_bytes", &[("endpoint", "sink0")], 1500.0);
         metrics.assert_json_eq(
-            "v0.4.0-dev",
+            "v0.5.0-dev",
             "sink_discarded_total",
             &[("endpoint", "sink0")],
             1.0,
