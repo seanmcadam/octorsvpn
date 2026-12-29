@@ -42,6 +42,7 @@ pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
     reject_site_ids(instance)?;
     reject_path_roles(instance)?;
     reject_route_tables(instance)?;
+    reject_generator_keys(instance)?;
     reject_history_pair(instance)?;
     reject_tls_mismatch(instance)?;
     reject_invalid_addresses(instance)?;
@@ -225,6 +226,111 @@ fn route_table_valid(value: &Value) -> bool {
         Value::String(name) => route_table_name_valid(name),
         _ => false,
     }
+}
+
+fn reject_generator_keys(instance: &Value) -> Result<(), ConfigError> {
+    reject_endpoint_generator_keys("endpoints", instance.get("endpoints"))?;
+    if let Some(sites) = instance.get("sites").and_then(Value::as_array) {
+        for (index, site) in sites.iter().enumerate() {
+            reject_endpoint_generator_keys(
+                &format!("sites[{index}].endpoints"),
+                site.get("endpoints"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+const GENERATOR_KEYS: &[&str] = &["packet_size", "rate_pps", "family", "count"];
+
+fn reject_endpoint_generator_keys(
+    prefix: &str,
+    endpoints: Option<&Value>,
+) -> Result<(), ConfigError> {
+    let Some(items) = endpoints.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for (index, endpoint) in items.iter().enumerate() {
+        let Some(obj) = endpoint.as_object() else {
+            continue;
+        };
+        let present: Vec<&str> = GENERATOR_KEYS
+            .iter()
+            .copied()
+            .filter(|key| obj.contains_key(*key))
+            .collect();
+        if present.is_empty() {
+            continue;
+        }
+        let key_base = format!("{prefix}[{index}]");
+        let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind != "generator" {
+            return Err(ConfigError::invalid_generator(
+                "generator keys are valid only on a generator endpoint",
+            )
+            .key(format!("{key_base}.{}", present[0])));
+        }
+        let family = match obj.get("family") {
+            None => "both",
+            Some(Value::String(family)) if matches!(family.as_str(), "ipv4" | "ipv6" | "both") => {
+                family.as_str()
+            }
+            Some(other) => {
+                return Err(
+                    ConfigError::invalid_generator("family is not ipv4, ipv6, or both")
+                        .key(format!("{key_base}.family"))
+                        .value(other.to_string()),
+                );
+            }
+        };
+        if let Some(value) = obj.get("packet_size") {
+            let Some(packet_size) = json_u64(value) else {
+                return Err(ConfigError::invalid_generator(
+                    "packet_size is not an unsigned integer",
+                )
+                .key(format!("{key_base}.packet_size"))
+                .value(value.to_string()));
+            };
+            let minimum = if family == "ipv4" { 40 } else { 60 };
+            if packet_size < minimum || packet_size > 1500 {
+                return Err(ConfigError::invalid_generator(
+                    "packet_size is outside the family minimum and endpoint MTU",
+                )
+                .key(format!("{key_base}.packet_size"))
+                .value(packet_size.to_string()));
+            }
+        }
+        if let Some(value) = obj.get("rate_pps") {
+            let Some(rate_pps) = json_u64(value) else {
+                return Err(
+                    ConfigError::invalid_generator("rate_pps is not an unsigned integer")
+                        .key(format!("{key_base}.rate_pps"))
+                        .value(value.to_string()),
+                );
+            };
+            if rate_pps < 1 {
+                return Err(
+                    ConfigError::invalid_generator("rate_pps MUST be at least 1")
+                        .key(format!("{key_base}.rate_pps"))
+                        .value(rate_pps.to_string()),
+                );
+            }
+        }
+        if let Some(value) = obj.get("count")
+            && json_u64(value).is_none()
+        {
+            return Err(
+                ConfigError::invalid_generator("count is not an unsigned 64-bit integer")
+                    .key(format!("{key_base}.count"))
+                    .value(value.to_string()),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn json_u64(value: &Value) -> Option<u64> {
+    value.as_u64()
 }
 
 fn route_table_name_valid(name: &str) -> bool {

@@ -15,7 +15,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.6`.
+annotated tag `v1.0.0-draft.7`.
 
 ## Build and test
 
@@ -32,8 +32,10 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (33 at `v1.0.0-draft.6`: decode, reject,
+runs every pin vector (36 at `v1.0.0-draft.7`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
+Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
+types 7 and 8 are unknown (`OVPN-W3002`).
 
 `cargo test -p octorsvpn-core --test testkit` checks the fake clock,
 in-memory path pair (including per-direction MTU drops), impairment
@@ -58,13 +60,16 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(16 at this pin), rejects every `invalid-*.json` example (37 at this
+(17 at this pin), rejects every `invalid-*.json` example (40 at this
 pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and
 `[::1]:9100`. Site `id` is required and unique. Path `role` is
 `server` or `client`. A TUN `route_table` is a Linux table name matching
 `^[A-Za-z_][A-Za-z0-9_.-]*$` or a number in `0..=4294967295`.
+Generator keys `packet_size`, `rate_pps`, `family`, and `count` load as
+typed settings on a generator endpoint and are `OVPN-E2010` on any
+other endpoint type.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

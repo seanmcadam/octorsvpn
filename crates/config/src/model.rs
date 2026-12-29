@@ -103,6 +103,63 @@ pub struct Endpoint {
     pub listen: Option<ListenAddr>,
     /// TUN routing table. Default `main`. TAP and other types leave this unset.
     pub route_table: Option<RouteTable>,
+    /// Generator settings. Present only when `kind` is `generator`.
+    pub generator: Option<GeneratorSettings>,
+}
+
+/// Generator inner-packet family from `docs/CONFIG.md`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GeneratorFamily {
+    Ipv4,
+    Ipv6,
+    Both,
+}
+
+impl GeneratorFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ipv4 => "ipv4",
+            Self::Ipv6 => "ipv6",
+            Self::Both => "both",
+        }
+    }
+
+    /// Minimum `packet_size`: IP header plus the 20-byte generator header.
+    pub fn min_packet_size(self) -> u32 {
+        match self {
+            Self::Ipv4 => 40,
+            Self::Ipv6 | Self::Both => 60,
+        }
+    }
+}
+
+/// Parsed generator keys after `docs/CONFIG.md` defaults.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GeneratorSettings {
+    /// Inner packet bytes including the IP header. Default 128.
+    pub packet_size: u32,
+    /// Packets per second. Default 100. Minimum 1.
+    pub rate_pps: u64,
+    /// `ipv4`, `ipv6`, or `both`. Default `both`.
+    pub family: GeneratorFamily,
+    /// Total packets to send. Default 0 means unlimited.
+    pub count: u64,
+}
+
+impl Default for GeneratorSettings {
+    fn default() -> Self {
+        Self {
+            packet_size: 128,
+            rate_pps: 100,
+            family: GeneratorFamily::Both,
+            count: 0,
+        }
+    }
+}
+
+impl GeneratorSettings {
+    /// Loop, sink, and generator endpoints use MTU 1500 in this Draft.
+    pub const MTU: u32 = 1500;
 }
 
 /// Linux routing table name or number used when a TUN installs site prefixes.

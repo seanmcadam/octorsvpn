@@ -227,25 +227,21 @@ fn metrics_asserter_reads_snapshot_and_json() {
     let mut labels = Labels::new();
     labels.insert("reason".to_string(), "truncated".to_string());
     registry
-        .counter("octovpn_wire_decode_errors_total", labels)
+        .counter("wire_decode_errors_total", labels)
         .expect("counter")
         .add(3);
 
     let asserter = MetricsAsserter::new(&registry);
-    asserter.assert_present("octovpn_wire_decode_errors_total");
-    asserter.assert_eq(
-        "octovpn_wire_decode_errors_total",
-        &[("reason", "truncated")],
-        3.0,
-    );
+    asserter.assert_present("wire_decode_errors_total");
+    asserter.assert_eq("wire_decode_errors_total", &[("reason", "truncated")], 3.0);
     asserter.assert_json_eq(
         "v0.4.0-dev",
-        "octovpn_wire_decode_errors_total",
+        "wire_decode_errors_total",
         &[("reason", "truncated")],
         3.0,
     );
 
-    let missing = asserter.value("octovpn_wire_decode_errors_total", &[("reason", "other")]);
+    let missing = asserter.value("wire_decode_errors_total", &[("reason", "other")]);
     assert!(missing.is_err(), "{missing:?}");
     let misnamed = asserter.value("not_a_registered_series", &[]);
     assert!(misnamed.is_err(), "{misnamed:?}");

@@ -59,6 +59,13 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
             frame_type: header.frame_type,
         });
     };
+    // Types 7 and 8 are reserved. Until a later revision defines them,
+    // receivers MUST treat them as unknown types (`OVPN-W3002`).
+    if matches!(frame_type, FrameType::AuthHandshake | FrameType::RouteAdv) {
+        return Err(DecodeError::UnknownType {
+            frame_type: header.frame_type,
+        });
+    }
 
     let bit0 = header.flags & FLAG_EXTENSION != 0;
     let has_extension = header.header_len > HEADER_LEN;

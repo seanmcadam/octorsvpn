@@ -10,36 +10,37 @@ pub const CODE_MALFORMED: &str = "OVPN-W3001";
 pub const CODE_UNKNOWN_TYPE: &str = "OVPN-W3002";
 /// Catalog code: unknown critical extension.
 pub const CODE_UNKNOWN_CRITICAL_EXT: &str = "OVPN-E3004";
+/// Catalog code: unsupported auth/ext scheme.
+pub const CODE_AUTH_EXT: &str = "OVPN-W3005";
 
 /// Why a frame failed to decode.
 ///
-/// `reason` is the `octovpn_wire_decode_errors_total{reason}` label.
+/// `reason` is the `wire_decode_errors_total{reason}` label.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DecodeError {
     /// Truncation, length mismatch, or other decode failure.
     Malformed { reason: &'static str },
-    /// Assigned type numbers are 1–13. Other values are dropped.
+    /// Unassigned type numbers, and reserved types 7 and 8, are dropped.
     UnknownType { frame_type: u8 },
     /// A critical TLV whose type this build does not know.
     UnknownCriticalExtension { ext_type: u8 },
-    /// Header Auth / ext is nonzero. Spec §3.3: drop and count.
+    /// Header Auth / ext is nonzero with no negotiated scheme. Spec §3.3:
+    /// drop and count as `OVPN-W3005`.
     AuthExt { scheme: u16 },
 }
 
 impl DecodeError {
     /// Catalog code when the spec names one.
-    ///
-    /// Nonzero Auth / ext has no catalog code in this pin (OQ-9).
     pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Malformed { .. } => Some(CODE_MALFORMED),
             Self::UnknownType { .. } => Some(CODE_UNKNOWN_TYPE),
             Self::UnknownCriticalExtension { .. } => Some(CODE_UNKNOWN_CRITICAL_EXT),
-            Self::AuthExt { .. } => None,
+            Self::AuthExt { .. } => Some(CODE_AUTH_EXT),
         }
     }
 
-    /// Metric label for `octovpn_wire_decode_errors_total{reason}`.
+    /// Metric label for `wire_decode_errors_total{reason}`.
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Malformed { reason } => reason,
@@ -56,10 +57,12 @@ impl DecodeError {
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.code() {
-            Some(code) => write!(f, "{code} {}", self.reason()),
-            None => write!(f, "drop {}", self.reason()),
-        }
+        write!(
+            f,
+            "{} {}",
+            self.code().expect("every decode error has a catalog code"),
+            self.reason()
+        )
     }
 }
 

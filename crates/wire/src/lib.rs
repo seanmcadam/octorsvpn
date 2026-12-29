@@ -19,7 +19,8 @@ pub mod vectors;
 
 pub use codec::{decode, encode};
 pub use error::{
-    CODE_MALFORMED, CODE_UNKNOWN_CRITICAL_EXT, CODE_UNKNOWN_TYPE, DecodeError, EncodeError,
+    CODE_AUTH_EXT, CODE_MALFORMED, CODE_UNKNOWN_CRITICAL_EXT, CODE_UNKNOWN_TYPE, DecodeError,
+    EncodeError,
 };
 pub use frame::{
     Close, Fragment, Frame, FrameType, Hello, HelloAck, LoopProbe, MtuProbe, Payload, Ping,
