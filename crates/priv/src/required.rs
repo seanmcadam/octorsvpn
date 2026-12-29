@@ -2,7 +2,7 @@
 
 //! Required capabilities derived from a loaded config.
 
-use octorsvpn_config::{Config, Endpoint, EndpointKind, Family, ListenAddr, Site};
+use octorsvpn_config::{Config, Endpoint, EndpointKind, Family, ListenAddr, PathRole, Site};
 
 use crate::PRIVILEGED_PORT_LIMIT;
 use crate::cap::Capability;
@@ -67,7 +67,10 @@ pub fn required_from_config(config: &Config) -> Required {
 
 fn consider_site(required: &mut Required, site: &Site) {
     for path in &site.paths {
-        if let Some(listen) = &path.listen {
+        // Only server paths bind `listen`. Client paths dial `remote` only.
+        if path.role == PathRole::Server
+            && let Some(listen) = &path.listen
+        {
             consider_listen(
                 required,
                 format!("site {} path {}", site.name, path.name),

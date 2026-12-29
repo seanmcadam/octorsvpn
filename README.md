@@ -12,7 +12,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.4`.
+annotated tag `v1.0.0-draft.5`.
 
 ## Build and test
 
@@ -40,15 +40,19 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(13 at this pin), rejects every `invalid-*.json` example (24 at this
-pin), and checks that `fmt` is idempotent. IPv4 and IPv6 address
-fixtures both run, including the default API listeners `127.0.0.1:9100`
-and `[::1]:9100`.
+(16 at this pin), rejects every `invalid-*.json` example (36 at this
+pin) with the catalog code named in `schema/config-invalid-codes.json`,
+and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
+both run, including the default API listeners `127.0.0.1:9100` and
+`[::1]:9100`. Site `id` is required and unique. Path `role` is
+`server` or `client`.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
-required caps from config, including IPv4 and IPv6 listeners. The
-ignored test `privileged_tun_preflight_with_real_caps` needs
-`CAP_NET_ADMIN` and stays out of the default CI job.
+required caps from config, including IPv4 and IPv6 listeners. A path
+`listen` below port 1024 needs `CAP_NET_BIND_SERVICE` only when
+`role` is `server`. The ignored test
+`privileged_tun_preflight_with_real_caps` needs `CAP_NET_ADMIN` and
+stays out of the default CI job.
 
 ```bash
 cargo run -p octorsvpn -- version

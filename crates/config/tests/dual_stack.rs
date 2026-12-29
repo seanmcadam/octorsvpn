@@ -30,11 +30,12 @@ fn ipv4_addresses_prefixes_and_listeners_accepted() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "prefixes": ["10.77.1.0/24"],
             "paths": [{
               "name": "wan-v4",
-              "listen": "0.0.0.0:4500",
-              "remote": "192.0.2.10:4500"
+              "role": "server",
+              "listen": "0.0.0.0:4500"
             }],
             "endpoints": [{
               "name": "octo0",
@@ -50,7 +51,14 @@ fn ipv4_addresses_prefixes_and_listeners_accepted() {
     )
     .expect("ipv4 config");
     assert_eq!(config.sites[0].prefixes[0].family, Family::Ipv4);
-    assert_eq!(config.sites[0].paths[0].remote.family, Family::Ipv4);
+    assert_eq!(
+        config.sites[0].paths[0]
+            .listen
+            .as_ref()
+            .expect("server listen")
+            .family,
+        Family::Ipv4
+    );
     assert_eq!(config.api.listeners[0].address.family, Family::Ipv4);
     assert_eq!(config.api.allow[0].family, Family::Ipv4);
 }
@@ -61,10 +69,11 @@ fn ipv6_addresses_prefixes_and_listeners_accepted() {
         r#"{
           "sites": [{
             "name": "lab",
+            "id": 1,
             "prefixes": ["fd77:1::/64"],
             "paths": [{
               "name": "wan-v6",
-              "listen": "[::]:4500",
+              "role": "client",
               "remote": "[2001:db8::10]:4500"
             }],
             "endpoints": [{
@@ -81,14 +90,21 @@ fn ipv6_addresses_prefixes_and_listeners_accepted() {
     )
     .expect("ipv6 config");
     assert_eq!(config.sites[0].prefixes[0].family, Family::Ipv6);
-    assert_eq!(config.sites[0].paths[0].remote.family, Family::Ipv6);
+    assert_eq!(
+        config.sites[0].paths[0]
+            .remote
+            .as_ref()
+            .expect("client remote")
+            .family,
+        Family::Ipv6
+    );
     assert_eq!(config.api.listeners[0].address.family, Family::Ipv6);
     assert_eq!(config.api.allow[0].family, Family::Ipv6);
 }
 
 #[test]
 fn ipv4_invalid_prefix_and_listen_rejected() {
-    let prefix = load_str(r#"{"sites":[{"name":"lab","prefixes":["10.77.1.0/33"]}]}"#)
+    let prefix = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/33"]}]}"#)
         .expect_err("ipv4 prefix /33");
     assert!(prefix.code.starts_with("OVPN-E200"), "{prefix}");
 
@@ -99,7 +115,7 @@ fn ipv4_invalid_prefix_and_listen_rejected() {
 
 #[test]
 fn ipv6_invalid_prefix_and_unbracketed_listen_rejected() {
-    let prefix = load_str(r#"{"sites":[{"name":"lab","prefixes":["fd77::1/129"]}]}"#)
+    let prefix = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["fd77::1/129"]}]}"#)
         .expect_err("ipv6 prefix /129");
     assert!(prefix.code.starts_with("OVPN-E200"), "{prefix}");
 
@@ -110,7 +126,7 @@ fn ipv6_invalid_prefix_and_unbracketed_listen_rejected() {
 
 #[test]
 fn ipv4_valid_prefix_still_runs_semantic_parse() {
-    let config = load_str(r#"{"sites":[{"name":"lab","prefixes":["10.77.1.0/24"]}]}"#)
+    let config = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/24"]}]}"#)
         .expect("valid ipv4 prefix");
     assert_eq!(config.sites[0].prefixes[0].prefix_len, 24);
     assert_eq!(config.sites[0].prefixes[0].family, Family::Ipv4);
@@ -119,7 +135,7 @@ fn ipv4_valid_prefix_still_runs_semantic_parse() {
 #[test]
 fn ipv6_schema_regex_accepts_colon_text_that_is_not_an_address() {
     // `$defs/ipv6` is `^[0-9A-Fa-f:]+$`, which accepts `::::`.
-    let err = load_str(r#"{"sites":[{"name":"lab","prefixes":["::::/64"]}]}"#)
+    let err = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["::::/64"]}]}"#)
         .expect_err(":::: is not IPv6");
     assert_eq!(err.code, "OVPN-E2004");
     assert_eq!(err.family.as_deref(), Some("ipv6"));
@@ -132,7 +148,13 @@ fn mixed_family_site_loads() {
     let families: Vec<_> = config.sites[0]
         .paths
         .iter()
-        .map(|path| path.remote.family)
+        .map(|path| {
+            path.listen
+                .as_ref()
+                .or(path.remote.as_ref())
+                .expect("path address")
+                .family
+        })
         .collect();
     assert!(families.contains(&Family::Ipv4));
     assert!(families.contains(&Family::Ipv6));
