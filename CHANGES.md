@@ -7,6 +7,18 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M3 privilege preflight: `crates/priv` computes required Linux
+  capabilities from config, reads the effective set with `capget`, and
+  records `preflight_ok`, `preflight_required_caps{cap}`,
+  `preflight_effective_caps{cap}`, and `preflight_missing_caps`. Loop,
+  sink, and generator need no capabilities. TUN or TAP needs
+  `CAP_NET_ADMIN` unless `precreated`. A listener below port 1024 needs
+  `CAP_NET_BIND_SERVICE`. `octorsvpn check-privileges [PATH]` replaces
+  the M1 stub and exits non-zero with a `setcap` fix when a required
+  capability is missing (`OVPN-E6001`). `octorsvpn run` uses the same
+  preflight. Tests inject capability state so CI stays unprivileged;
+  the real-capability TUN check is `#[ignore]` and skipped in CI.
+
 ## v0.2.0 (M2) — 2026-12-29
 
 - Re-pin `third_party/octovpn-protocol` from annotated tag

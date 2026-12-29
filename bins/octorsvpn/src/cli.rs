@@ -5,7 +5,10 @@
 use std::env;
 use std::process::ExitCode;
 
-use octorsvpn_config::load_path;
+use octorsvpn_config::{Config, load_path, load_str};
+use octorsvpn_priv::{
+    CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, current_exe_fix, run_preflight,
+};
 
 use crate::daemon;
 use crate::version::{IMPLEMENTATION_ID, VERSION};
@@ -18,14 +21,14 @@ fn usage() -> String {
 Usage:
   octorsvpn run [PATH]
   octorsvpn check-config PATH
-  octorsvpn check-privileges
+  octorsvpn check-privileges [PATH]
   octorsvpn version
   octorsvpn help
 
 Commands:
   run                Start the daemon in the foreground
   check-config       Load and validate a config file
-  check-privileges   Check Linux capabilities (stub until M3)
+  check-privileges   Check Linux capabilities required by config
   version            Print the embedded software version
   help               Print this help
 "
@@ -69,16 +72,64 @@ pub fn main() -> ExitCode {
                 }
             }
         }
-        "check-privileges" => {
-            eprintln!(
-                "OVPN-E6002 startup aborted reason=\"check-privileges is a stub until M3\" version={VERSION}"
-            );
-            ExitCode::from(2)
-        }
+        "check-privileges" => check_privileges(args.next(), args.next()),
         other => {
             eprintln!("unknown command {other:?}");
             eprint!("{}", usage());
             ExitCode::from(2)
         }
+    }
+}
+
+fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
+    if extra.is_some() {
+        eprintln!(
+            "{CODE_ABORTED} startup aborted reason=\"check-privileges takes at most one PATH\" version={VERSION}"
+        );
+        return ExitCode::from(2);
+    }
+    let config = match load_optional_config(path.as_deref()) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("{err} version={VERSION}");
+            return ExitCode::from(1);
+        }
+    };
+    match run_preflight(&config, &LinuxCaps) {
+        Ok(report) => {
+            for endpoint in &report.degraded {
+                eprintln!(
+                    "{CODE_PRECREATED_DEGRADED} pre-created tun without capabilities endpoint={} version={VERSION}",
+                    endpoint.name
+                );
+            }
+            if report.ok {
+                return ExitCode::SUCCESS;
+            }
+            let subject = report
+                .first_missing_requirement()
+                .map(|item| item.subject.as_str())
+                .unwrap_or("-");
+            eprintln!(
+                "{CODE_MISSING} missing capabilities missing={} endpoint={subject} version={VERSION}",
+                report.missing_list()
+            );
+            let fix = current_exe_fix(report.missing.iter().copied());
+            if !fix.is_empty() {
+                eprintln!("fix: {fix}");
+            }
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("{CODE_ABORTED} startup aborted reason=\"{err}\" version={VERSION}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn load_optional_config(path: Option<&str>) -> Result<Config, String> {
+    match path {
+        Some(path) => load_path(path).map_err(|err| err.to_string()),
+        None => load_str("{}").map_err(|err| err.to_string()),
     }
 }
