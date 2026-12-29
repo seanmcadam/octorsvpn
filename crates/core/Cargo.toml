@@ -12,3 +12,7 @@ publish.workspace = true
 octorsvpn-metrics = { path = "../metrics" }
 octorsvpn-wire = { path = "../wire" }
 serde_json = "1"
+
+[dev-dependencies]
+octorsvpn-config = { path = "../config" }
+octorsvpn-underlay = { path = "../underlay" }

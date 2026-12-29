@@ -203,8 +203,8 @@ Spec §8.1 path states: `Down`, `Connecting`, `Hello`, `Up`, `Probing`,
 enum PathState { Down, Connecting, Hello, Up, Probing, Closing }
 
 struct Path {
-    id: u16,                 // Path ID; assignment OQ-21
-    name: String,            // config path name; mapping to Path ID is open
+    id: u16,                 // Path ID; sender-local, unique within a Session
+    name: String,            // config path name; not carried on the wire
     state: PathState,
     underlay: UnderlayKind,  // Udp or Tcp
     session: u32,            // local boot nonce
@@ -866,7 +866,8 @@ Metrics: `endpoint_*`, `sink_discarded_total`, `loop_bounced_total`,
 
 Scope: UDP sockets on IPv4 and IPv6, DF bit, link MTU, message-too-big
 returned as an error, one frame per datagram, plain protector that copies
-bytes and checks length and version.
+bytes and checks length and version. Path ID is sender-local. A receiver
+identifies the path by the underlay socket (OQ-21, closed in draft.8).
 
 ```bash
 cargo test -p octorsvpn-underlay

@@ -7,6 +7,24 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M7 UDP underlay and single path: `crates/underlay` opens IPv4 and IPv6
+  UDP sockets. Role `server` binds `listen` and accepts the first peer
+  only. Role `client` dials `remote` only. Each datagram is one frame.
+  Don't Fragment is set so an oversize send fails locally. Link MTU is
+  read from the local interface. The plain protector copies bytes and
+  checks length and version. `crates/core` `Path` encodes and decodes
+  frames with no sockets. Path ID is a sender-local `u16` assigned at
+  start. A receiver identifies the path by the underlay socket (OQ-21,
+  closed in draft.8). M7 carries decoded frames without a Hello gate;
+  that drop lands in M8. A live path increments
+  `wire_decode_errors_total{reason}`, `wire_unknown_type_total{type}`,
+  and `wire_reserved_nonzero_total{field}`. Tests cover UDP loopback,
+  oversize send, decode errors, and one path on `127.0.0.1` and `::1`.
+  Metrics: `path_tx_frames_total`, `path_rx_frames_total`,
+  `underlay_msg_too_big_total`, `path_link_mtu_bytes`. The package
+  notes are in `docs/UNDERLAY.md`.
+  `cargo test -p octorsvpn-underlay` and
+  `cargo test -p octorsvpn-core --test path_udp`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.7` (tag object
   `7b1140c1eb1f2a17005365c500c5cff058459d99`, commit
@@ -52,8 +70,9 @@ tag, and a fresh Unreleased section stays at the top.
 - Record draft.8 handshake rulings as now-normative for M8: Node ID
   persistence in the state dir, timer defaults, decision-maker
   tie-break (nonce then Node ID), and OQ-30, OQ-33, OQ-34, OQ-35,
-  OQ-36, and OQ-37. This re-pin does not implement handshake or
-  runtime behavior.
+  OQ-36, and OQ-37. OQ-21 is closed: Path ID is sender-local; a
+  receiver identifies the path by the underlay socket. This re-pin
+  does not implement handshake or runtime behavior.
 
 ## v0.6.0 (M6) — 2026-12-29
 
