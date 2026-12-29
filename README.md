@@ -6,7 +6,9 @@ simultaneous paths, following the octovpn-protocol wire spec.
 M4 is complete and tagged `v0.4.0`: JSON config load, schema
 validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, and a
-`decode_frame` fuzz target. The development plan is in
+`decode_frame` fuzz target. M5 adds the `crates/core` test kit:
+injected fake clock, in-memory path pair, impairment shim, metrics
+asserter, and family coverage helper. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -32,6 +34,13 @@ cargo test --workspace
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
 runs every pin vector (33 at `v1.0.0-draft.6`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
+
+`cargo test -p octorsvpn-core --test testkit` checks the fake clock,
+in-memory path pair (including per-direction MTU drops), impairment
+shim (loss, delay, reorder, duplicate, seed), metrics asserter, and
+family coverage helper. Unit tests advance the fake clock and do not
+sleep. The kit is family-independent; the helper itself runs `ipv4`
+and `ipv6`.
 
 Fuzzing needs nightly and stays out of required CI:
 
