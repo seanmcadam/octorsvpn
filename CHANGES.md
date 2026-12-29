@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.6.0 (M6) — 2026-12-29
+
 - M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
   trait and the three M6 types. Inner packets follow the pinned
   protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner
