@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.4.0 (M4) — 2026-12-29
+
 - M4 wire codec: `crates/wire` encodes and decodes wire version 1 from
   the pinned `spec/octovpn-wire-v1.md` at `v1.0.0-draft.6`. Types the
   codec writes: Data, Ping, Pong, Close, MTUProbe, MTUProbeAck, Hello,
