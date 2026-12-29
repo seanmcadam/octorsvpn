@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.5.0 (M5) — 2026-12-29
+
 - M5 test kit: `crates/core` injects a `Clock` trait (fake clock in
   tests, `SystemClock` in production). The kit adds an in-memory path
   pair with optional per-direction MTU, an impairment shim (loss, delay,
