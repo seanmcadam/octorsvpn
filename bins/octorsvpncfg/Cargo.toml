@@ -1,0 +1,16 @@
+[package]
+name = "octorsvpncfg"
+description = "octorsvpn config init, validate, fmt, and cert"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "octorsvpncfg"
+path = "src/main.rs"
+
+[dependencies]
+octorsvpn-config = { path = "../../crates/config" }

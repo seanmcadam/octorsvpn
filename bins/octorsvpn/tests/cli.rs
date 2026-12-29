@@ -40,9 +40,35 @@ fn help_lists_m1_commands() {
 }
 
 #[test]
-fn check_config_stub_exits_nonzero() {
+fn check_config_accepts_valid_minimal() {
     let output = bin()
-        .args(["check-config", "config.json"])
+        .args([
+            "check-config",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
+        .output()
+        .expect("run check-config");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn check_config_rejects_unknown_field() {
+    let output = bin()
+        .args([
+            "check-config",
+            "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
+        ])
+        .output()
+        .expect("run check-config");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E2002"), "{stderr}");
+}
+
+#[test]
+fn check_config_requires_path() {
+    let output = bin()
+        .arg("check-config")
         .output()
         .expect("run check-config");
     assert!(!output.status.success());
@@ -115,6 +141,93 @@ fn run_logs_daemon_ready_with_required_fields() {
     assert_eq!(rec["msg"], "daemon ready");
     assert_eq!(rec["subsystem"], "core");
     assert!(rec["version"].as_str().unwrap().starts_with('v'));
+}
+
+#[test]
+fn run_loads_config_and_survives_sighup() {
+    let mut child = bin()
+        .args([
+            "run",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn run");
+
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let found = line.contains("OVPN-N1001");
+                    lines.push_str(&line);
+                    if found {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+    let lines = reader_thread.join().expect("stderr reader");
+    assert!(
+        lines.contains("OVPN-N1001"),
+        "daemon did not become ready:\n{lines}"
+    );
+
+    let pid = child.id();
+    let hangup = Command::new("kill")
+        .args(["-HUP", &pid.to_string()])
+        .status()
+        .expect("kill HUP");
+    assert!(hangup.success());
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        child.try_wait().expect("wait").is_none(),
+        "run exited after SIGHUP"
+    );
+
+    let term = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .expect("kill TERM");
+    assert!(term.success());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            assert!(status.success(), "run exited {status}");
+            return;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("run did not exit after SIGTERM");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn run_rejects_invalid_config() {
+    let output = bin()
+        .args([
+            "run",
+            "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
+        ])
+        .output()
+        .expect("run invalid config");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(
+        stderr.contains("OVPN-E2002") || stderr.contains("OVPN-E1001"),
+        "{stderr}"
+    );
 }
 
 #[test]

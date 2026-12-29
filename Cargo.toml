@@ -4,7 +4,9 @@ members = [
     "crates/wire",
     "crates/metrics",
     "crates/log",
+    "crates/config",
     "bins/octorsvpn",
+    "bins/octorsvpncfg",
 ]
 
 [workspace.package]

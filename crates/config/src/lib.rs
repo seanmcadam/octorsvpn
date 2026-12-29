@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Load, default, validate, and format octovpn JSON configuration.
+//!
+//! The pinned schema is `schema/config.schema.json`. Defaults and semantic
+//! checks follow `docs/CONFIG.md`. Unknown fields are rejected.
+
+#![forbid(unsafe_code)]
+
+mod addr;
+mod cert;
+mod duration;
+mod error;
+mod fmt;
+mod load;
+mod model;
+mod pin;
+mod schema;
+mod unknown;
+
+pub use addr::{Family, IpPrefix, ListenAddr, parse_ip};
+pub use cert::generate_self_signed;
+pub use duration::parse_duration;
+pub use error::ConfigError;
+pub use fmt::{format_json, format_value, init_document};
+pub use load::{load_path, load_str, load_value, validate_path, validate_str};
+pub use model::{
+    Api, ApiHistory, ApiListener, ApiTls, Config, Endpoint, EndpointKind, Fallback, Frag, Log, Mtu,
+    PathConfig, PluginPlaceholder, Protect, Redundancy, Scheduler, Site, UnderlayKind,
+};
+pub use pin::{
+    PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, check_protocol_pin, check_protocol_pin_at,
+    config_examples_dir, config_schema_path, protocol_root, workspace_root,
+};
+pub use schema::{CONFIG_SCHEMA_JSON, validate_schema, validator};

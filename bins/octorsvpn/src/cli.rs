@@ -5,6 +5,8 @@
 use std::env;
 use std::process::ExitCode;
 
+use octorsvpn_config::load_path;
+
 use crate::daemon;
 use crate::version::{IMPLEMENTATION_ID, VERSION};
 
@@ -14,15 +16,15 @@ fn usage() -> String {
 {IMPLEMENTATION_ID} — multipath VPN daemon
 
 Usage:
-  octorsvpn run
-  octorsvpn check-config [PATH]
+  octorsvpn run [PATH]
+  octorsvpn check-config PATH
   octorsvpn check-privileges
   octorsvpn version
   octorsvpn help
 
 Commands:
   run                Start the daemon in the foreground
-  check-config       Validate a config file (stub until M2)
+  check-config       Load and validate a config file
   check-privileges   Check Linux capabilities (stub until M3)
   version            Print the embedded software version
   help               Print this help
@@ -45,7 +47,7 @@ pub fn main() -> ExitCode {
             println!("{VERSION}");
             ExitCode::SUCCESS
         }
-        "run" => match daemon::run() {
+        "run" => match daemon::run(args.next()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("OVPN-E1001 startup failed reason={err} version={VERSION}");
@@ -53,11 +55,19 @@ pub fn main() -> ExitCode {
             }
         },
         "check-config" => {
-            let _path = args.next();
-            eprintln!(
-                "OVPN-E2001 invalid config reason=\"check-config is a stub until M2\" version={VERSION}"
-            );
-            ExitCode::from(2)
+            let Some(path) = args.next() else {
+                eprintln!(
+                    "OVPN-E2001 invalid config reason=\"check-config requires PATH\" version={VERSION}"
+                );
+                return ExitCode::from(2);
+            };
+            match load_path(&path) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("{err} version={VERSION}");
+                    ExitCode::from(1)
+                }
+            }
         }
         "check-privileges" => {
             eprintln!(
