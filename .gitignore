@@ -3,3 +3,4 @@
 crates/wire/fuzz/target
 crates/wire/fuzz/artifacts
 crates/wire/fuzz/coverage
+crates/wire/fuzz/corpus/decode_frame/[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*
