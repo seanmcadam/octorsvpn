@@ -7,8 +7,10 @@ members = [
     "crates/log",
     "crates/config",
     "crates/priv",
+    "crates/endpoint",
     "bins/octorsvpn",
     "bins/octorsvpncfg",
+    "bins/octorsvpn-peer",
 ]
 exclude = ["crates/wire/fuzz"]
 

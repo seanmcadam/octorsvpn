@@ -7,6 +7,21 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
+  trait and the three M6 types. Inner packets follow the pinned
+  protocol `docs/ENDPOINTS.md` at `v1.0.0-draft.7`. Loop swaps inner
+  source and destination, recomputes the IPv4 header checksum, and
+  leaves every other byte unchanged. Sink parses and validates the
+  20-byte `OVG1` generator header and discards the packet. Generator
+  emits that header (sequence from 1, sender monotonic `send_ts_us`)
+  with zero padding. Settings come from the typed config endpoint:
+  `packet_size` 128, `rate_pps` 100, `family` `both` (alternating IPv4
+  then IPv6 on one sequence), and `count` 0. Endpoint MTU is 1500.
+  Inner vectors `generator-ipv4`, `generator-ipv6`, `loop-bounce-ipv4`,
+  and `loop-bounce-ipv6` pass. `octorsvpn run` starts those endpoints
+  from config. `octorsvpn-peer --mode loop|sink|generator` runs the
+  same types. LoopProbe and LoopReply stay unsent (OQ-20).
+  `cargo test -p octorsvpn-endpoint`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.6` (commit `0ef8cfa1600458ad924357809896d4af26a49c23`)
   to annotated tag `v1.0.0-draft.7` (tag object

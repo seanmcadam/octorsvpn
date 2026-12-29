@@ -8,7 +8,11 @@ validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, a
 `decode_frame` fuzz target, and the `crates/core` test kit:
 injected fake clock, in-memory path pair, impairment shim, metrics
-asserter, and family coverage helper. The development plan is in
+asserter, and family coverage helper. M6 adds loop, sink, and
+generator endpoints in `crates/endpoint`, starts them from
+`octorsvpn run`, and ships the `octorsvpn-peer` binary. Inner packet
+rules are the protocol `docs/ENDPOINTS.md`; generator keys are typed
+on the config endpoint. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -43,6 +47,13 @@ shim (loss, delay, reorder, duplicate, seed), metrics asserter, and
 family coverage helper. Unit tests advance the fake clock and do not
 sleep. The kit is family-independent; the helper itself runs `ipv4`
 and `ipv6`.
+
+`cargo test -p octorsvpn-endpoint` checks loop bounce, sink discard,
+and generator emit and reply scoring. Inner IPv4 and IPv6 packets
+both run. The pin inner vectors `generator-ipv4`, `generator-ipv6`,
+`loop-bounce-ipv4`, and `loop-bounce-ipv6` must pass. Assertions use
+the metrics snapshot. Inner packet rules are the protocol
+`docs/ENDPOINTS.md`.
 
 Fuzzing needs nightly and stays out of required CI:
 
@@ -84,6 +95,7 @@ cargo run -p octorsvpn -- help
 cargo run -p octorsvpncfg -- validate third_party/octovpn-protocol/schema/examples/valid-minimal.json
 cargo run -p octorsvpn -- check-config third_party/octovpn-protocol/schema/examples/valid-minimal.json
 cargo run -p octorsvpn -- check-privileges third_party/octovpn-protocol/schema/examples/valid-minimal.json
+cargo run -p octorsvpn-peer -- --mode loop
 ```
 
 `octorsvpn version` prints `git describe --tags --dirty`, or `v0.5.0-dev`

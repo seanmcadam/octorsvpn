@@ -627,6 +627,8 @@ name = "octorsvpn"
 version = "0.5.0"
 dependencies = [
  "octorsvpn-config",
+ "octorsvpn-core",
+ "octorsvpn-endpoint",
  "octorsvpn-log",
  "octorsvpn-metrics",
  "octorsvpn-priv",
@@ -654,6 +656,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "octorsvpn-endpoint"
+version = "0.5.0"
+dependencies = [
+ "octorsvpn-config",
+ "octorsvpn-core",
+ "octorsvpn-metrics",
+ "serde_json",
+]
+
+[[package]]
 name = "octorsvpn-log"
 version = "0.5.0"
 dependencies = [
@@ -670,6 +682,19 @@ dependencies = [
  "octorsvpn-wire",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "octorsvpn-peer"
+version = "0.5.0"
+dependencies = [
+ "octorsvpn-config",
+ "octorsvpn-core",
+ "octorsvpn-endpoint",
+ "octorsvpn-log",
+ "octorsvpn-metrics",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

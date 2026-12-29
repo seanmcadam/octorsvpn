@@ -191,6 +191,51 @@ fn run_logs_daemon_ready_with_required_fields() {
 }
 
 #[test]
+fn run_starts_loop_endpoint_from_config() {
+    let mut child = bin()
+        .args([
+            "run",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn run");
+
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    lines.push_str(&line);
+                    if lines.contains("OVPN-N9001") && lines.contains("OVPN-N1001") {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+    let lines = reader_thread.join().expect("stderr reader");
+    let pid = child.id();
+    let _ = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+    let _ = child.wait();
+    assert!(
+        lines.contains("OVPN-N9001"),
+        "daemon did not start the loop endpoint:\n{lines}"
+    );
+    assert!(lines.contains("loop0"), "{lines}");
+}
+
+#[test]
 fn run_loads_config_and_survives_sighup() {
     let mut child = bin()
         .args([

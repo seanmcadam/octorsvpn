@@ -1,0 +1,18 @@
+[package]
+name = "octorsvpn-endpoint"
+description = "Loop, sink, and generator endpoints for octorsvpn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+octorsvpn-config = { path = "../config" }
+octorsvpn-core = { path = "../core" }
+octorsvpn-metrics = { path = "../metrics" }
+
+[dev-dependencies]
+octorsvpn-core = { path = "../core" }
+serde_json = "1"
