@@ -25,7 +25,7 @@ jobs:
           git submodule update --init
           git -C third_party/octovpn-protocol fetch --tags --force
           git -C third_party/octovpn-protocol describe --tags --exact-match
-          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "867ab36344e9787103c2642ba567883d3ea14bdc"
+          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "0ef8cfa1600458ad924357809896d4af26a49c23"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
