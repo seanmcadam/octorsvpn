@@ -63,6 +63,35 @@ fn pin_and_catalog_load() {
 }
 
 #[test]
+fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
+    let dir = std::env::temp_dir().join("octorsvpn-metrics-bare-label");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("metrics.json");
+    std::fs::write(
+        &path,
+        r#"{
+  "protocol": "v1.0.0-draft.3",
+  "entries": [
+    {
+      "name": "octovpn_build_info",
+      "type": "gauge",
+      "unit": "info",
+      "labels": ["version", "commit"],
+      "introduced_in": "v1.0.0-draft"
+    }
+  ]
+}
+"#,
+    )
+    .unwrap();
+    let err = Catalog::load_from(&path).unwrap_err();
+    assert!(
+        err.contains("bare pre-release"),
+        "expected bare pre-release rejection, got {err}"
+    );
+}
+
+#[test]
 fn counter_snapshot() {
     let registry = registry();
     let counter = registry

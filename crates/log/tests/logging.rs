@@ -163,6 +163,14 @@ fn unknown_code_is_rejected() {
 #[test]
 fn panic_is_recovered_at_task_boundary_and_logged_at_crit() {
     let (logger, registry) = logger_with_metrics();
+    let def = logger
+        .catalog()
+        .get("OVPN-E1003")
+        .expect("OVPN-E1003")
+        .clone();
+    assert_eq!(def.severity.as_str(), "crit");
+    assert_eq!(def.severity.syslog_level(), Level::Crit);
+
     let result = catch_task(&logger, "core", || {
         panic!("worker exploded");
     });
@@ -178,6 +186,25 @@ fn panic_is_recovered_at_task_boundary_and_logged_at_crit() {
     assert_eq!(rec["subsystem"], "core");
     assert_eq!(rec["version"], "v0.0.1-dev");
     assert!(rec["reason"].as_str().unwrap().contains("worker exploded"));
+    let stack = rec["stack"].as_str().expect("CRIT stack");
+    assert!(!stack.is_empty());
+    assert_eq!(metric_value(&registry, "CRIT", "OVPN-E1003"), 1.0);
+    assert_eq!(metric_value(&registry, "ERR", "OVPN-E1003"), 0.0);
+}
+
+#[test]
+fn catalog_severity_crit_is_logged_at_crit() {
+    let (logger, registry) = logger_with_metrics();
+    logger
+        .emit_catalog(Level::Crit, "OVPN-E1003", Fields::new().reason("recovered"))
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let records = parse_records(&logger);
+    assert_eq!(records.len(), 1);
+    let rec = &records[0];
+    assert_eq!(rec["level"], "CRIT");
+    assert_eq!(rec["code"], "OVPN-E1003");
+    assert_eq!(rec["msg"], "panic recovered");
     let stack = rec["stack"].as_str().expect("CRIT stack");
     assert!(!stack.is_empty());
     assert_eq!(metric_value(&registry, "CRIT", "OVPN-E1003"), 1.0);

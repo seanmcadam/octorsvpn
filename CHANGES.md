@@ -7,6 +7,21 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.2` (commit `7caf80aab26a87f0065397616cad6ebbd9621b39`)
+  to annotated tag `v1.0.0-draft.3` (commit
+  `279b30cac3677f851d6c2b69b4296db2bd688f91`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+- Catalog severity `crit` maps to syslog `CRIT`. Recovered panics
+  (`OVPN-E1003`) use that catalog severity and log at `CRIT`.
+- Catalog and registry parsing reject a bare pre-release label such as
+  `v1.0.0-draft`. `introduced_in` follows the tag-exact rule in
+  `docs/VERSIONING.md`. Feature-bit `planned_for` is parsed as plain
+  SemVer and MAY exceed the manifest `protocol`.
+- Vector harness claimed release is `v1.0.0-draft.3`. Manifest
+  `protocol` is `v1.0.0-draft.3`. Current vector labels remain
+  `v1.0.0-draft.1`.
+
 ## v0.1.0 (M1) — 2026-12-29
 
 - M1 catalog, logging, version, and CLI: load `registry/messages.json`

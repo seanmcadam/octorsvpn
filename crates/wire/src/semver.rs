@@ -6,6 +6,7 @@
 //! (no numeric identifier) are rejected even though they parse as SemVer.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 /// Parsed SemVer 2.0.0 value. Build metadata is stored and ignored by precedence.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,6 +103,65 @@ pub fn compare_labels(left: &str, right: &str) -> Result<Ordering, String> {
     Ok(precedence(&parse(left)?, &parse(right)?))
 }
 
+/// Check a protocol release label against `docs/VERSIONING.md`.
+///
+/// A label MUST be valid SemVer, MUST NOT be a bare pre-release such as
+/// `v1.0.0-draft`, and when `manifest_protocol` is set MUST NOT be greater
+/// than that value. When `tags` is also set, the label MUST be an existing
+/// tag or the manifest `protocol`.
+pub fn check_release_label(
+    context: &str,
+    label: &str,
+    manifest_protocol: Option<&str>,
+    tags: Option<&BTreeSet<String>>,
+) -> Result<(), String> {
+    let parsed =
+        parse(label).map_err(|_| format!("{context}: protocol {label:?} is not valid SemVer"))?;
+    if has_bare_prerelease(&parsed) {
+        return Err(format!(
+            "{context}: protocol {label:?} uses a bare pre-release without a numeric part"
+        ));
+    }
+    if let Some(manifest_protocol) = manifest_protocol
+        && compare_labels(label, manifest_protocol)? == Ordering::Greater
+    {
+        return Err(format!(
+            "{context}: protocol {label:?} is greater than manifest protocol {manifest_protocol:?}"
+        ));
+    }
+    if let (Some(manifest_protocol), Some(tags)) = (manifest_protocol, tags)
+        && label != manifest_protocol
+        && !tags.contains(label)
+    {
+        return Err(format!(
+            "{context}: protocol {label:?} is neither an existing tag nor the manifest protocol {manifest_protocol:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Parse feature-bit `planned_for`: plain SemVer `vMAJOR.MINOR.PATCH` with
+/// no pre-release. The value MAY exceed the manifest `protocol`.
+pub fn parse_planned_for(planned_for: &str, introduced_in: &str) -> Result<Version, String> {
+    let parsed = parse(planned_for)
+        .map_err(|_| format!("planned_for {planned_for:?} is not valid SemVer"))?;
+    if !parsed.pre.is_empty() {
+        return Err(format!(
+            "planned_for {planned_for:?} must be a plain SemVer release with no pre-release"
+        ));
+    }
+    let introduced = parse(introduced_in)
+        .map_err(|_| format!("introduced_in {introduced_in:?} is not valid SemVer"))?;
+    if (parsed.major, parsed.minor, parsed.patch)
+        < (introduced.major, introduced.minor, introduced.patch)
+    {
+        return Err(format!(
+            "planned_for {planned_for:?} is less than the major.minor.patch of introduced_in {introduced_in:?}"
+        ));
+    }
+    Ok(parsed)
+}
+
 fn compare_pre(left: &[Ident], right: &[Ident]) -> Ordering {
     for (a, b) in left.iter().zip(right.iter()) {
         let ord = match (a, b) {
@@ -167,17 +227,18 @@ mod tests {
     #[test]
     fn protocol_label_order() {
         assert_eq!(cmp("v1.0.0-draft.1", "v1.0.0-draft.2"), Ordering::Less);
-        assert_eq!(cmp("v1.0.0-draft.2", "v1.0.0"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.2", "v1.0.0-draft.3"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.3", "v1.0.0"), Ordering::Less);
         assert_eq!(cmp("v1.0.0", "v1.0.1"), Ordering::Less);
-        assert_eq!(cmp("1.0.0-draft.2", "v1.0.0-draft.2"), Ordering::Equal);
-        assert_eq!(cmp("v1.0.0-draft.2", "v1.0.0-draft.2"), Ordering::Equal);
+        assert_eq!(cmp("1.0.0-draft.3", "v1.0.0-draft.3"), Ordering::Equal);
+        assert_eq!(cmp("v1.0.0-draft.3", "v1.0.0-draft.3"), Ordering::Equal);
     }
 
     #[test]
     fn leading_v_is_ignored() {
         assert_eq!(
-            parse("v1.0.0-draft.2").unwrap(),
-            parse("1.0.0-draft.2").unwrap()
+            parse("v1.0.0-draft.3").unwrap(),
+            parse("1.0.0-draft.3").unwrap()
         );
     }
 
@@ -196,5 +257,25 @@ mod tests {
         assert!(parse("01.0.0").is_err());
         assert!(parse("v1.0.0-draft.01").is_err());
         assert!(parse("not-a-version").is_err());
+    }
+
+    #[test]
+    fn release_label_rejects_bare_prerelease() {
+        let err =
+            check_release_label("entry", "v1.0.0-draft", Some("v1.0.0-draft.3"), None).unwrap_err();
+        assert!(err.contains("bare pre-release"), "{err}");
+        check_release_label("entry", "v1.0.0-draft.1", Some("v1.0.0-draft.3"), None).unwrap();
+    }
+
+    #[test]
+    fn planned_for_is_plain_semver_and_may_exceed_the_manifest() {
+        parse_planned_for("v1.1.0", "v1.0.0-draft.1").unwrap();
+        parse_planned_for("v1.0.0", "v1.0.0-draft.1").unwrap();
+        let pre = parse_planned_for("v1.1.0-draft.1", "v1.0.0-draft.1").unwrap_err();
+        assert!(pre.contains("no pre-release"), "{pre}");
+        let bare = parse_planned_for("v1.1.0-draft", "v1.0.0-draft.1").unwrap_err();
+        assert!(bare.contains("no pre-release"), "{bare}");
+        let older = parse_planned_for("v0.9.0", "v1.0.0-draft.1").unwrap_err();
+        assert!(older.contains("less than"), "{older}");
     }
 }

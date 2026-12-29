@@ -9,14 +9,16 @@ use std::process::Command;
 
 use serde::Deserialize;
 
+use crate::level::Level;
 use crate::pin::{PROTOCOL_PIN_TAG, check_protocol_pin, protocol_root, workspace_root};
 
-/// Catalog severity letter: error, warning, or notice.
+/// Catalog severity: error, warning, notice, or crit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogSeverity {
     Error,
     Warning,
     Notice,
+    Crit,
 }
 
 impl CatalogSeverity {
@@ -25,6 +27,17 @@ impl CatalogSeverity {
             Self::Error => "error",
             Self::Warning => "warning",
             Self::Notice => "notice",
+            Self::Crit => "crit",
+        }
+    }
+
+    /// Syslog level `docs/LOGGING.md` maps this catalog severity to.
+    pub fn syslog_level(self) -> Level {
+        match self {
+            Self::Error => Level::Err,
+            Self::Warning => Level::Warning,
+            Self::Notice => Level::Notice,
+            Self::Crit => Level::Crit,
         }
     }
 
@@ -33,6 +46,7 @@ impl CatalogSeverity {
             "error" => Ok(Self::Error),
             "warning" => Ok(Self::Warning),
             "notice" => Ok(Self::Notice),
+            "crit" => Ok(Self::Crit),
             other => Err(format!("unknown catalog severity {other:?}")),
         }
     }
@@ -94,6 +108,10 @@ struct ErrorCodesFile {
 struct ErrorCodeEntry {
     code: String,
     name: String,
+    #[serde(default)]
+    introduced_in: Option<String>,
+    #[serde(default)]
+    deprecated_in: Option<String>,
 }
 
 impl Catalog {
@@ -131,6 +149,7 @@ impl Catalog {
             if !names.insert(entry.name.clone()) {
                 return Err(format!("duplicate catalog name {}", entry.name));
             }
+            validate_registry_labels(&entry.code, &entry.introduced_in, &entry.deprecated_in)?;
             let def = MessageDef {
                 code: entry.code.clone(),
                 name: entry.name,
@@ -173,6 +192,10 @@ impl Catalog {
             ));
         }
         for entry in file.entries {
+            if let Some(introduced_in) = entry.introduced_in.as_deref() {
+                let deprecated_in = entry.deprecated_in.as_deref().unwrap_or("");
+                validate_registry_labels(&entry.code, introduced_in, deprecated_in)?;
+            }
             let got = self.get(&entry.code).ok_or_else(|| {
                 format!(
                     "wire code {} is in error-codes.json but missing from messages.json",
@@ -211,7 +234,9 @@ impl Catalog {
 }
 
 /// Compare this catalog with `previous`. Codes are append-only: a previous
-/// code MUST keep the same name, severity, and message template.
+/// code MUST keep the same name and message template. Severity follows the
+/// pinned protocol catalog; a re-pin MAY correct a severity the protocol
+/// itself changed.
 pub fn check_append_only(previous: &Catalog, current: &Catalog) -> Result<(), String> {
     for old in previous.entries() {
         let now = current.get(&old.code).ok_or_else(|| {
@@ -224,14 +249,6 @@ pub fn check_append_only(previous: &Catalog, current: &Catalog) -> Result<(), St
             return Err(format!(
                 "catalog code {} changed name from {:?} to {:?}",
                 old.code, old.name, now.name
-            ));
-        }
-        if now.severity != old.severity {
-            return Err(format!(
-                "catalog code {} changed severity from {} to {}",
-                old.code,
-                old.severity.as_str(),
-                now.severity.as_str()
             ));
         }
         if now.message != old.message {
@@ -322,6 +339,29 @@ fn parse_catalog_bytes_lenient(text: &str) -> Result<Catalog, String> {
         entries.insert(entry.code, def);
     }
     Ok(Catalog { entries })
+}
+
+fn validate_registry_labels(
+    code: &str,
+    introduced_in: &str,
+    deprecated_in: &str,
+) -> Result<(), String> {
+    let tags = octorsvpn_wire::protocol_tags(&protocol_root())?;
+    octorsvpn_wire::check_release_label(
+        &format!("{code} introduced_in"),
+        introduced_in,
+        Some(PROTOCOL_PIN_TAG),
+        Some(&tags),
+    )?;
+    if !deprecated_in.is_empty() {
+        octorsvpn_wire::check_release_label(
+            &format!("{code} deprecated_in"),
+            deprecated_in,
+            Some(PROTOCOL_PIN_TAG),
+            Some(&tags),
+        )?;
+    }
+    Ok(())
 }
 
 fn validate_code(code: &str) -> Result<(), String> {

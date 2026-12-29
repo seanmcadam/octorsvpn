@@ -6,16 +6,15 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::pin::{check_protocol_pin_at, protocol_root};
-use crate::semver::{compare_labels, has_bare_prerelease, parse};
+use crate::pin::{check_protocol_pin_at, protocol_root, protocol_tags};
+use crate::semver::{check_release_label, compare_labels, has_bare_prerelease, parse};
 
 /// Protocol release this build claims for vector selection.
-pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.2";
+pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.3";
 
 /// Vector names the pin requires.
 pub const REQUIRED_VECTORS: &[&str] = &[
@@ -79,7 +78,7 @@ pub fn run_harness_at(protocol_root: &Path, claim: &str) -> Result<HarnessReport
     .map_err(|err| format!("parse {}: {err}", manifest_path.display()))?;
 
     validate_release_label("manifest protocol", &manifest.protocol, None, None)?;
-    let tags = existing_tags(protocol_root)?;
+    let tags = protocol_tags(protocol_root)?;
 
     let claim_parsed = parse(claim).map_err(|err| format!("claimed release {claim:?}: {err}"))?;
     if has_bare_prerelease(&claim_parsed) {
@@ -149,29 +148,7 @@ fn validate_release_label(
     manifest_protocol: Option<&str>,
     tags: Option<&BTreeSet<String>>,
 ) -> Result<(), String> {
-    let parsed =
-        parse(label).map_err(|_| format!("{name}: protocol {label:?} is not valid SemVer"))?;
-    if has_bare_prerelease(&parsed) {
-        return Err(format!(
-            "{name}: protocol {label:?} uses a bare pre-release without a numeric part"
-        ));
-    }
-    if let Some(manifest_protocol) = manifest_protocol
-        && compare_labels(label, manifest_protocol)? == Ordering::Greater
-    {
-        return Err(format!(
-            "{name}: protocol {label:?} is greater than manifest protocol {manifest_protocol:?}"
-        ));
-    }
-    if let (Some(manifest_protocol), Some(tags)) = (manifest_protocol, tags)
-        && label != manifest_protocol
-        && !tags.contains(label)
-    {
-        return Err(format!(
-            "{name}: protocol {label:?} is neither an existing tag nor the manifest protocol {manifest_protocol:?}"
-        ));
-    }
-    Ok(())
+    check_release_label(name, label, manifest_protocol, tags)
 }
 
 fn validate_expect(vector: &ManifestVector) -> Result<(), String> {
@@ -239,22 +216,4 @@ fn hex_nibble(b: u8) -> Option<u8> {
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
     }
-}
-
-fn existing_tags(protocol_root: &Path) -> Result<BTreeSet<String>, String> {
-    let output = Command::new("git")
-        .args(["tag", "-l"])
-        .current_dir(protocol_root)
-        .output()
-        .map_err(|err| format!("git tag -l: {err}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git tag -l failed: {}", stderr.trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect())
 }

@@ -2,14 +2,15 @@
 
 //! Protocol submodule pin recorded by this crate.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Annotated protocol tag this workspace pins.
-pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.2";
+pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.3";
 
 /// Commit of [`PROTOCOL_PIN_TAG`].
-pub const PROTOCOL_PIN_COMMIT: &str = "7caf80aab26a87f0065397616cad6ebbd9621b39";
+pub const PROTOCOL_PIN_COMMIT: &str = "279b30cac3677f851d6c2b69b4296db2bd688f91";
 
 /// Submodule path relative to the workspace root.
 pub const PROTOCOL_SUBMODULE: &str = "third_party/octovpn-protocol";
@@ -57,6 +58,17 @@ pub fn check_protocol_pin_at(root: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Tags present in the protocol submodule.
+pub fn protocol_tags(root: &Path) -> Result<BTreeSet<String>, String> {
+    let listed = git_output(root, &["tag", "-l"])?;
+    Ok(listed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect())
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {

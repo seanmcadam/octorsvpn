@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::pin::{check_protocol_pin, protocol_root};
+use crate::pin::{PROTOCOL_PIN_TAG, check_protocol_pin, protocol_root};
 
 /// Metric type from `registry/metrics.json`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +65,9 @@ struct CatalogEntry {
     kind: String,
     unit: String,
     labels: Vec<String>,
+    introduced_in: String,
+    #[serde(default)]
+    deprecated_in: String,
 }
 
 impl Catalog {
@@ -80,18 +83,39 @@ impl Catalog {
             .map_err(|err| format!("read metrics catalog {}: {err}", path.display()))?;
         let file: CatalogFile = serde_json::from_str(&text)
             .map_err(|err| format!("parse metrics catalog {}: {err}", path.display()))?;
-        if file.protocol != crate::PROTOCOL_PIN_TAG {
+        if file.protocol != PROTOCOL_PIN_TAG {
             return Err(format!(
                 "metrics catalog protocol is {}, pin is {}",
-                file.protocol,
-                crate::PROTOCOL_PIN_TAG
+                file.protocol, PROTOCOL_PIN_TAG
             ));
         }
+
+        let tags = octorsvpn_wire::protocol_tags(&protocol_root())?;
+        octorsvpn_wire::check_release_label(
+            "metrics catalog protocol",
+            &file.protocol,
+            Some(PROTOCOL_PIN_TAG),
+            Some(&tags),
+        )?;
 
         let mut entries = BTreeMap::new();
         for entry in file.entries {
             if entry.name.is_empty() {
                 return Err("metrics catalog contains an empty name".to_string());
+            }
+            octorsvpn_wire::check_release_label(
+                &format!("{} introduced_in", entry.name),
+                &entry.introduced_in,
+                Some(PROTOCOL_PIN_TAG),
+                Some(&tags),
+            )?;
+            if !entry.deprecated_in.is_empty() {
+                octorsvpn_wire::check_release_label(
+                    &format!("{} deprecated_in", entry.name),
+                    &entry.deprecated_in,
+                    Some(PROTOCOL_PIN_TAG),
+                    Some(&tags),
+                )?;
             }
             let def = MetricDef {
                 name: entry.name.clone(),

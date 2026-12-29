@@ -328,7 +328,7 @@ impl Logger {
 /// Recover a panic at a task boundary, log it at CRIT, and return the payload.
 ///
 /// `docs/LOGGING.md`: panics MUST be recovered at worker boundaries, logged
-/// at CRIT with the stack. Catalog code `OVPN-E1003`.
+/// at CRIT with the stack. Catalog code `OVPN-E1003` has severity `crit`.
 #[track_caller]
 pub fn recover_panic<T>(
     logger: &Logger,
@@ -339,11 +339,15 @@ pub fn recover_panic<T>(
         Ok(value) => Ok(value),
         Err(payload) => {
             let reason = panic_reason(payload);
+            let def = logger
+                .catalog()
+                .get("OVPN-E1003")
+                .ok_or_else(|| "log: OVPN-E1003 is not in registry/messages.json".to_string())?;
             logger.emit_from(EmitRequest {
-                level: Level::Crit,
-                subsystem: "core",
+                level: def.severity.syslog_level(),
+                subsystem: &def.subsystem,
                 code: "OVPN-E1003",
-                msg: "panic recovered",
+                msg: &def.message,
                 fields: Fields::new()
                     .reason(reason.clone())
                     .extra("operation", subsystem),
