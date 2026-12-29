@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Load and select pin wire vectors. Decoding is pending until M4.
+//! Load, select, decode, and re-encode pin wire vectors.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -10,6 +10,9 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::codec::{decode, encode};
+use crate::header::FLAG_RESERVED_MASK;
+use crate::json::{compare_decode_json, frame_to_decode_json};
 use crate::pin::{check_protocol_pin_at, protocol_root, protocol_tags};
 use crate::semver::{check_release_label, compare_labels, has_bare_prerelease, parse};
 
@@ -27,7 +30,7 @@ pub const REQUIRED_VECTORS: &[&str] = &[
     "unknown-frame-type",
 ];
 
-/// Result of a harness run that has not decoded frames yet.
+/// Result of a harness run that selected vectors by claim.
 #[derive(Debug)]
 pub struct HarnessReport {
     pub claim: String,
@@ -36,6 +39,16 @@ pub struct HarnessReport {
     pub selected: usize,
     pub skipped: usize,
     pub selected_names: Vec<String>,
+}
+
+/// Result of decoding every selected pin vector.
+#[derive(Debug)]
+pub struct DecodeHarnessReport {
+    pub claim: String,
+    pub decoded: usize,
+    pub rejected: usize,
+    pub skipped: usize,
+    pub passed: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +140,140 @@ pub fn run_harness_at(protocol_root: &Path, claim: &str) -> Result<HarnessReport
         skipped,
         selected_names,
     })
+}
+
+/// Decode every vector selected by `claim` and check encode round-trip.
+pub fn run_decode_harness(claim: &str) -> Result<DecodeHarnessReport, String> {
+    run_decode_harness_at(&protocol_root(), claim)
+}
+
+/// Same decode harness against an explicit protocol tree.
+pub fn run_decode_harness_at(
+    protocol_root: &Path,
+    claim: &str,
+) -> Result<DecodeHarnessReport, String> {
+    let selected = load_selected(protocol_root, claim)?;
+    let mut decoded = 0usize;
+    let mut rejected = 0usize;
+    let mut passed = Vec::new();
+
+    for vector in &selected.vectors {
+        if let Some(expect) = vector.expect.get("decode") {
+            let frame = decode(&vector.bytes).map_err(|err| {
+                format!(
+                    "{}: decode failed: {err} ({})",
+                    vector.name,
+                    err.code().unwrap_or("none")
+                )
+            })?;
+            let got = frame_to_decode_json(&frame);
+            compare_decode_json(&vector.name, expect, &got)?;
+            let encoded =
+                encode(&frame).map_err(|err| format!("{}: encode: {err}", vector.name))?;
+            let expected_bytes = clear_reserved_flag_bits(&vector.bytes);
+            // Unique encoding zeros reserved sender fields. When the input
+            // already has those fields zero, re-encode MUST match the bytes
+            // with reserved header Flag bits cleared.
+            if !frame.reserved_payload_nonzero && encoded != expected_bytes {
+                return Err(format!(
+                    "{}: re-encode mismatch (reserved flag bits cleared on encode)",
+                    vector.name
+                ));
+            }
+            let again = decode(&encoded)
+                .map_err(|err| format!("{}: decode(encode) failed: {err}", vector.name))?;
+            if again.header.reserved_flags_nonzero() {
+                return Err(format!(
+                    "{}: re-encoded frame still has reserved flag bits",
+                    vector.name
+                ));
+            }
+            decoded += 1;
+            passed.push(vector.name.clone());
+        } else if let Some(reject) = vector.expect.get("reject") {
+            let want = reject
+                .get("error_code")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{}: reject.error_code missing", vector.name))?;
+            match decode(&vector.bytes) {
+                Ok(_) => {
+                    return Err(format!(
+                        "{}: expected reject {want}, decode succeeded",
+                        vector.name
+                    ));
+                }
+                Err(err) => {
+                    let got = err.code().unwrap_or("");
+                    if got != want {
+                        return Err(format!(
+                            "{}: expected reject {want}, got {got} ({err})",
+                            vector.name
+                        ));
+                    }
+                }
+            }
+            rejected += 1;
+            passed.push(vector.name.clone());
+        }
+    }
+
+    Ok(DecodeHarnessReport {
+        claim: claim.to_string(),
+        decoded,
+        rejected,
+        skipped: selected.skipped,
+        passed,
+    })
+}
+
+struct SelectedCorpus {
+    skipped: usize,
+    vectors: Vec<LoadedVector>,
+}
+
+struct LoadedVector {
+    name: String,
+    bytes: Vec<u8>,
+    expect: Value,
+}
+
+fn load_selected(protocol_root: &Path, claim: &str) -> Result<SelectedCorpus, String> {
+    let report = run_harness_at(protocol_root, claim)?;
+    let wire_dir = protocol_root.join("testdata/wire");
+    let manifest_path = wire_dir.join("manifest.json");
+    let manifest: Manifest = serde_json::from_str(
+        &fs::read_to_string(&manifest_path)
+            .map_err(|err| format!("read {}: {err}", manifest_path.display()))?,
+    )
+    .map_err(|err| format!("parse {}: {err}", manifest_path.display()))?;
+
+    let mut vectors = Vec::new();
+    for vector in &manifest.vectors {
+        if report
+            .selected_names
+            .iter()
+            .any(|name| name == &vector.name)
+        {
+            vectors.push(LoadedVector {
+                name: vector.name.clone(),
+                bytes: resolve_bytes(&wire_dir, vector)?,
+                expect: vector.expect.clone(),
+            });
+        }
+    }
+    Ok(SelectedCorpus {
+        skipped: report.skipped,
+        vectors,
+    })
+}
+
+fn clear_reserved_flag_bits(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    if out.len() >= 4 {
+        let flags = u16::from_be_bytes([out[2], out[3]]) & !FLAG_RESERVED_MASK;
+        out[2..4].copy_from_slice(&flags.to_be_bytes());
+    }
+    out
 }
 
 fn validate_vector_label(

@@ -9,6 +9,7 @@ members = [
     "bins/octorsvpn",
     "bins/octorsvpncfg",
 ]
+exclude = ["crates/wire/fuzz"]
 
 [workspace.package]
 version = "0.3.0"

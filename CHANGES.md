@@ -7,6 +7,23 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M4 wire codec: `crates/wire` encodes and decodes wire version 1 from
+  the pinned `spec/octovpn-wire-v1.md` at `v1.0.0-draft.6`. Types the
+  codec writes: Data, Ping, Pong, Close, MTUProbe, MTUProbeAck, Hello,
+  HelloAck, and Fragment. TLV skip rules follow spec §6: unknown
+  non-critical TLVs are kept and not acted on; unknown critical TLVs
+  are `OVPN-E3004`. Fragment extension is TLV type 1, critical, 8-byte
+  value, Header length at least 44. LoopProbe and LoopReply decode from
+  the pin layouts. AuthHandshake and RouteAdv keep the payload opaque
+  (OQ-10). Session 0 is `OVPN-W3001`. Flags bit 0 that disagrees with
+  Header length is `OVPN-W3001`. Reserved header Flag bits 3–15, Hello
+  payload Flags, HelloAck Flags bits 3–7, and reserved payload bytes
+  are ignored and recorded with `wire_reserved_nonzero_total{field}`
+  labels. Control-frame Packet ID is written as 0. Reply constructors
+  echo the request Timestamp. The pin vector harness runs all 33
+  vectors. `cargo-fuzz` target `decode_frame` stays out of required CI.
+  Decode errors expose a `reason` label for
+  `octovpn_wire_decode_errors_total{reason}`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.5` (commit `867ab36344e9787103c2642ba567883d3ea14bdc`)
   to annotated tag `v1.0.0-draft.6` (commit
@@ -16,8 +33,7 @@ tag, and a fresh Unreleased section stays at the top.
   `v1.0.0-draft.1`. New vector and metric `introduced_in` labels are
   `v1.0.0-draft.6`. Existing registry `introduced_in` labels stay
   unchanged. The vector harness claimed release is `v1.0.0-draft.6`.
-  Decode stays pending until M4; the skeleton harness loads all 33 pin
-  vectors and does not decode them.
+  The re-pin skeleton harness loaded all 33 pin vectors. M4 decodes them.
 - Align config to draft.6 `docs/CONFIG.md` and the schema: a TUN
   `route_table` name MUST match `^[A-Za-z_][A-Za-z0-9_.-]*$`, a numeric
   table is `0..=4294967295`, and an invalid name is `OVPN-E2009`.

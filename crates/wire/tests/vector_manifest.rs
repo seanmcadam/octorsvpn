@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Pin-vector harness skeleton. Decode is pending until M4.
+//! Pin-vector harness: select by claim, then decode, reject, and re-encode.
 
 use std::path::Path;
 
 use octorsvpn_wire::{
     CLAIMED_RELEASE, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, REQUIRED_VECTORS, check_protocol_pin,
-    check_protocol_pin_at, run_harness,
+    check_protocol_pin_at, run_decode_harness, run_harness,
 };
 
 #[test]
@@ -29,7 +29,7 @@ fn pin_check_fails_when_submodule_is_absent() {
 fn vector_manifest_selects_claimed_release() {
     let report = run_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
     eprintln!(
-        "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}, decode pending",
+        "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
     assert_eq!(report.claim, "v1.0.0-draft.6");
@@ -60,7 +60,40 @@ fn claim_draft1_selects_original_vectors() {
 }
 
 #[test]
+fn claim_draft5_skips_draft6_vectors() {
+    let report = run_harness("v1.0.0-draft.5").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 7);
+    assert_eq!(report.skipped, 26);
+}
+
+#[test]
 fn claim_stable_v1_selects_current_corpus() {
     let report = run_harness("v1.0.0").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 33);
+}
+
+#[test]
+fn pin_vectors_decode_reject_and_round_trip() {
+    let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
+    eprintln!(
+        "decode harness: claim {}, decoded {}, rejected {}, skipped {}, passed {:?}",
+        report.claim, report.decoded, report.rejected, report.skipped, report.passed
+    );
+    assert_eq!(report.decoded, 22);
+    assert_eq!(report.rejected, 11);
+    assert_eq!(report.skipped, 0);
+    assert_eq!(report.passed.len(), 33);
+    for name in REQUIRED_VECTORS {
+        assert!(
+            report.passed.iter().any(|passed| passed == name),
+            "required vector {name} did not pass"
+        );
+    }
+}
+
+#[test]
+fn family_independent_codec() {
+    // Pure codec tests have no address family (`docs/TESTING.md`).
+    let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.passed.len(), 33);
 }
