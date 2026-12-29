@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+use std::collections::BTreeSet;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use octorsvpn_metrics::{
+    Catalog, Labels, NAME_BUILD_INFO, NAME_SERIES, NAME_START_TIME, Registry, check_protocol_pin,
+    register_process,
+};
+use serde_json::Value;
+
+fn labels(pairs: &[(&str, &str)]) -> Labels {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect()
+}
+
+fn registry() -> Registry {
+    Registry::from_pinned_catalog().unwrap_or_else(|err| panic!("{err}"))
+}
+
+fn snapshot_json(registry: &Registry) -> (String, Value) {
+    let mut snap = registry.snapshot();
+    snap.version = "v0.0.1-dev".to_string();
+    let json = snap.to_pretty_json().unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        json.contains("\n  "),
+        "snapshot JSON is not pretty-printed:\n{json}"
+    );
+    let value: Value = serde_json::from_str(&json).expect("snapshot JSON parses");
+    (json, value)
+}
+
+fn find_sample<'a>(snap: &'a Value, name: &str, want: &Labels) -> &'a Value {
+    let series = snap["series"].as_array().expect("series array");
+    series
+        .iter()
+        .find(|sample| sample["name"] == name && labels_from_json(sample.get("labels")) == *want)
+        .unwrap_or_else(|| panic!("series {name}{want:?} not found in {snap}"))
+}
+
+fn labels_from_json(value: Option<&Value>) -> Labels {
+    match value {
+        None | Some(Value::Null) => Labels::new(),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+            .collect(),
+        other => panic!("unexpected labels {other:?}"),
+    }
+}
+
+#[test]
+fn pin_and_catalog_load() {
+    check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
+    let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(catalog.len(), 123);
+    assert!(catalog.get(NAME_BUILD_INFO).is_some());
+    assert!(catalog.get(NAME_START_TIME).is_some());
+    assert!(catalog.get(NAME_SERIES).is_some());
+}
+
+#[test]
+fn counter_snapshot() {
+    let registry = registry();
+    let counter = registry
+        .counter("dedup_accepted_total", Labels::new())
+        .unwrap();
+    counter.inc();
+    counter.add(4);
+
+    let (_json, snap) = snapshot_json(&registry);
+    let got = find_sample(&snap, "dedup_accepted_total", &Labels::new());
+    assert_eq!(got["type"], "counter");
+    assert_eq!(got["value"], 5.0);
+}
+
+#[test]
+fn gauge_snapshot() {
+    let registry = registry();
+    let gauge = registry
+        .gauge(
+            "path_rtt_seconds",
+            labels(&[("path", "wan"), ("family", "ipv4")]),
+        )
+        .unwrap();
+    gauge.set(3.0);
+    gauge.add(1.5);
+    gauge.add(-0.5);
+
+    let (_json, snap) = snapshot_json(&registry);
+    let got = find_sample(
+        &snap,
+        "path_rtt_seconds",
+        &labels(&[("path", "wan"), ("family", "ipv4")]),
+    );
+    assert_eq!(got["type"], "gauge");
+    assert_eq!(got["value"], 4.0);
+}
+
+#[test]
+fn labels_distinguish_series() {
+    let registry = registry();
+    let a = registry
+        .counter(
+            "path_tx_frames_total",
+            labels(&[("path", "wan"), ("family", "ipv4")]),
+        )
+        .unwrap();
+    let b = registry
+        .counter(
+            "path_tx_frames_total",
+            labels(&[("family", "ipv6"), ("path", "wan")]),
+        )
+        .unwrap();
+    let same = registry
+        .counter(
+            "path_tx_frames_total",
+            labels(&[("path", "wan"), ("family", "ipv4")]),
+        )
+        .unwrap();
+    a.add(2);
+    same.add(3);
+    b.add(7);
+
+    let (_json, snap) = snapshot_json(&registry);
+    let got_a = find_sample(
+        &snap,
+        "path_tx_frames_total",
+        &labels(&[("path", "wan"), ("family", "ipv4")]),
+    );
+    let got_b = find_sample(
+        &snap,
+        "path_tx_frames_total",
+        &labels(&[("path", "wan"), ("family", "ipv6")]),
+    );
+    assert_eq!(got_a["value"], 5.0);
+    assert_eq!(got_b["value"], 7.0);
+}
+
+#[test]
+fn concurrent_counter_updates() {
+    let registry = registry();
+    let counter = registry
+        .counter("dedup_duplicates_total", Labels::new())
+        .unwrap();
+
+    const THREADS: usize = 8;
+    const INCS: usize = 1000;
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            let counter = counter.clone();
+            scope.spawn(move || {
+                for _ in 0..INCS {
+                    counter.inc();
+                }
+            });
+        }
+    });
+
+    let (_json, snap) = snapshot_json(&registry);
+    let got = find_sample(&snap, "dedup_duplicates_total", &Labels::new());
+    assert_eq!(got["value"], (THREADS * INCS) as f64);
+}
+
+#[test]
+fn unknown_name_is_rejected() {
+    let registry = registry();
+    let err = registry
+        .counter("test_events_total", Labels::new())
+        .unwrap_err();
+    assert!(err.contains("not in registry/metrics.json"), "{err}");
+}
+
+#[test]
+fn type_and_label_mismatch_are_rejected() {
+    let registry = registry();
+    let type_err = registry
+        .counter(NAME_START_TIME, Labels::new())
+        .unwrap_err();
+    assert!(type_err.contains("catalog as gauge"), "{type_err}");
+
+    let label_err = registry
+        .gauge("path_rtt_seconds", Labels::new())
+        .unwrap_err();
+    assert!(label_err.contains("labels"), "{label_err}");
+}
+
+#[test]
+fn empty_name_rejected() {
+    let registry = registry();
+    let err = registry.counter("", Labels::new()).unwrap_err();
+    assert!(err.contains("empty series name"), "{err}");
+}
+
+#[test]
+fn process_metrics_appear_in_snapshot() {
+    let registry = registry();
+    let start = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    register_process(&registry, "v0.0.1-dev", "abc123", start).unwrap();
+
+    let (json, snap) = snapshot_json(&registry);
+    for name in [NAME_BUILD_INFO, NAME_START_TIME, NAME_SERIES] {
+        assert!(json.contains(name), "snapshot JSON missing {name}:\n{json}");
+    }
+
+    let build = find_sample(
+        &snap,
+        NAME_BUILD_INFO,
+        &labels(&[("version", "v0.0.1-dev"), ("commit", "abc123")]),
+    );
+    assert_eq!(build["type"], "gauge");
+    assert_eq!(build["value"], 1.0);
+
+    let start_sample = find_sample(&snap, NAME_START_TIME, &Labels::new());
+    assert_eq!(start_sample["type"], "gauge");
+    assert_eq!(start_sample["value"], 1_700_000_000.0);
+
+    let series = find_sample(&snap, NAME_SERIES, &Labels::new());
+    assert_eq!(series["type"], "gauge");
+    assert_eq!(series["value"], 3.0);
+
+    registry
+        .counter("dedup_too_old_total", Labels::new())
+        .unwrap();
+    let (_json, snap) = snapshot_json(&registry);
+    let series = find_sample(&snap, NAME_SERIES, &Labels::new());
+    assert_eq!(series["value"], 4.0);
+}
+
+#[test]
+fn registered_names_are_a_subset_of_the_catalog() {
+    let registry = registry();
+    register_process(&registry, "v0.0.1-dev", "abc123", SystemTime::now()).unwrap();
+    let catalog = registry.catalog();
+    let snap = registry.snapshot();
+    let registered: BTreeSet<_> = snap.series.iter().map(|s| s.name.as_str()).collect();
+    for name in &registered {
+        assert!(
+            catalog.get(name).is_some(),
+            "{name} is registered but missing from metrics.json"
+        );
+    }
+    for required in [NAME_BUILD_INFO, NAME_START_TIME, NAME_SERIES] {
+        assert!(
+            registered.contains(required),
+            "missing required series {required}"
+        );
+    }
+}
+
+#[test]
+fn snapshot_requires_version() {
+    let registry = registry();
+    let err = registry.snapshot().to_pretty_json().unwrap_err();
+    assert!(err.contains("version is empty"), "{err}");
+}

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.92", "stable"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Fetch protocol tags
+        run: |
+          git submodule update --init
+          git -C third_party/octovpn-protocol fetch --tags --force
+          git -C third_party/octovpn-protocol describe --tags --exact-match
+          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "7caf80aab26a87f0065397616cad6ebbd9621b39"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt, clippy
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: Protocol vector checker
+        run: |
+          python3 -m pip install --quiet jsonschema
+          (cd third_party/octovpn-protocol && python3 tools/check_vectors.py)
