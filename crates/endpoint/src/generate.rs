@@ -6,100 +6,17 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use octorsvpn_config::EndpointKind;
+use octorsvpn_config::{EndpointKind, GeneratorFamily, GeneratorSettings};
 use octorsvpn_core::Clock;
 use octorsvpn_metrics::{Counter, Gauge, Registry};
 
-use crate::defaults::{
-    DEFAULT_GENERATOR_COUNT, DEFAULT_GENERATOR_PACKET_SIZE, DEFAULT_GENERATOR_RATE_PPS,
-    DEFAULT_MTU, MIN_PACKET_SIZE_IPV4, MIN_PACKET_SIZE_IPV6,
-};
+use crate::defaults::DEFAULT_MTU;
 use crate::metrics::{
     EndpointMetrics, NAME_GEN_OUT_OF_ORDER, NAME_GEN_RECEIVED, NAME_GEN_RTT, NAME_GEN_SENT,
     endpoint_family, endpoint_only,
 };
 use crate::packet::{Family, addrs_from_config, build_generator_packet, parse_generator_packet};
 use crate::{Endpoint, EndpointError};
-
-/// Generator `family` setting.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GeneratorFamily {
-    Ipv4,
-    Ipv6,
-    Both,
-}
-
-impl GeneratorFamily {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ipv4 => "ipv4",
-            Self::Ipv6 => "ipv6",
-            Self::Both => "both",
-        }
-    }
-
-    fn min_packet_size(self) -> u32 {
-        match self {
-            Self::Ipv4 => MIN_PACKET_SIZE_IPV4,
-            Self::Ipv6 | Self::Both => MIN_PACKET_SIZE_IPV6,
-        }
-    }
-}
-
-/// Local generator settings. Maps to config keys once the re-pin lands.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GeneratorSettings {
-    pub packet_size: u32,
-    pub rate_pps: u32,
-    pub family: GeneratorFamily,
-    /// Total packets to send. `0` means unlimited.
-    pub count: u64,
-    /// Config `addresses`. Empty uses the draft default pairs.
-    pub addresses: Vec<IpAddr>,
-}
-
-impl Default for GeneratorSettings {
-    fn default() -> Self {
-        Self {
-            packet_size: DEFAULT_GENERATOR_PACKET_SIZE,
-            rate_pps: DEFAULT_GENERATOR_RATE_PPS,
-            family: GeneratorFamily::Both,
-            count: DEFAULT_GENERATOR_COUNT,
-            addresses: Vec::new(),
-        }
-    }
-}
-
-impl GeneratorSettings {
-    /// Reject out-of-range values (`OVPN-E2010` rules).
-    pub fn validate(&self, mtu: u16) -> Result<(), String> {
-        if self.rate_pps < 1 {
-            return Err("generator rate_pps must be at least 1".to_string());
-        }
-        let min = self.family.min_packet_size();
-        if self.packet_size < min {
-            return Err(format!(
-                "generator packet_size {} is below {} minimum {min}",
-                self.packet_size,
-                self.family.as_str()
-            ));
-        }
-        if self.packet_size > u32::from(mtu) {
-            return Err(format!(
-                "generator packet_size {} exceeds MTU {mtu}",
-                self.packet_size
-            ));
-        }
-        Ok(())
-    }
-
-    fn interval_us(&self) -> u64 {
-        1_000_000 / u64::from(self.rate_pps)
-    }
-}
-
-/// Compatibility alias used by existing tests.
-pub type GeneratorParams = GeneratorSettings;
 
 /// Generator that emits on the injected clock and scores replies.
 pub struct Generator {
@@ -124,16 +41,18 @@ pub struct Generator {
 }
 
 impl Generator {
-    /// Generator named `name` with `mtu` and `settings`.
+    /// Generator named `name` with `mtu`, typed config `settings`, and
+    /// optional config `addresses`.
     pub fn new(
         name: impl Into<String>,
         mtu: u16,
         settings: GeneratorSettings,
+        addresses: &[IpAddr],
         clock: Arc<dyn Clock>,
         registry: &Registry,
     ) -> Result<Self, String> {
         let name = name.into();
-        settings.validate(mtu)?;
+        check_settings(&settings, mtu)?;
         let metrics = EndpointMetrics::register(registry, clock.as_ref(), &name, mtu)?;
         let mut sent = BTreeMap::new();
         let mut received = BTreeMap::new();
@@ -148,7 +67,7 @@ impl Generator {
                 family,
                 registry.counter(NAME_GEN_RECEIVED, endpoint_family(&name, family))?,
             );
-            let (src, dst) = addrs_from_config(family, &settings.addresses);
+            let (src, dst) = addrs_from_config(family, addresses);
             local_src.insert(family, src);
             local_dst.insert(family, dst);
         }
@@ -191,6 +110,7 @@ impl Generator {
             name,
             DEFAULT_MTU,
             GeneratorSettings::default(),
+            &[],
             clock,
             registry,
         )
@@ -201,7 +121,7 @@ impl Generator {
             return;
         }
         let now = self.clock.now_us();
-        let interval_us = self.settings.interval_us();
+        let interval_us = interval_us(self.settings.rate_pps);
         while now >= self.next_emit_us {
             if self.settings.count != 0 && self.sent_count >= self.settings.count {
                 break;
@@ -240,6 +160,31 @@ impl Generator {
             self.next_emit_us = self.next_emit_us.saturating_add(interval_us.max(1));
         }
     }
+}
+
+fn check_settings(settings: &GeneratorSettings, mtu: u16) -> Result<(), String> {
+    if settings.rate_pps < 1 {
+        return Err("generator rate_pps must be at least 1".to_string());
+    }
+    let min = settings.family.min_packet_size();
+    if settings.packet_size < min {
+        return Err(format!(
+            "generator packet_size {} is below {} minimum {min}",
+            settings.packet_size,
+            settings.family.as_str()
+        ));
+    }
+    if settings.packet_size > u32::from(mtu) {
+        return Err(format!(
+            "generator packet_size {} exceeds MTU {mtu}",
+            settings.packet_size
+        ));
+    }
+    Ok(())
+}
+
+fn interval_us(rate_pps: u64) -> u64 {
+    1_000_000 / rate_pps
 }
 
 impl Endpoint for Generator {

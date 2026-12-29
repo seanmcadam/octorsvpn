@@ -18,10 +18,9 @@ define a local packet layout.
 | `sink` | Parse and validate a generator packet, then discard it. Count `sink_discarded_total`. |
 | `generator` | Emit `OVG1` packets and score looped replies by sequence plus swapped addresses. |
 
-Loop, sink, and generator use MTU 1500. Generator defaults are
-`packet_size` 128, `rate_pps` 100, `family` `both`, `count` 0.
-Until the config crate exposes the typed generator keys from the
-re-pin, `crates/endpoint` carries those values in `GeneratorSettings`.
+Loop, sink, and generator use MTU 1500. Generator settings are the
+typed config endpoint keys `packet_size`, `rate_pps`, `family`, and
+`count`. Defaults are 128, 100, `both`, and 0.
 
 LoopProbe and LoopReply stay unsent on protocol `1.0.0` (OQ-20).
 

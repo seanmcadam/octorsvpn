@@ -8,8 +8,7 @@
 //! unsent on this pin (OQ-20).
 //!
 //! Inner packet rules are the pinned protocol `docs/ENDPOINTS.md`.
-//! Generator settings use a local struct until the config crate exposes
-//! the typed keys from the re-pin.
+//! Generator settings are the typed config endpoint keys.
 
 #![forbid(unsafe_code)]
 
@@ -23,12 +22,12 @@ mod sink;
 mod stats;
 
 pub use defaults::{
-    DEFAULT_BANDWIDTH_WINDOW, DEFAULT_GENERATOR_COUNT, DEFAULT_GENERATOR_PACKET_SIZE,
-    DEFAULT_GENERATOR_RATE_PPS, DEFAULT_MTU, GEN_DST_IPV4, GEN_DST_IPV6, GEN_HEADER_LEN, GEN_MAGIC,
+    DEFAULT_BANDWIDTH_WINDOW, DEFAULT_MTU, GEN_DST_IPV4, GEN_DST_IPV6, GEN_HEADER_LEN, GEN_MAGIC,
     GEN_SRC_IPV4, GEN_SRC_IPV6,
 };
-pub use generate::{Generator, GeneratorFamily, GeneratorParams, GeneratorSettings};
+pub use generate::Generator;
 pub use r#loop::Loop;
+pub use octorsvpn_config::{GeneratorFamily, GeneratorSettings};
 pub use open::{OpenedEndpoint, open_config_endpoints};
 pub use packet::{
     Family, GeneratorHeader, PacketAddrs, build_generator_packet, classify, parse_generator_packet,

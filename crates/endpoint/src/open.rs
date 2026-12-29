@@ -58,18 +58,17 @@ fn open_one(
         EndpointKind::Loop => Box::new(Loop::new(&endpoint.name, mtu, clock, registry)?),
         EndpointKind::Sink => Box::new(Sink::new(&endpoint.name, mtu, clock, registry)?),
         EndpointKind::Generator => {
-            let settings = crate::GeneratorSettings {
-                addresses: endpoint
-                    .addresses
-                    .iter()
-                    .map(|prefix| prefix.addr)
-                    .collect(),
-                ..crate::GeneratorSettings::default()
-            };
+            let settings = endpoint.generator.clone().unwrap_or_default();
+            let addresses: Vec<_> = endpoint
+                .addresses
+                .iter()
+                .map(|prefix| prefix.addr)
+                .collect();
             Box::new(Generator::new(
                 &endpoint.name,
                 mtu,
                 settings,
+                &addresses,
                 clock,
                 registry,
             )?)
