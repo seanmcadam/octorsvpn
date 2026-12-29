@@ -1,0 +1,3 @@
+[submodule "third_party/octovpn-protocol"]
+	path = third_party/octovpn-protocol
+	url = https://github.com/seanmcadam/octovpn-protocol

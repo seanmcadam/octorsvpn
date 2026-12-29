@@ -7,6 +7,20 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M0 skeleton: Cargo workspace (edition 2024, `rust-version = 1.92`),
+  GPL-2.0-only `LICENSE`, `crates/wire` and `crates/metrics`, and GitHub
+  Actions CI on MSRV 1.92 and stable (`fmt`, `clippy -D warnings`,
+  `test`). Later crates and binaries stay out until their milestones.
+- Pin `third_party/octovpn-protocol` to annotated tag `v1.0.0-draft.2`
+  (commit `7caf80aab26a87f0065397616cad6ebbd9621b39`). The pin check
+  fails if the submodule is absent or not at that tag.
+- Vector-harness skeleton in `crates/wire`: load `manifest.json`, resolve
+  each vector's bytes, validate labels as SemVer 2.0.0 (leading `v`
+  ignored), and select every vector whose label is `<=` the claimed
+  release `v1.0.0-draft.2`. Decode is pending until M4.
+- Metrics registry in `crates/metrics`, loaded from the pin
+  `registry/metrics.json`. JSON snapshot includes `octovpn_build_info`,
+  `octovpn_start_time_seconds`, and `octovpn_metrics_series`.
 - Add `docs/DEVELOPMENT-PLAN.md`, the Rust implementation development plan
   for octorsvpn. The plan is driven by octovpn-protocol tag
   `v1.0.0-draft.2` (commit `7caf80aab26a87f0065397616cad6ebbd9621b39`):

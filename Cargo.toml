@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/wire",
+    "crates/metrics",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-2.0-only"
+repository = "https://github.com/seanmcadam/octorsvpn"
+publish = false
