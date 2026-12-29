@@ -1021,8 +1021,8 @@ Software version, protocol release, and wire version are independent.
 - While major is 0, minor is the main-track milestone and patch is the
   iteration. This matches the Go plan numbering so `v0.10.x` means M10
   on both sides.
-- First tag: `v0.0.1` after M0, matching the Go plan start. Until a tag
-  exists, the binary reports `v0.0.1-dev`.
+- First tag: `v0.0.1` after M0, matching the Go plan start. M0 is
+  complete and tagged `v0.0.1`. Untagged builds report `v0.0.1-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.

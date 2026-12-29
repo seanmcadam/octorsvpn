@@ -3,8 +3,8 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-This tree is at milestone M0: Cargo workspace, CI, metrics registry, and
-the protocol pin. The development plan is in
+M0 is complete and tagged `v0.0.1`: Cargo workspace, CI, metrics
+registry, and the protocol pin. The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
