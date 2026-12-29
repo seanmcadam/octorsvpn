@@ -1,0 +1,24 @@
+[package]
+name = "octorsvpn-peer"
+description = "Standalone loop, sink, or generator peer for octorsvpn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "octorsvpn-peer"
+path = "src/main.rs"
+
+[dependencies]
+octorsvpn-config = { path = "../../crates/config" }
+octorsvpn-core = { path = "../../crates/core" }
+octorsvpn-endpoint = { path = "../../crates/endpoint" }
+octorsvpn-log = { path = "../../crates/log" }
+octorsvpn-metrics = { path = "../../crates/metrics" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+
+[dev-dependencies]
+serde_json = "1"

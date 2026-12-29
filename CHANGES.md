@@ -7,6 +7,18 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M6 loop, sink, and generator: `crates/endpoint` adds the endpoint
+  trait and the three M6 types. Loop swaps inner IPv4 and IPv6
+  addresses and counts `loop_bounced_total`. Sink discards and counts
+  `sink_discarded_total`. Generator emits sequenced, timestamped inner
+  packets of both families and records `gen_sent_total`,
+  `gen_received_total`, `gen_out_of_order_total`, and `gen_rtt_seconds`.
+  Endpoint series `endpoint_*` are registered per name and family.
+  Generator packet size, interval, and family stay out of the config
+  file; local defaults are in `docs/ENDPOINTS.md`. `octorsvpn run`
+  starts those endpoints from config. `octorsvpn-peer --mode
+  loop|sink|generator` runs the same types. LoopProbe and LoopReply
+  stay unsent (OQ-20). `cargo test -p octorsvpn-endpoint`.
 - M5 test kit: `crates/core` injects a `Clock` trait (fake clock in
   tests, `SystemClock` in production). The kit adds an in-memory path
   pair with optional per-direction MTU, an impairment shim (loss, delay,

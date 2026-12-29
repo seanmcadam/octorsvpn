@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use octorsvpn_config::{Config, ConfigError, HangupReload, load_path, load_str};
+use octorsvpn_core::SystemClock;
+use octorsvpn_endpoint::{OpenedEndpoint, open_config_endpoints};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
 use octorsvpn_metrics::{
     Registry, record_load, record_reload, record_reload_restart_required, record_reload_success,
@@ -82,6 +84,24 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
             "capability preflight failed missing={missing}; fix: {fix}"
         ));
     }
+
+    // M6: start loop, sink, and generator. Paths and TUN wait for later
+    // milestones. Generator emit is driven when a site reads the endpoint.
+    let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
+    let opened = match &config {
+        Some(config) => open_config_endpoints(config, clock, &registry)?,
+        None => Vec::new(),
+    };
+    for item in &opened {
+        logger.emit_catalog(
+            Level::Notice,
+            "OVPN-N9001",
+            Fields::new()
+                .endpoint(item.name.clone())
+                .extra("type", item.kind.as_str()),
+        )?;
+    }
+    let _endpoints: Vec<OpenedEndpoint> = opened;
 
     // API listener, TLS serving, and allowlist enforcement land in O2.
     // Keep the hangup-reloadable subset so SIGHUP can refresh it now.
