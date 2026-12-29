@@ -6,9 +6,13 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use octorsvpn_config::{Config, HangupReload, load_path};
+use octorsvpn_config::{Config, HangupReload, load_path, load_str};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
 use octorsvpn_metrics::{Registry, register_process};
+use octorsvpn_priv::{
+    CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, apply_metrics,
+    current_exe_fix, run_preflight,
+};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::version::{COMMIT, VERSION};
@@ -30,12 +34,50 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
         Some(path) => Some(load_path(path).map_err(|err| err.to_string())?),
         None => None,
     };
+    let preflight_config = match &config {
+        Some(config) => config.clone(),
+        None => load_str("{}").map_err(|err| err.to_string())?,
+    };
 
     let mut builder = LoggerBuilder::new(catalog, VERSION).metrics(Arc::clone(&registry));
     if let Some(config) = &config {
         builder = apply_log_builder(builder, config)?;
     }
     let logger = builder.build()?;
+
+    let report = run_preflight(&preflight_config, &LinuxCaps)?;
+    apply_metrics(&registry, &report)?;
+    for endpoint in &report.degraded {
+        logger.emit_catalog(
+            Level::Warning,
+            CODE_PRECREATED_DEGRADED,
+            Fields::new().endpoint(endpoint.name.clone()),
+        )?;
+    }
+    if !report.ok {
+        let subject = report
+            .first_missing_requirement()
+            .map(|item| item.subject.clone())
+            .unwrap_or_else(|| "-".to_string());
+        let missing = report.missing_list();
+        let _ = logger.emit_catalog(
+            Level::Err,
+            CODE_MISSING,
+            Fields::new()
+                .endpoint(subject)
+                .extra("missing", missing.clone())
+                .reason(format!("missing {missing}")),
+        );
+        let _ = logger.emit_catalog(
+            Level::Err,
+            CODE_ABORTED,
+            Fields::new().reason("capability preflight failed"),
+        );
+        let fix = current_exe_fix(report.missing.iter().copied());
+        return Err(format!(
+            "capability preflight failed missing={missing}; fix: {fix}"
+        ));
+    }
 
     // API listener, TLS serving, and allowlist enforcement land in O2.
     // Keep the hangup-reloadable subset so SIGHUP can refresh it now.

@@ -77,14 +77,61 @@ fn check_config_requires_path() {
 }
 
 #[test]
-fn check_privileges_stub_exits_nonzero() {
+fn check_privileges_loop_config_succeeds_unprivileged() {
     let output = bin()
-        .arg("check-privileges")
+        .args([
+            "check-privileges",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
+        .output()
+        .expect("run check-privileges");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn check_privileges_tun_without_admin_fails_with_setcap() {
+    let output = bin()
+        .args([
+            "check-privileges",
+            "../../third_party/octovpn-protocol/schema/examples/valid-dual-stack.json",
+        ])
+        .output()
+        .expect("run check-privileges");
+    if output.status.success() {
+        eprintln!("skip: process holds CAP_NET_ADMIN; unprivileged CI expects OVPN-E6001");
+        return;
+    }
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E6001"), "{stderr}");
+    assert!(stderr.contains("CAP_NET_ADMIN"), "{stderr}");
+    assert!(stderr.contains("setcap"), "{stderr}");
+    assert!(stderr.contains("cap_net_admin"), "{stderr}");
+}
+
+#[test]
+fn check_privileges_precreated_tun_succeeds_without_admin() {
+    let output = bin()
+        .args([
+            "check-privileges",
+            "../../third_party/octovpn-protocol/schema/examples/valid-precreated-named-device.json",
+        ])
+        .output()
+        .expect("run check-privileges");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn check_privileges_requires_valid_config() {
+    let output = bin()
+        .args([
+            "check-privileges",
+            "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
+        ])
         .output()
         .expect("run check-privileges");
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).expect("utf-8");
-    assert!(stderr.contains("OVPN-E6002"), "{stderr}");
+    assert!(stderr.contains("OVPN-E2002"), "{stderr}");
 }
 
 #[test]

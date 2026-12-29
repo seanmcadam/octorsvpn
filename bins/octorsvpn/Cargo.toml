@@ -16,6 +16,7 @@ path = "src/main.rs"
 octorsvpn-config = { path = "../../crates/config" }
 octorsvpn-log = { path = "../../crates/log" }
 octorsvpn-metrics = { path = "../../crates/metrics" }
+octorsvpn-priv = { path = "../../crates/priv" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 
 [dev-dependencies]

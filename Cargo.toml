@@ -5,6 +5,7 @@ members = [
     "crates/metrics",
     "crates/log",
     "crates/config",
+    "crates/priv",
     "bins/octorsvpn",
     "bins/octorsvpncfg",
 ]

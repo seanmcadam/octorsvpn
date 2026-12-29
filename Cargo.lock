@@ -629,6 +629,7 @@ dependencies = [
  "octorsvpn-config",
  "octorsvpn-log",
  "octorsvpn-metrics",
+ "octorsvpn-priv",
  "serde_json",
  "tokio",
 ]
@@ -660,6 +661,15 @@ dependencies = [
  "octorsvpn-wire",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "octorsvpn-priv"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octorsvpn-config",
+ "octorsvpn-metrics",
 ]
 
 [[package]]
