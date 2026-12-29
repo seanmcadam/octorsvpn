@@ -1,0 +1,1236 @@
+# octorsvpn development plan
+
+This is the development plan for [octorsvpn](https://github.com/seanmcadam/octorsvpn),
+the Rust implementation of octovpn. It routes network traffic over multiple
+simultaneous paths. The design is driven by the wire protocol. It is not a
+port of the Go implementation.
+
+Normative source for this plan:
+
+| Item | Value |
+| --- | --- |
+| Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
+| Pin | annotated tag `v1.0.0-draft.1` |
+| Commit | `8bb528729319a9b7932b83d0314afd6ff455e737` |
+| Spec | `spec/octovpn-wire-v1.md` at that tag |
+| Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
+| Wire version | 1 |
+
+If this plan and the pinned protocol disagree, the protocol wins.
+octorsvpn never edits the protocol submodule. Gaps go in
+[Open protocol questions](#open-protocol-questions) for upstream.
+
+Structure reference, not a port: the Go plan is
+[`docs/PLAN.md`](https://github.com/seanmcadam/octovpn/blob/cursor/0004-plan-doc/docs/PLAN.md)
+on `cursor/0004-plan-doc` (PR #4 into `dev`). Milestone numbers M0–M22,
+X, O, and P1 match that plan so the two implementations can be compared
+milestone by milestone. Crate layout, runtime, and ownership follow Rust.
+Feature PRs target `dev`. Versions `v0.Y.Z` are tagged from `dev` per
+milestone. `main` receives releases.
+
+Behavior notes from the old Go tree (`vpndev`) are reference only: a site
+owns several paths, the first received copy wins, and liveness is ping
+based. That tree uses a different on-wire format. Do not reuse its
+channel, chanconn, or packet-signature layout.
+
+## Contents
+
+1. [Goals and non-goals](#1-goals-and-non-goals)
+2. [Core data shapes](#2-core-data-shapes)
+3. [Crate layout, runtime, unsafe, MSRV](#3-crate-layout-runtime-unsafe-msrv)
+4. [Conformance](#4-conformance)
+5. [Milestones](#5-milestones)
+6. [Config](#6-config)
+7. [Versioning and release](#7-versioning-and-release)
+8. [Risks, re-pin, and open questions](#8-risks-re-pin-and-open-questions)
+
+## 1. Goals and non-goals
+
+### Goals for v0.x
+
+- Implement wire version 1 from the pinned tag: 32-byte header, frame
+  types required by the claimed protocol release, Hello/HelloAck, and the
+  state machines in spec section 8.
+- Decide compatibility from the wire version and
+  `registry/compatibility.json`. The higher declared protocol release
+  decides. The lower end adopts the HelloAck verdict.
+- Accept the shared config documents allowed by
+  `schema/config.schema.json` and `docs/CONFIG.md`, with the same
+  defaults. On-disk form is pretty-printed JSON, 2-space indent.
+- Serve the HTTP metrics API in `docs/API.md` so one UI can run against
+  either implementation. Emit metric names from `registry/metrics.json`
+  and catalog codes from `registry/messages.json`.
+- UDP underlay first, TCP fallback. Dual-stack IPv4 and IPv6.
+- N, N+1, and N+m redundant send. First complete copy wins. Dedup window
+  of 4096 Packet IDs, 64-bit Packet ID, Session reset.
+- Per-path MTU probe in each direction, floors 1280 (IPv6-capable) and
+  576 (IPv4-only).
+- Loop, sink, and generator endpoints before TUN, then TUN, then TAP and
+  proxy.
+- Linux capability preflight. Foreground CLI and systemd `Type=notify`
+  share one startup path.
+- Tests assert through metrics where the value is a metric. Every
+  network, address, MTU, or ICMP test runs on IPv4 and IPv6.
+
+### Non-goals for v0.x
+
+- Editing octovpn-protocol, or treating a TODO as settled behavior.
+- Porting the Go package graph, goroutine-per-layer model, or the old
+  `vpn*` wire format.
+- QUIC underlay (post-1.0, track P1).
+- Auth and crypto plug-ins until the protocol assigns scheme numbers and
+  payloads (track X, after those tags exist).
+- Sending Fragment, LoopProbe, LoopReply, AuthHandshake, or RouteAdv on a
+  path whose agreed protocol release does not include them.
+- GitHub Releases, unless requested.
+
+## 2. Core data shapes
+
+Name the shapes before the crates. Integer widths and offsets are the
+spec byte tables. Registry files at the pin assign the numbers.
+
+### 2.1 Identifiers
+
+| Shape | Rust | Spec / registry |
+| --- | --- | --- |
+| Wire version | `u8` | spec §3, offset 0. Version 1 in this pin |
+| Frame type | `u8` | spec §5, `registry/frame-types.json` codes 1–13 |
+| Path ID | `u16` | spec §3, offset 4. Assignment is OQ-21 |
+| Packet ID | `u64` | spec §2.3. Inner packets start at 1. Control-frame values are OQ-4; pin vectors use 0 |
+| Session | `u32` | spec §2.4. Random nonzero boot nonce. Session 0 is OQ-11 |
+| Timestamp | `u64` | spec §2.2. Sender monotonic microseconds. Opaque; echo unchanged |
+| Node ID | `[u8; 16]` | spec §5.12 offset 24. Format is OQ-3 |
+| Hello nonce | `u64` | spec §5.12 offset 40. Independent of Session |
+| Protocol release | `{ major: u16, minor: u16, patch: u16 }` | spec §5.12. Pin declares `1.0.0` |
+| Feature bits | `u64` | spec §5.12, `registry/feature-bits.json`. Bits 0–7 required, 8–63 optional. None required in this pin |
+| Catalog code on wire | `u16` | HelloAck reject code and Close catalog code. Pin uses the four-digit number (OQ-14) |
+| Implementation id | UTF-8, `1..=32` bytes proposed | spec §5.12. This build sends `octorsvpn` |
+| Software version | UTF-8, `1..=64` bytes proposed | spec §5.12. Example `v0.1.0` or `v0.1.0-dev` |
+
+### 2.2 Common header
+
+Spec §3. Packed, big-endian, 32 bytes. No implicit padding.
+
+```rust
+struct Header {
+    version: u8,        // offset 0
+    frame_type: u8,     // offset 1
+    flags: u16,         // offset 2; bit0 extension, bit1 critical, bit2 redundant copy
+    path_id: u16,       // offset 4
+    header_len: u16,    // offset 6; 32 plus extension bytes
+    packet_id: u64,     // offset 8
+    timestamp_us: u64,  // offset 16
+    session: u32,       // offset 24
+    payload_len: u16,   // offset 28
+    auth_ext: u16,      // offset 30; 0 = plain
+}
+```
+
+Flag rules: spec §3.1. Reserved flag bits 3–15: sender zeros, receiver
+ignores in version 1. Pin vector `header-reserved-flag-bit` expects a
+successful decode. Whether nonzero reserved bits are counted is OQ-31.
+Bit 0 versus header length is OQ-26. Bit 2 rules are OQ-27.
+
+`auth_ext` MUST be 0 until a later scheme is specified (spec §3.3, OQ-9).
+A version 1 receiver that sees a nonzero value drops and counts the frame.
+
+### 2.3 Payloads
+
+| Type | Code | Shape | Spec | In pin `v1.0` contents |
+| --- | --- | --- | --- | --- |
+| Data | 1 | inner packet bytes; `payload_len` equals inner length | §5.1 | yes |
+| Ping | 2 | `sequence: u32`, `reserved: u32` | §5.2 | yes |
+| Pong | 3 | echo Ping sequence; header Timestamp equals Ping Timestamp | §5.3 | yes |
+| LoopProbe | 4 | `generator_seq: u64`, `send_ts: u64` | §5.4 | no; later MINOR, OQ-20 |
+| LoopReply | 5 | echo LoopProbe sequence and send timestamp | §5.5 | no; later MINOR |
+| Close | 6 | `catalog: u16`, `reserved: u16` | §5.6 | yes |
+| AuthHandshake | 7 | reserved; layout TODO | §5.7, OQ-10 | no |
+| RouteAdv | 8 | reserved; layout TODO | §5.8, OQ-10 | no |
+| MTUProbe | 9 | sequence, direction, reserved, probed size, zero pad | §5.9 | yes; size unit is OQ-28 |
+| MTUProbeAck | 10 | same layout; echo sequence, direction, size, Timestamp | §5.10 | yes |
+| Fragment | 11 | fragment bytes plus fragment extension | §5.11 | no; later MINOR; encoding is OQ-1 |
+| Hello | 12 | wire version, min wire version, protocol release, features, node id, nonce, implementation id, software version | §5.12 | yes |
+| HelloAck | 13 | Hello fields plus verdict flags, agreed release, agreed features, reject code, reason | §5.13 | yes |
+
+HelloAck flags, spec §5.13: bit 0 reject, bit 1 verdict present, bit 2
+defer. Verdict present and defer are mutually exclusive. Agreed fields
+are zero on reject or defer.
+
+Decoded vector JSON uses the field names in `testdata/wire/manifest.json`
+(`timestamp_us`, `node_id_hex`, `implementation_id`, and the nested
+`hello` / `helloack` / `ping` objects). The codec test compares those
+names. It does not invent a second JSON schema.
+
+### 2.4 Extensions
+
+Spec §6. When `header_len > 32`, the extension area is
+`header_len - 32` bytes after the header.
+
+```rust
+struct Tlv<'a> {
+    ext_type: u8,    // registry/extension-types.json; fragment = 1
+    flags: u8,       // bit 0 critical
+    length: u16,     // value length, not including padding (pin; OQ-25)
+    value: &'a [u8],
+    // zero pad so 4 + length + pad is a multiple of 4
+}
+```
+
+Unknown non-critical TLV: skip. Unknown critical TLV: reject the frame
+(`OVPN-E3004`). Fragment extension value is 8 bytes (spec §5.11). Whether
+that value is a raw block or a TLV is OQ-1. No Fragment vector is in this
+pin.
+
+### 2.5 Path and session state
+
+Spec §8.1 path states: `Down`, `Connecting`, `Hello`, `Up`, `Probing`,
+`Closing`.
+
+```rust
+enum PathState { Down, Connecting, Hello, Up, Probing, Closing }
+
+struct Path {
+    id: u16,                 // Path ID; assignment OQ-21
+    name: String,            // config path name; mapping to Path ID is open
+    state: PathState,
+    underlay: UnderlayKind,  // Udp or Tcp
+    session: u32,            // local boot nonce
+    peer_session: Option<u32>,
+    agreed: Option<Agreed>,  // protocol release and feature bits after accept
+    tx_mtu: DirMtu,
+    rx_mtu: DirMtu,
+    srtt: Duration,
+    loss: f64,
+}
+
+struct Agreed {
+    protocol: ProtocolRelease,
+    features: u64,
+}
+
+struct DirMtu {
+    path_mtu: u16,     // confirmed underlay size in this direction
+    payload_mtu: u16,  // path_mtu minus protector overhead, 32-byte header, extensions
+}
+```
+
+The API path schema enumerates `down`, `connecting`, `up`, `degraded`.
+Spec states `Hello`, `Probing`, and `Closing` are not in that enum.
+Mapping is an implementation question until the API schema says otherwise.
+`degraded` is scheduler policy (loss demotion), not a spec §8.1 state.
+
+Handshake, spec §7 and §8.2:
+
+1. First frames on a path are Hello and HelloAck.
+2. Compare protocol release `(MAJOR, MINOR, PATCH)`. Higher release
+   decides (proposed point A, OQ-35).
+3. Equal release: larger Hello nonce, then lexicographically larger Node
+   ID, then both compute the table verdict (OQ-33).
+4. Decision maker uses the embedded compatibility table: wire version,
+   deny list, implementation row, protocol-release rows, required
+   features, agreed release and features (spec §7.3).
+5. Lower end sends defer and adopts the verdict (spec §7.5).
+6. Proposed point B (OQ-36): on equal protocol release, a reject from
+   either side stands.
+7. Proposed point C (OQ-37): a peer protocol release missing from the
+   deciding end's table is rejected with `OVPN-E7006`.
+
+Until Sean confirms A, B, and C, implement the pin text, including those
+three proposed rules, in one handshake module. A later draft tag that
+reverses a rule changes that module and its tests in the re-pin PR.
+
+Liveness defaults, spec §8.3: Ping interval 1 s, Pong timeout 3 s, Down
+after 3 lost Pings. Hello timeout 1 s, 5 retries (`OVPN-E7004`). Connect
+backoff 1 s doubling to 30 s. Timer defaults are starting values (OQ-32).
+
+Dedup, spec §8.6: sliding window of 4096 Packet IDs. Results: `New`,
+`Duplicate`, `TooOld`, `SessionReset`. Window scope is OQ-22. The pin
+text says per origin Session. Implement that until the question closes.
+There is no per-path sequence number. Per-path loss comes from Ping/Pong.
+
+Reassembly, spec §8.5, applies only when Fragment is in the agreed
+release: key `(Session, Packet ID, Path ID)`, timeout default 5 s, memory
+cap default 8 MiB. Overlap policy is OQ-17. Minimum fragment size is
+OQ-18.
+
+### 2.6 Compatibility table
+
+Embedded at build time from the pinned
+`registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
+
+Pin snapshot `current.recorded_in` is `v1.0.0-draft.1`. The only protocol
+release row is `v1.0.0`, wire version 1, `min_compatible_protocol`
+`v1.0.0`, status `draft`. `implementations` and `deny_list` are empty.
+
+Two declared releases `A` and `B` are compatible when both appear in the
+decision maker's table and:
+
+- `A >= B.min_compatible_protocol`
+- `B >= A.min_compatible_protocol`
+- both wire versions are implemented locally, and each side's wire
+  version is at least the other side's minimum wire version
+
+Comparison is numeric by MAJOR, then MINOR, then PATCH. Software version
+decides compatibility only through an implementation row or a deny-list
+row. Matching is exact string equality (OQ-6). An unlisted build is
+judged by protocol release alone (OQ-34).
+
+### 2.7 Config model
+
+Root object keys, all optional: `sites`, `endpoints`, `scheduler`, `mtu`,
+`frag`, `log`, `api`, `protect`. Unknown fields are rejected. Schema:
+`schema/config.schema.json` (JSON Schema draft 2020-12). Defaults and
+semantic checks: `docs/CONFIG.md`.
+
+```rust
+struct Config {
+    sites: Vec<Site>,
+    endpoints: Vec<Endpoint>,
+    scheduler: Scheduler,
+    mtu: Mtu,
+    frag: Frag,
+    log: Log,
+    api: Api,
+    protect: Protect,
+}
+
+struct Site {
+    name: String,
+    id: Option<u32>,          // assignment open
+    prefixes: Vec<IpPrefix>,
+    paths: Vec<PathConfig>,
+    endpoints: Vec<Endpoint>,
+    scheduler: Option<Scheduler>, // global vs per-site open
+}
+
+struct PathConfig {
+    name: String,
+    underlay: UnderlayKind,   // udp default; tcp allowed; quic rejected
+    fallback: Fallback,       // empty or tcp
+    listen: Option<SocketAddr>,
+    remote: SocketAddr,       // required; IPv6 must be [addr]:port
+}
+```
+
+Endpoint types: `loop`, `sink`, `generator`, `tun`, `tap`, `proxy`.
+Scheduler redundancy `n` / `n+1` / `n+m` with `m` constrained as the
+schema requires. Open config items are listed in section 8.
+
+### 2.8 Metrics, messages, API
+
+- Metrics: every series in `registry/metrics.json` (123 entries at this
+  pin) once the corresponding function exists. Names, types, units, and
+  labels are append-only.
+- Messages: every code in `registry/messages.json` (46 entries). Wire
+  codes in `registry/error-codes.json` keep the same code and name.
+- API responses validate against `schema/api/*.schema.json`. Error body
+  is the envelope in `schema/api/error.schema.json`. Catalog code in that
+  envelope is an `OVPN-` string, not the `u16` wire encoding.
+
+## 3. Crate layout, runtime, unsafe, MSRV
+
+Workspace, resolver 2 or 3 as required by the edition. One package per
+boundary. Dependency arrows point toward crates with less I/O.
+
+```text
+octorsvpn/
+  crates/wire/          codec only: encode, decode, no sockets, no async
+  crates/compat/        embedded compatibility table and verdict
+  crates/core/          path, handshake, dedup, scheduler, MTU, frag, site
+  crates/config/        load, default, validate against the pinned schema
+  crates/metrics/       registry and JSON snapshot
+  crates/log/           catalog codes, syslog levels, required fields
+  crates/underlay/      UDP and TCP sockets, length prefix, DF, link MTU
+  crates/endpoint/      loop, sink, generator; later TUN, TAP, proxy
+  crates/api/           HTTP metrics API, allowlist, TLS, history
+  crates/priv/          capability preflight
+  bins/octorsvpn/       daemon and CLI
+  bins/octorsvpncfg/    config init, validate, fmt, cert
+  bins/octorsvpn-peer/  standalone loop, sink, or generator peer
+  third_party/octovpn-protocol/   submodule pinned to a protocol tag
+  docs/DEVELOPMENT-PLAN.md
+  CHANGES.md
+```
+
+Dependency direction:
+
+- `wire` depends on nothing in this workspace. It may read pin constants
+  generated from the submodule at build time.
+- `compat` depends on `wire` types for Hello fields only.
+- `core` depends on `wire` and `compat`. No sockets.
+- `config`, `metrics`, and `log` do not depend on `core`.
+- `underlay`, `endpoint`, `api`, and `priv` depend on the shapes they
+  need. They do not depend on each other.
+- binaries depend on the crates. `octorsvpncfg` depends on `config` only.
+
+Why this split: the codec and the handshake verdict are pure functions
+and can be tested from the pin vectors with no runtime. Go puts the same
+boundary at `internal/wire` and `internal/hello`. Rust gets a separate
+`compat` crate because the table is a build-time embed with its own
+tests, and because a re-pin must be able to change the table without
+touching socket code.
+
+Why not one crate: a single crate would let TUN and HTTP code call into
+decode internals. The wire crate staying free of I/O is the check that
+the codec is the spec, not the daemon.
+
+### Async runtime
+
+Tokio, multi-thread runtime, daemon and peer binaries only.
+
+- UDP, TCP, TUN, HTTP, timers, and signals are the I/O set. Tokio covers
+  that set on Linux without a second runtime.
+- `wire`, `compat`, and the `core` state machines are synchronous.
+  `fn step(state, event) -> (state, actions)`. Unit tests of those crates
+  do not start a runtime.
+- Why not async in `core`: handshake, dedup, and MTU search are driven by
+  a fake clock in tests. A runtime would hide timer bugs behind sleeps.
+
+Go uses one read goroutine and one write goroutine per path, with the
+site loop owning the scheduler. Rust uses one task per path direction
+and a site task that owns scheduling. Same ownership, different
+scheduler. Do not copy channel topologies from `vpndev`.
+
+### Unsafe policy
+
+- `#![forbid(unsafe_code)]` on `wire`, `compat`, `core`, `config`,
+  `metrics`, and `log`.
+- `unsafe` is allowed only in `underlay`, `endpoint` (TUN/TAP ioctls and
+  fds), and `priv` (capget), each block with a `SAFETY` comment naming
+  the invariant.
+- No `unsafe` in the codec to chase speed. Decode from byte slices.
+
+### MSRV
+
+- Edition 2024.
+- `rust-version = "1.92"`. Current stable checked 2026-12-29 is 1.101.0.
+- CI builds on 1.92 and on stable.
+- Why 1.92: edition 2024 needs 1.85; 1.92 leaves a bounded window behind
+  stable without pinning the project to a months-old compiler. Raise MSRV
+  only in its own PR, with CI updated in the same change.
+
+### Subtract before adding
+
+Do not add, until a milestone names them:
+
+- a second config format
+- a plugin ABI beyond the plain protector
+- QUIC
+- a custom wire encoding
+- generated parsers as the source of truth (the spec format is Markdown
+  byte tables plus the JSON manifest)
+- a global buffer pool
+
+Buffer reuse, if added, is local to a path and counted with
+`buffer_pool_*` metrics. Go uses `sync.Pool`. Rust does not need that
+type to meet the metric contract.
+
+## 4. Conformance
+
+### 4.1 Wire-vector harness
+
+The harness lives in `crates/wire` tests. It reads only the submodule:
+
+```text
+third_party/octovpn-protocol/testdata/wire/manifest.json
+third_party/octovpn-protocol/testdata/wire/*.hex
+```
+
+Algorithm:
+
+1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
+2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
+3. Run every vector whose `protocol` label is in the claimed set. At this pin the manifest `protocol` is `v1.0.0-draft.1` and each vector `protocol` is `v1.0.0-draft`. Both labels belong to this pin. Do not skip a vector because the label is not the tag string.
+4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
+5. `expect.reject`: decode MUST fail with the listed `error_code`.
+6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
+
+Pin vectors:
+
+| Name | Expect |
+| --- | --- |
+| `hello-valid` | decode Hello |
+| `helloack-accept` | decode HelloAck, verdict present, not reject |
+| `helloack-reject` | decode HelloAck, reject code 7003 |
+| `ping-valid` | decode Ping |
+| `header-reserved-flag-bit` | decode succeeds, flags 8 |
+| `truncated-frame` | reject `OVPN-W3001` |
+| `unknown-frame-type` | reject `OVPN-W3002` |
+
+The protocol repo checker validates structure. It does not replace this
+harness. CI also runs the pin's own checks when Python and `jsonschema`
+are available:
+
+```bash
+python3 third_party/octovpn-protocol/tools/check_vectors.py
+```
+
+That command runs with the submodule as the working tree only if the
+tool's root path resolves. Prefer invoking it as
+`python3 tools/check_vectors.py` with cwd set to the submodule.
+
+### 4.2 Fuzzing
+
+- `cargo fuzz` target `decode_frame` on `crates/wire`.
+- Seed corpus: every pin `.hex` file, plus length-prefix TCP reads.
+- Property: decode never panics; a successful decode re-encodes to a
+  frame the decoder accepts; truncated input returns `OVPN-W3001`.
+- A crasher is added as a local regression test. The protocol repo asks
+  that new crashers become rejection vectors. octorsvpn does not edit
+  that repo; the crasher is listed in Open protocol questions.
+
+### 4.3 Config, API, metrics, messages
+
+- Config: every `schema/examples/valid-*.json` loads. Every
+  `schema/examples/invalid-*.json` is rejected. Semantic checks in
+  `docs/CONFIG.md` run after schema checks: real address parse, duplicate
+  names once uniqueness scope is decided.
+- API: live responses validate against `schema/api/*.schema.json`.
+  Fixtures under `schema/api/examples/` are the first schema tests.
+- Metrics coverage test: registered series names are a subset of
+  `registry/metrics.json`, and every series required by the functions
+  the build claims is present.
+- Message coverage test: every emitted code exists in
+  `registry/messages.json`. Codes are append-only against the previous
+  software tag.
+
+### 4.4 Compatibility enforcement
+
+In code:
+
+- `build.rs` in `crates/compat` reads
+  `third_party/octovpn-protocol/registry/compatibility.json` and embeds
+  the `current` snapshot.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.1`.
+- The verdict function implements spec §7.3 in order. It does not use
+  software version except for implementation-row and deny-list matches.
+- After accept, the path refuses to send a frame or extension that needs
+  a feature bit outside the agreed set.
+
+In tests:
+
+- Table fixtures: compatible `v1.0.0`/`v1.0.0` accept; wire version
+  mismatch `OVPN-E7003`; missing release `OVPN-E7006` while point C
+  stands; deny-list match `OVPN-E7005` with a synthetic row; listed build
+  whose declared release disagrees with the row `OVPN-E7001`.
+- Lower end adopts accept and reject.
+- Equal-release tie-break, including proposed point B.
+- A verdict that selects an unadvertised feature: lower end refuses with
+  `OVPN-E7007`.
+
+### 4.5 Interop against Go octovpn
+
+`docs/TESTING.md` at the pin defines the matrix. Each cell runs on IPv4
+and IPv6, and in both directions: Go initiator to Rust responder, and
+Rust initiator to Go responder.
+
+| Case | Earliest Rust milestone |
+| --- | --- |
+| Handshake accept, reject, lower end adopts verdict, equal-release tie-break | M8, once a Go build speaks this pin |
+| Data path, one path | M10 |
+| N+1 redundancy and dedup | M13 |
+| MTU probe and floor | M16, M19 |
+| Mid-run MTU change and fragmentation | M20, and only if the agreed protocol includes Fragment |
+| TCP fallback | M17 |
+| API summary and drill-downs | O2 |
+| Conformance vectors | M4, family-independent codec, then v4 and v6 peers |
+
+Until a Go build pins the same protocol tag, interop tests are written
+and skipped with a recorded reason. They are not replaced by Rust-to-Rust
+tests. Rust-to-Rust is necessary and not sufficient.
+
+### 4.6 Dual-stack and metrics rules
+
+From `docs/TESTING.md`:
+
+- A test that touches the network, addresses, MTU, or ICMP runs as
+  subtests named `ipv4` and `ipv6`. A missing family fails the run.
+- Pure codec, dedup, and scheduler ranking are family-independent and
+  listed as such.
+- Process tests query the JSON API and assert series by name.
+- A coverage check records which family subtests ran.
+- Netns tests use two namespaces, veth pairs, and `tc netem`. They skip
+  when unprivileged. Whether they are mandatory in public CI is open in
+  `docs/TESTING.md`.
+
+## 5. Milestones
+
+Each milestone is one PR that builds and passes CI on its own. Feature
+PRs target `dev`. Acceptance includes IPv4 and IPv6 where the milestone
+touches the network. While the software major version is 0, `Y` is the
+main-track milestone number and `Z` is the iteration. Tags `v0.Y.Z` are
+created from `dev`. X and O work ships as a `Z` bump on the current `Y`.
+Main track ends at M22. Software `v1.0.0` follows M22. QUIC is after
+that. `main` receives releases.
+
+M0 pins the protocol submodule. The Go plan pins it in M4. Rust pins it
+in M0 so every later crate reads one tree, and so the vector harness
+skeleton has a corpus before the codec exists. The codec itself stays in
+M4, matching Go.
+
+| ID | Milestone | Depends on | Version |
+| --- | --- | --- | --- |
+| M0 | Skeleton: workspace, LICENSE, CI, metrics registry, protocol pin, vector-harness skeleton | none | v0.0.x |
+| M1 | Catalog, logging, version, CLI and daemon skeleton | M0 | v0.1.x |
+| M2 | Config schema, validation, `octorsvpncfg` | M1 | v0.2.x |
+| M3 | Linux privilege preflight | M2, M1 | v0.3.x |
+| M4 | Wire codec from the pinned spec, vectors, fuzz | M0, M1 | v0.4.x |
+| M5 | Test kit: fake clock, memory path, impairment, metrics asserter | M1, M4 | v0.5.x |
+| M6 | Loop, sink, generator endpoints and `octorsvpn-peer` | M0, M2 | v0.6.x |
+| M7 | UDP underlay and single path | M4, M5 | v0.7.x |
+| M8 | Version handshake | M7, M1 | v0.8.x |
+| M9 | Ping, RTT, loss, path events, in-flight limiter | M7 | v0.9.x |
+| M10 | Loopback end to end | M2, M6, M8, M9 | v0.10.x |
+| M11 | Dedup window | M4 | v0.11.x |
+| M12 | Scheduler N / N+1 / N+m | M9 | v0.12.x |
+| M13 | Multi-path in process | M10, M11, M12 | v0.13.x |
+| M14 | Loss adaptation | M13 | v0.14.x |
+| M15 | Remote netns harness | M10 | v0.15.x |
+| M16 | Per-path MTU discovery | M9 | v0.16.x |
+| M17 | TCP underlay and fallback | M7, M15 | v0.17.x |
+| M18 | Site and route table | M13 | v0.18.x |
+| M19 | Site MTU and interface MTU | M13, M16 | v0.19.x |
+| M20 | Fragmentation and reassembly | M4, M11, M19 | v0.20.x |
+| M21 | TUN endpoint | M3, M15, M18, M19 | v0.21.x |
+| M22 | TAP and proxy | M21 | v0.22.x |
+| P1 | QUIC underlay | M17 | after v1.0.0 |
+| X1 | Plain protector at the underlay boundary | M7 | v0.7.x or later |
+| X2 | Auth plug-in | X1 | blocked on protocol auth tag |
+| X3 | Crypto plug-in | X2 | blocked on protocol crypto tag |
+| X4 | WireGuard under or over paths | X1, M15, M16 | v0.16.x or later |
+| O1 | Metrics snapshot export | M0 | v0.1.x or later |
+| O2 | HTTP metrics API | O1, M2, M3, M9 | v0.9.x or later |
+| O3 | Web UI | O2, O5 | v0.9.x or later |
+| O4 | API listener on the tunnel IP | O2, M21 | v0.21.x or later |
+| O5 | Metrics history | O2 | v0.9.x or later |
+
+Common verification for every milestone, once M0 exists:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Each milestone also updates `CHANGES.md` Unreleased and any docs the
+change affects.
+
+### M0 Skeleton, CI, metrics registry, protocol pin
+
+Scope:
+
+- Cargo workspace, edition 2024, `rust-version = 1.92`, GPL-2.0-only
+  `LICENSE` (full GPLv2 text, SPDX `GPL-2.0-only`).
+- CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
+- `crates/metrics` registry with JSON snapshot.
+- Submodule `third_party/octovpn-protocol` pinned to tag
+  `v1.0.0-draft.1`, commit `8bb528729319a9b7932b83d0314afd6ff455e737`.
+- Vector-harness skeleton: load `manifest.json`, resolve each vector's
+  bytes, check the pin tag, and fail if a required vector name is
+  missing. Do not decode yet.
+- Root `CHANGES.md` already exists from the plan PR. M0 adds the
+  skeleton notes to Unreleased.
+
+Exit:
+
+- Workspace builds.
+- Pin check fails if the submodule is absent or not at the tag.
+- Snapshot JSON contains `octovpn_build_info`,
+  `octovpn_start_time_seconds`, `octovpn_metrics_series`.
+
+```bash
+git submodule update --init
+git -C third_party/octovpn-protocol describe --tags --exact-match
+cargo test -p octorsvpn-metrics
+cargo test -p octorsvpn-wire --test vector_manifest
+```
+
+### M1 Catalog, logging, version, CLI and daemon skeleton
+
+Scope:
+
+- Load `registry/messages.json` from the pin. Immutability test against
+  the previous software tag once one exists.
+- Logging per `docs/LOGGING.md`: eight syslog levels, required fields,
+  stack at ERR and above, panic recovered at task boundaries and logged
+  at CRIT.
+- Version string from `git describe --tags --dirty`, fallback
+  `v0.0.1-dev` if the first tag follows the Go numbering. Hello sends
+  this string.
+- CLI: `run`, `check-config`, `check-privileges` stub, `version`,
+  `help`. systemd notify can land here or in a follow-up Z if the
+  skeleton would otherwise grow past one PR.
+- Divergence from Go: one `octorsvpn` binary with subcommands, plus
+  `octorsvpncfg` and `octorsvpn-peer` as separate binaries. Go also
+  splits `octovpn-api` into its own process. The protocol allows the
+  daemon to serve the API. O2 serves the API from the daemon process
+  unless a later measurement shows the split is required. The JSON
+  contract does not change.
+
+Exit: `octorsvpn version` prints the embedded string. A log record
+contains level, code, msg, subsystem, and version.
+
+```bash
+cargo test -p octorsvpn-log
+cargo run -p octorsvpn -- version
+```
+
+Metrics: `log_messages_total{level,code}`, `octovpn_build_info`.
+
+### M2 Config
+
+Scope: section 6. Embed the pinned schema. `octorsvpncfg init`,
+`validate`, `fmt`, `cert`. Pretty-printed JSON, 2-space indent, trailing
+newline.
+
+Exit: every valid pin example loads; every invalid pin example fails;
+`fmt` is idempotent; IPv4 and IPv6 fixtures both run.
+
+```bash
+cargo test -p octorsvpn-config
+cargo run -p octorsvpncfg -- validate third_party/octovpn-protocol/schema/examples/valid-minimal.json
+```
+
+### M3 Privilege preflight
+
+Scope: required caps from config, effective caps, non-zero exit with the
+`setcap` fix, metrics `preflight_ok`, `preflight_required_caps{cap}`,
+`preflight_effective_caps{cap}`, `preflight_missing_caps`. Loop, sink,
+and generator need no caps. TUN/TAP need `CAP_NET_ADMIN` unless
+`precreated`. A listener below port 1024 needs `CAP_NET_BIND_SERVICE`.
+
+Divergence from Go: read capabilities with the `caps` crate or a small
+`capget` wrapper, not `golang.org/x/sys/unix`. Same preflight contract.
+
+```bash
+cargo test -p octorsvpn-priv
+```
+
+Unprivileged integration stays out of the default CI job if the runner
+cannot use `setcap`. Record the skip.
+
+### M4 Wire codec, vectors, fuzz
+
+Scope: `crates/wire` encode/decode from the pinned spec for types the
+codec can already write: Data, Ping, Pong, Close, MTUProbe, MTUProbeAck,
+Hello, HelloAck, and TLV skip rules. Fragment, LoopProbe, and LoopReply
+decode only as far as the pin defines them; do not invent OQ-1. Run
+every pin vector. Fuzz `decode_frame`.
+
+Exit: harness passes all seven pin vectors. Round trip for each decoded
+type. Reserved flag bits ignored.
+
+```bash
+cargo test -p octorsvpn-wire
+cargo fuzz run decode_frame -- -max_total_time=30
+```
+
+Metrics: `octovpn_wire_decode_errors_total{reason}`.
+
+### M5 Test kit
+
+Scope: fake clock, in-memory path pair with optional per-direction MTU
+limit, impairment shim (loss, delay, reorder, duplicate, seed), metrics
+asserter, family coverage helper.
+
+Divergence from Go: the fake clock is a trait injected into `core`, not a
+package-level clock. Same test rule: no sleeps in unit tests.
+
+```bash
+cargo test -p octorsvpn-core --test testkit
+```
+
+### M6 Loop, sink, generator
+
+Scope: endpoint trait; loop, sink, generator in the daemon and in
+`octorsvpn-peer`. Generator parameters that the schema does not yet name
+stay out of the config file. Local test defaults are documented and are
+not written back into the shared schema.
+
+```bash
+cargo test -p octorsvpn-endpoint
+```
+
+Metrics: `endpoint_*`, `sink_discarded_total`, `loop_bounced_total`,
+`gen_*`. Inner IPv4 and IPv6 packets both run.
+
+### M7 UDP underlay and single path
+
+Scope: UDP sockets on IPv4 and IPv6, DF bit, link MTU, message-too-big
+returned as an error, one frame per datagram, plain protector that copies
+bytes and checks length and version.
+
+```bash
+cargo test -p octorsvpn-underlay
+cargo test -p octorsvpn-core --test path_udp
+```
+
+Metrics: `path_tx_frames_total`, `path_rx_frames_total`,
+`underlay_msg_too_big_total`, `path_link_mtu_bytes`.
+
+### M8 Version handshake
+
+Scope: Hello and HelloAck first on each path. Embed the pin table.
+Implement spec §7, including proposed points A, B, and C as written in
+the pin. Data before Hello is dropped and counted (`OVPN-W3003`).
+
+```bash
+cargo test -p octorsvpn-compat
+cargo test -p octorsvpn-core --test handshake
+```
+
+Metrics: `hello_sent_total`, `hello_received_total`,
+`hello_accepted_total`, `hello_rejected_total{reason}`,
+`hello_timeouts_total`, `path_peer_info{path,version,wire}`,
+`path_data_before_hello_total`.
+
+### M9 Ping, stats, limiter
+
+Scope: Ping/Pong on the fake clock, RTT and loss, path events, in-flight
+cap. Loss comes from missed Pongs, not from Packet ID gaps.
+
+```bash
+cargo test -p octorsvpn-core --test liveness
+```
+
+Metrics: `path_rtt_seconds`, `path_loss_ratio`, `path_state`,
+`path_pings_sent_total`, `path_pings_lost_total`, `path_inflight`,
+`path_limiter_rejects_total`.
+
+### M10 Loopback end to end
+
+Scope: one endpoint, one path, config loaded. Two processes on loopback,
+or daemon plus `octorsvpn-peer`. Generator reports loss and RTT.
+
+```bash
+cargo test -p octorsvpn --test loopback -- --ignored
+```
+
+Run on `127.0.0.1` and `::1`, with IPv4 and IPv6 inner packets.
+
+Metrics: `site_packets_routed_total`, `site_drops_total{reason}`.
+
+### M11 Dedup window
+
+Scope: 4096-ID window, 64-bit Packet ID, Session reset. Scope follows
+the pin: per origin Session, pending OQ-22.
+
+```bash
+cargo test -p octorsvpn-core --test dedup
+```
+
+Family-independent. Metrics: `dedup_accepted_total`,
+`dedup_duplicates_total`, `dedup_too_old_total`,
+`dedup_session_resets_total`.
+
+### M12 Scheduler
+
+Scope: rank usable paths by RTT, pick `m+1` paths, stable ties. Config
+`n` means `m = 0`, `n+1` means `m = 1`, `n+m` means `m >= 2`.
+
+```bash
+cargo test -p octorsvpn-core --test sched
+```
+
+Metrics: `sched_redundancy_level`, `sched_path_rank{path}`,
+`sched_copies_sent_total{path}`, `sched_shortfall_total`.
+
+### M13 Multi-path in process
+
+Scope: send copies on the chosen paths, dedup on receive, count wasted
+copies. Mixed IPv4 and IPv6 paths on one site.
+
+```bash
+cargo test -p octorsvpn-core --test multipath
+```
+
+Metrics: `sched_wasted_copies_total`, `sched_failovers_total{site}`.
+
+### M14 Loss adaptation
+
+Scope: demote a lossy path and raise `m`, with a hold time. Thresholds
+are TODO in `docs/CONFIG.md`. Do not ship numeric thresholds until that
+TODO is closed or Sean sets local values and the plan records them.
+Until then M14 can land the state machine with thresholds injected by
+the test, and the daemon keeps `adaptive` ineffective.
+
+```bash
+cargo test -p octorsvpn-core --test adapt
+```
+
+Metrics: `sched_redundancy_changes_total{direction}`,
+`path_demotions_total`.
+
+### M15 Netns harness
+
+Scope: two namespaces, dual-stack veth, v4-only and v6-only variants,
+netem delay and loss. Skip when unprivileged.
+
+```bash
+sudo cargo test -p octorsvpn --test netns -- --ignored
+```
+
+### M16 Per-path MTU discovery
+
+Scope: MTUProbe search per direction, cap by `mtu.max`, re-probe.
+Blocked in part by OQ-28 (datagram size unit) and by the missing
+MTUProbe vector. Implement the pin procedure with the size unit recorded
+as provisional, and change it in the re-pin that closes OQ-28. TCP paths
+do not run the UDP search (spec §8.4).
+
+```bash
+cargo test -p octorsvpn-core --test mtu
+```
+
+Metrics: `path_tx_mtu_bytes`, `path_rx_mtu_bytes`,
+`path_tx_payload_mtu_bytes`, `path_rx_payload_mtu_bytes`,
+`path_mtu_probes_sent_total`, `path_mtu_probes_acked_total`.
+
+### M17 TCP underlay and fallback
+
+Scope: 2-byte big-endian length prefix counting only the frame bytes
+(spec §2.5; OQ-15 asks to confirm). Fallback from UDP to TCP when config
+says so. Path MTU `min(configured max, link MTU)`.
+
+```bash
+cargo test -p octorsvpn-underlay --test tcp
+```
+
+Metrics: `path_underlay_info{path,kind}`, `path_fallbacks_total`.
+
+### M18 Site and route table
+
+Scope: longest-prefix match for IPv4 and IPv6 site prefixes. Several
+sites, each with its own path set.
+
+```bash
+cargo test -p octorsvpn-core --test route
+```
+
+Metrics: `route_entries`, `route_no_route_total{family}`.
+
+### M19 Site MTU and interface MTU
+
+Scope: site MTU is the smallest send payload MTU among usable paths.
+Floor 1280 when the endpoint carries IPv6, 576 for IPv4 only. A path
+below the floor is unusable and counted. Interface MTU changes use
+`mtu.change_min_interval` and `mtu.increase_hold`.
+
+```bash
+cargo test -p octorsvpn-core --test site_mtu
+```
+
+Metrics: `site_mtu_bytes`, `site_mtu_floor_bytes`,
+`path_below_mtu_floor{path}`, `site_paths_below_floor_total`.
+
+### M20 Fragmentation and reassembly
+
+Scope: last-resort fragment when an inner packet exceeds the path send
+payload MTU. Reassemble per copy, then dedup.
+
+This pin lists Fragment as a later MINOR (`v1.1.0` draft) and leaves
+OQ-1, OQ-17, and OQ-18 open. M20 does not send Type 11 on a path whose
+agreed protocol release is `1.0.0`. The milestone can land codec and
+reassembly tests behind the `fragmentation` feature bit, off by default.
+It becomes a wire feature only after a protocol tag includes it and
+closes OQ-1.
+
+```bash
+cargo test -p octorsvpn-core --test frag
+```
+
+### M21 TUN
+
+Scope: Linux TUN, MTU from site MTU, ICMP Packet Too Big for packets
+above the TUN MTU, preflight, pre-created TUN degraded mode
+(`OVPN-W9002`, `tun_mtu_change_failed_total`).
+
+```bash
+sudo cargo test -p octorsvpn --test tun -- --ignored
+```
+
+Metrics: `tun_read_errors_total`, `tun_write_errors_total`,
+`tun_icmp_too_big_sent_total{endpoint,family}`,
+`tun_mtu_change_failed_total`.
+
+### M22 TAP and proxy
+
+Scope: TAP endpoint. Proxy listen address is in the schema; proxy
+protocol and remaining keys are TODO in `docs/CONFIG.md`. Do not invent
+the proxy protocol. TAP can land first; proxy waits on that TODO.
+
+### P1 QUIC
+
+Post-1.0. Spec §2.5: one frame per datagram when specified. Mapping
+details are OQ-16. Not started in v0.x.
+
+### X1 to X4
+
+- X1: plain protector at the underlay boundary. Inner layers never seal
+  or open. Depends on M7. Can land with M7 if the path would otherwise
+  grow a second send path later.
+- X2 and X3: blocked on protocol tags that define auth and crypto
+  (OQ-9, OQ-10). Config `protect.auth` and `protect.crypto` stay
+  disabled.
+- X4: WireGuard under or over the paths. Deployment, not a new wire
+  type. MTU probe sees the underlay overhead when WireGuard is
+  underneath (spec §12.2).
+
+### O1 to O5
+
+- O1: snapshot export. In-process is enough for the daemon to serve O2.
+- O2: JSON API paths in `docs/API.md`. Those paths other than
+  `/api/v1/metrics` are still marked for confirmation in that document.
+  Implement the pin paths. Empty allowlist means loopback only
+  (`127.0.0.0/8` and `::1`). Denied client: HTTP 403, `OVPN-E8001`.
+- O3: web UI reading the same JSON. Not required for wire interop.
+- O4: listener on the tunnel IP after TUN exists.
+- O5: history window or memory cap, not both (`OVPN-E2003`).
+
+API responses validate against the pin schemas. Tests run listeners on
+IPv4 and IPv6.
+
+## 6. Config
+
+- One file format: JSON matching `schema/config.schema.json` at the pin.
+- Wherever a tool writes config, the output is pretty-printed with a
+  2-space indent and a trailing newline. `octorsvpncfg fmt` is
+  idempotent.
+- Unknown fields are rejected (`OVPN-E2002`).
+- Defaults match `docs/CONFIG.md`. Omitted `api.listeners` follows the
+  pin default: one HTTP listener on `127.0.0.1:9100`. Whether
+  `[::1]:9100` is also a default is open in that document.
+- IPv6 listen and remote addresses MUST be bracketed. Unbracketed
+  `::1:9100` is rejected.
+- `octorsvpn check-config` and `octorsvpncfg validate` share the config
+  crate. The daemon does not have a second parser.
+- Do not add keys that the schema rejects. Generator parameters, proxy
+  keys, and Node ID in the config file wait for the schema.
+
+## 7. Versioning and release
+
+Software version, protocol release, and wire version are independent.
+
+- Software tags are annotated `vMAJOR.MINOR.PATCH`. Lightweight tags are
+  not releases.
+- While major is 0, minor is the main-track milestone and patch is the
+  iteration. This matches the Go plan numbering so `v0.10.x` means M10
+  on both sides.
+- First tag: `v0.0.1` after M0, matching the Go plan start. Until a tag
+  exists, the binary reports `v0.0.1-dev`.
+- Every tag updates the docs the release changes, and moves `CHANGES.md`
+  Unreleased into a section named for the tag, with a new Unreleased
+  section at the top.
+- No GitHub Releases unless requested.
+- Hello software version is the software tag string. Pre-release
+  suffixes may be included (spec §5.12, OQ-29). Compatibility compares
+  protocol release, not software version, except for table rows.
+- Protocol pin changes are their own PR. The PR updates the submodule
+  gitlink, the embedded table, `CHANGES.md`, and any code the new tag
+  requires.
+
+Branch model, decided by Sean:
+
+- Feature PRs target `dev`. `dev` was created from `main` at `0b6be70`.
+- Versions `v0.Y.Z` are annotated tags on `dev`, one series per
+  milestone, the same numbering as Go octovpn.
+- `main` receives releases. The default branch remains `main`.
+- This plan PR targets `dev`.
+
+## 8. Risks, re-pin, and open questions
+
+### Risks
+
+- Draft pin. `v1.0.0-draft.1` has no stability guarantee. Expect
+  `v1.0.0-draft.2` and later before `v1.0.0`. Handshake, MTU, and
+  fragment code must stay easy to change.
+- Proposed compatibility points A, B, and C can reverse. Keep them in
+  `crates/compat`.
+- Vector protocol labels are `v1.0.0-draft` while the tag is
+  `v1.0.0-draft.1`. A harness that requires the tag string will skip the
+  corpus. Section 4.1 accepts both labels for this pin.
+- Fragmentation is in the Go software milestone M20 and in the protocol
+  as a later MINOR. Sending Type 11 on protocol `1.0.0` would not
+  conform to this pin.
+- API path `state` enum does not list every spec §8.1 state.
+- Go interop cannot run until a Go build speaks this pin.
+- Timer defaults are unconfirmed (OQ-32).
+- Public CI may be unable to run netns or `setcap` tests.
+
+### Re-pin procedure
+
+A new protocol tag (`v1.0.0-draft.2` or later, or `v1.0.0`) is consumed
+only by moving the submodule. octorsvpn does not cherry-pick protocol
+files.
+
+1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
+   the commit.
+2. Diff the previous pin against the new tag: spec, registries,
+   compatibility table, schemas, examples, vectors, CONFIG, API, LOGGING,
+   TESTING, VERSIONING, COMPATIBILITY.
+3. Classify the diff:
+   - Editorial only: update the gitlink and `CHANGES.md`.
+   - Vector or reject-rule change: update the harness expectations by
+     re-running it. Do not hand-edit expected JSON.
+   - Handshake or table change: update `crates/compat` and handshake
+     tests in the same PR.
+   - Schema or default change: update `crates/config` and re-run every
+     pin example.
+   - New frame type or feature bit: do not send it until the agreed
+     protocol release includes it.
+4. Hello still declares the `MAJOR.MINOR.PATCH` of the new tag. A
+   `-draft.N` pin continues to declare `1.0.0` until the protocol
+   release triple changes.
+5. Record the old tag, the new tag, and the new commit in `CHANGES.md`
+   and in this plan's pin table.
+6. Run the section 4 commands. The re-pin PR is not done until the
+   vector harness, config examples, and compatibility tests pass against
+   the new tree.
+7. If the new tag closes an open question, delete the local provisional
+   behavior and follow the closed text.
+
+Do not pin a moving branch in a release build. Do not edit files under
+`third_party/octovpn-protocol`.
+
+### TODOs that affect the Rust side
+
+The pin marks items TODO or Open. Implementations MUST NOT treat them as
+settled. This table lists the ones that change Rust code, tests, or
+milestones. Items that only affect a later protocol MINOR are marked
+blocked.
+
+| ID | Where | Rust effect | Milestone |
+| --- | --- | --- | --- |
+| OQ-1 | spec §5.11, §6.2 | Fragment header length and encoding unknown. No Fragment vector. Do not send Type 11 | M20 blocked |
+| OQ-2 | spec §5.12, §5.13 | Hello layouts are proposals. Pin vectors lock the current bytes. A layout change is a re-pin | M4, M8 |
+| OQ-3 | spec §5.12; CONFIG | Node ID format and whether config carries it. Generate a random 16-byte id at start until decided; do not add a config key | M8 |
+| OQ-4 | spec §2.3 | Control-frame Packet ID and Timestamp. Vectors use Packet ID 0. Follow the vectors | M4 |
+| OQ-5 | spec §5.12 | Length bounds are proposals. Enforce the pin bounds | M4 |
+| OQ-6 | spec §7.3 | Deny-list match rule. Pin says exact string equality. No local extra deny list until decided | M8 |
+| OQ-7 | VERSIONING | MTU probe has no feature bit. Treat probe as mandatory for this pin | M16 |
+| OQ-8 | feature-bits registry | Optional bit numbers unconfirmed. Advertise 0 until a later tag assigns bits this build implements | M8 |
+| OQ-9 | spec §3.3, §6.3 | Auth/ext scheme numbers TODO. Send 0; drop nonzero | M4, X3 |
+| OQ-10 | spec §5.7, §5.8 | Type 7 and 8 payloads TODO. Do not send them | X2, later |
+| OQ-11 | spec §2.4 | Session 0 unspecified. Sender never emits 0. Receiver drops and counts until decided | M8, M11 |
+| OQ-12 | spec §2.7 | Nonzero reserved payload bytes. Pin says receiver MAY ignore and SHOULD count. Do that, and count | M4 |
+| OQ-13 | spec §3.1 | Reserved header flags. Pin and vector say ignore. Follow the vector | M4 |
+| OQ-14 | spec §5.6, §5.13; LOGGING | `u16` catalog encoding. Pin and reject vector use 7003. Follow that | M8 |
+| OQ-15 | spec §2.5 | TCP length counts frame bytes only. Implement that; confirm on re-pin | M17 |
+| OQ-16 | spec §2.5 | QUIC mapping. No Rust work in v0.x | P1 |
+| OQ-17 | spec §8.5 | Overlap policy. Do not ship reassembly as a wire feature until closed | M20 |
+| OQ-18 | spec §8.5 | Minimum fragment size. Same block as OQ-17 | M20 |
+| OQ-19 | spec §3.2, §5.12 | Header Version versus Hello wire version disagree. Reject path unspecified. Drop the path and log both values; do not invent a new code | M8 |
+| OQ-20 | spec §5.4 | LoopProbe not in `v1.0`. Local loop endpoint is unrelated. Do not send Type 4 or 5 | M6, later |
+| OQ-21 | spec §3; CONFIG | Path ID versus path name. Use a local `u16` assigned at start, log the mapping, do not put Path ID in config | M7 |
+| OQ-22 | spec §8.6 | Dedup scope. Follow pin text: per origin Session across paths | M11, M13 |
+| OQ-23 | spec §9 | Error-code numbers are proposals. Use the pin numbers | M1, M8 |
+| OQ-25 | spec §6.1 | TLV Length excludes padding in this pin. Implement that | M4 |
+| OQ-26 | spec §3.1 | Bit 0 versus header length. If they disagree, reject as malformed `OVPN-W3001` until decided | M4 |
+| OQ-27 | spec §3.1 | Redundant-copy bit rules open. Set bit 2 on extra copies; receiver does not require it for dedup. Dedup uses Session and Packet ID | M13 |
+| OQ-28 | spec §5.9 | MTUProbe size unit and receive-direction procedure. Provisional; no vector in this pin | M16 |
+| OQ-29 | spec §5.12 | Send the full software version string, including `-dev` | M1, M8 |
+| OQ-30 | spec §7.3 | Split among E7001, E7003, E7006. Follow spec §7.3 order | M8 |
+| OQ-31 | spec §3.1 | Count ignored reserved flag bits. Count them | M4 |
+| OQ-32 | spec §8 | Timer defaults unconfirmed. Use the pin defaults; fake-clock tests name the values | M8, M9, M16 |
+| OQ-33 | spec §7.2 | Tie-break order unconfirmed. Implement the pin order | M8 |
+| OQ-34 | VERSIONING | Unlisted build judged by protocol release. Implement that | M8 |
+| OQ-35 | spec §7.2 | Proposed point A: higher means higher protocol release. Implement as written | M8 |
+| OQ-36 | spec §7.2 | Proposed point B: on a tie, a reject from either side stands. Implement as written | M8 |
+| OQ-37 | spec §7.3 | Proposed point C: unknown release is rejected. Implement as written | M8 |
+| CONFIG | CONFIG open list | Node ID in config, site id assignment, scheduler scope, adaptive thresholds, listen versus connect-only, proxy keys, generator keys, auth/crypto names, default API listeners, cert reload signal | M2, M14, M22, O2 |
+| API | API open list | Paths other than `/api/v1/metrics`, site key, history query, latency/loss aggregation, histograms, pagination | O2, O5 |
+| LOGGING | LOGGING open list | Subsystem name set, `u16` mapping, `log_messages_total` labels, journal NOTICE versus INFO | M1 |
+| TESTING | TESTING open list | Family-helper interface, netns in public CI, interop software-version rows, histogram assertions | M5, M15, interop |
+
+OQ-24 is closed: spec format is Markdown byte tables plus the JSON
+manifest and hex vectors.
+
+### Open protocol questions
+
+Send these upstream. octorsvpn does not answer them in the submodule.
+Text below is the pin's open question, with the spec or doc section.
+
+Wire spec section 13, tag `v1.0.0-draft.1`:
+
+- OQ-1 (spec §5.11, §6.2): Fragment extension encoding: raw 8-byte block after the 32-byte header (Header length at least 40), or TLV type 1 with a 4-byte TLV header plus 8-byte value (Header length at least 44)? The design plan states both.
+- OQ-2 (spec §5.12, §5.13): Confirm the Hello and HelloAck payload layouts. They carry protocol release, implementation id, software version, feature bits, and the HelloAck verdict.
+- OQ-3 (spec §5.12): Node ID format, assignment, and whether it is stable across restarts.
+- OQ-4 (spec §2.3): Packet ID and Timestamp values on control frames.
+- OQ-5 (spec §5.12): Maximum implementation-id, software-version, and reject-reason lengths, and UTF-8 versus ASCII. This Draft proposes `I <= 32`, `S <= 64`, `R <= 128`.
+- OQ-6 (spec §7.3): Confirm exact-string deny-list matching and whether a local deny list MAY add entries beyond the table snapshot.
+- OQ-7 (VERSIONING, spec §8.4): MTU probe is mandatory in the draft `v1.0` contents and therefore has no feature bit. Confirm that choice.
+- OQ-8 (`registry/feature-bits.json`): Confirm the proposed optional feature-bit numbers.
+- OQ-9 (spec §3.3, §6.3): Auth/crypto scheme numbers for the Auth / ext field, and the extension layout of scheme data.
+- OQ-10 (spec §5.7, §5.8): Payload layouts for type 7 Auth handshake and type 8 RouteAdv.
+- OQ-11 (spec §2.4): Receiver behavior when Session is 0.
+- OQ-12 (spec §2.7): Receiver behavior on nonzero reserved payload bytes (Ping, Close, MTUProbe, Fragment). Header reserved Flag bits are specified: ignore.
+- OQ-13 (spec §3.1): Should a nonzero reserved header Flag bit be ignored (current spec) or rejected? The reserved-bit vector expects a successful decode with the bits ignored.
+- OQ-14 (spec §5.6, §5.13): Catalog code encoding in the HelloAck and Close `u16` fields. This Draft uses the four-digit number.
+- OQ-15 (spec §2.5): Confirm that the TCP length prefix counts only the frame bytes.
+- OQ-16 (spec §2.5): QUIC is post-1.0. Mapping details beyond "one frame per datagram" remain open until that work starts.
+- OQ-17 (spec §8.5): Overlapping fragment policy: reject the copy, accept identical overlap, or accept if bytes match.
+- OQ-18 (spec §8.5): Minimum fragment size.
+- OQ-19 (spec §3.2, §5.12): If the common-header Version and the Hello payload Wire version disagree, which reject path applies?
+- OQ-20 (spec §5.4, §5.5): LoopProbe/LoopReply: later MINOR (this Draft) or part of `v1.0`?
+- OQ-21 (spec §3): Path ID assignment, uniqueness, and whether both peers use the same Path ID for one path.
+- OQ-22 (spec §8.6): Dedup window scope: per origin Session across all paths, or per path.
+- OQ-23 (spec §9): Error-code numbers remain proposals until the catalog is frozen.
+- OQ-25 (spec §6.1): TLV Length: unpadded value length (this Draft) or length including padding?
+- OQ-26 (spec §3.1): Receiver behavior when Flags bit 0 disagrees with Header length.
+- OQ-27 (spec §3.1): Sender and receiver rules for Flags bit 2 (redundant copy).
+- OQ-28 (spec §5.9): MTUProbe "probed datagram size" unit, and the Direction 1 (receive) probe procedure.
+- OQ-29 (spec §5.12): Software version string: whether pre-release and build metadata are sent in full (this Draft: MAY send the full string).
+- OQ-30 (spec §7.3): Confirm the split among `OVPN-E7001`, `OVPN-E7003`, and `OVPN-E7006`.
+- OQ-31 (spec §3.1): Whether a receiver of reserved Flag bits that are nonzero SHOULD count them.
+- OQ-32 (spec §8): Timer defaults are starting values. Confirm them before `v1.0.0` is tagged.
+- OQ-33 (spec §7.2): Confirm the decision-maker tie-break: equal protocol release, then larger Hello nonce, then larger Node ID, then both compute from the table.
+- OQ-34 (VERSIONING): Confirm that an unlisted implementation build is judged by protocol release alone, and that a listed build MUST declare the protocol release in its table row.
+- OQ-35 (spec §7.2): Proposed, pending Sean's confirmation: "higher version" means the higher protocol release.
+- OQ-36 (spec §7.2): Proposed, pending Sean's confirmation: when both ends implement the same protocol release, a reject from either side stands.
+- OQ-37 (spec §7.3): Proposed, pending Sean's confirmation: an unknown peer protocol release missing from the deciding end's table is rejected.
+
+`docs/CONFIG.md` open questions:
+
+- Node ID format and whether it appears in the config file.
+- Path ID assignment versus path `name`.
+- Whether scheduler redundancy is global, per-site, or both.
+- Adaptive loss thresholds and hold times.
+- Underlay listen versus connect-only.
+- Proxy endpoint protocol and keys.
+- Generator traffic parameters.
+- Auth and crypto scheme names and key material.
+- Exact default for `api.listeners` when the key is omitted: this Draft uses HTTP on `127.0.0.1:9100`. Confirm, and confirm whether `[::1]:9100` is also a default listener.
+- Certificate reload signal on non-Unix platforms.
+
+`docs/API.md` open questions:
+
+- Confirm paths other than `/api/v1/metrics`.
+- Site drill-down keyed by `name` or numeric `id`.
+- History query parameter names and whether one request MAY return several series.
+- Aggregation of home-page latency and loss.
+- Histogram encoding and whether any current metric is a histogram.
+- Pagination: none is defined; snapshots are assumed to fit in one response.
+
+`docs/LOGGING.md` open questions:
+
+- Closed set of subsystem names.
+- `u16` encoding of catalog codes on the wire.
+- One `log_messages_total` series versus two label sets.
+- Journal priority mapping for `NOTICE` versus `INFO` if a platform collapses those levels.
+
+`docs/TESTING.md` open questions:
+
+- Exact family-coverage helper interface in each implementation.
+- Whether netns tests are mandatory in public CI for both repositories.
+- Interop matrix software-version rows.
+- Histogram assertions: no histogram metric is registered yet.
+
+Additional pin observation, not numbered in the spec: vector `protocol`
+labels remain `v1.0.0-draft` while the tag and manifest `protocol` are
+`v1.0.0-draft.1`. The conformance rule "protocol less than or equal to
+the claimed release" needs an ordering for those labels.
+
+### Open questions for Sean
+
+- Confirm proposed compatibility points A, B, and C before M8 is treated
+  as stable. Until then M8 follows the pin text.
