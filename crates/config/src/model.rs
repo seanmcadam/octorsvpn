@@ -28,7 +28,7 @@ pub struct Site {
     pub prefixes: Vec<IpPrefix>,
     pub paths: Vec<PathConfig>,
     pub endpoints: Vec<Endpoint>,
-    /// Per-site override. Scope versus the global scheduler is open.
+    /// Per-site scheduler. When present, replaces the global block as a whole.
     pub scheduler: Option<Scheduler>,
 }
 
@@ -187,15 +187,26 @@ pub struct ApiTls {
     pub self_signed_hosts: Vec<String>,
 }
 
-/// History depth: time window or memory cap.
+/// History depth: exactly one of a time window or a memory cap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApiHistory {
     pub interval: Duration,
-    pub window: Duration,
-    pub max_bytes: u64,
+    /// Time-based depth. `Some` when `max_bytes` is `None`. Default `1h`.
+    pub window: Option<Duration>,
+    /// Memory cap. `Some` only when `window` is omitted.
+    pub max_bytes: Option<u64>,
     pub persist: bool,
     pub disk_dir: String,
     pub disk_max_bytes: u64,
+}
+
+/// Fields `SIGHUP` reloads. Every other config change needs a restart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HangupReload {
+    pub log: Log,
+    pub allow: Vec<IpPrefix>,
+    pub tls_cert_file: String,
+    pub tls_key_file: String,
 }
 
 /// Auth and crypto plug-in placeholders.
@@ -270,8 +281,8 @@ impl Default for ApiHistory {
     fn default() -> Self {
         Self {
             interval: Duration::from_secs(1),
-            window: Duration::from_secs(3600),
-            max_bytes: 0,
+            window: Some(Duration::from_secs(3600)),
+            max_bytes: None,
             persist: false,
             disk_dir: "/var/lib/octovpn/metrics".to_string(),
             disk_max_bytes: 268_435_456,
@@ -282,14 +293,39 @@ impl Default for ApiHistory {
 impl Default for Api {
     fn default() -> Self {
         Self {
-            listeners: vec![ApiListener {
-                address: ListenAddr::parse("api.listeners[0].address", "127.0.0.1:9100")
-                    .expect("default API listener"),
-                tls: false,
-            }],
+            listeners: vec![
+                ApiListener {
+                    address: ListenAddr::parse("api.listeners[0].address", "127.0.0.1:9100")
+                        .expect("default IPv4 API listener"),
+                    tls: false,
+                },
+                ApiListener {
+                    address: ListenAddr::parse("api.listeners[1].address", "[::1]:9100")
+                        .expect("default IPv6 API listener"),
+                    tls: false,
+                },
+            ],
             allow: Vec::new(),
             tls: ApiTls::default(),
             history: ApiHistory::default(),
+        }
+    }
+}
+
+impl Config {
+    /// Scheduler that applies to `site`: the per-site block when present,
+    /// otherwise the global block. There is no field-level merge.
+    pub fn scheduler_for_site<'a>(&'a self, site: &'a Site) -> &'a Scheduler {
+        site.scheduler.as_ref().unwrap_or(&self.scheduler)
+    }
+
+    /// Subset of this config that `SIGHUP` reloads.
+    pub fn hangup_reload(&self) -> HangupReload {
+        HangupReload {
+            log: self.log.clone(),
+            allow: self.api.allow.clone(),
+            tls_cert_file: self.api.tls.cert_file.clone(),
+            tls_key_file: self.api.tls.key_file.clone(),
         }
     }
 }

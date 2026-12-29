@@ -178,6 +178,16 @@ impl Logger {
         self.inner.state.lock().expect("log state lock").subsystems = subsystems;
     }
 
+    /// Apply `log.ring_size` on hangup. Drops the oldest records when the
+    /// new size is smaller than the current ring.
+    pub fn set_ring_size(&self, ring_size: usize) {
+        let mut state = self.inner.state.lock().expect("log state lock");
+        state.ring_size = ring_size.max(1);
+        while state.ring.len() > state.ring_size {
+            state.ring.pop_front();
+        }
+    }
+
     /// Recent records, oldest first.
     pub fn ring(&self) -> Vec<Record> {
         self.inner

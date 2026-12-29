@@ -91,7 +91,6 @@ fn dns_names(hosts: &[String]) -> Vec<String> {
 fn write_key(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);

@@ -10,9 +10,9 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.3` |
-| Commit | `279b30cac3677f851d6c2b69b4296db2bd688f91` |
-| Previous pin | `v1.0.0-draft.2` at `7caf80aab26a87f0065397616cad6ebbd9621b39` |
+| Pin | annotated tag `v1.0.0-draft.4` |
+| Commit | `3de88fed65be3946f6402a003af3ed556f84de8d` |
+| Previous pin | `v1.0.0-draft.3` at `279b30cac3677f851d6c2b69b4296db2bd688f91` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -259,7 +259,7 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.3` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.4` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
@@ -304,7 +304,7 @@ struct Site {
     prefixes: Vec<IpPrefix>,
     paths: Vec<PathConfig>,
     endpoints: Vec<Endpoint>,
-    scheduler: Option<Scheduler>, // global vs per-site open
+    scheduler: Option<Scheduler>, // replaces the global block as a whole
 }
 
 struct PathConfig {
@@ -317,8 +317,10 @@ struct PathConfig {
 ```
 
 Endpoint types: `loop`, `sink`, `generator`, `tun`, `tap`, `proxy`.
-Scheduler redundancy `n` / `n+1` / `n+m` with `m` constrained as the
-schema requires. Open config items are listed in section 8.
+A pre-created TUN or TAP requires a non-empty `device`. Scheduler
+redundancy `n` / `n+1` / `n+m`: `m` is allowed only with `n+m`.
+A per-site `scheduler` replaces the global block as a whole. Open
+config items are listed in section 8.
 
 ### 2.8 Metrics, messages, API
 
@@ -444,7 +446,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.3` and every current vector label is `v1.0.0-draft.1`, so a claim of `v1.0.0-draft.3` runs the whole corpus. A later vector labelled `v1.0.0-draft.3` is skipped by a claim of `v1.0.0-draft.1` and run by a claim of `v1.0.0`. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.4` and every current vector label is `v1.0.0-draft.1`, so a claim of `v1.0.0-draft.4` runs the whole corpus. A later vector labelled `v1.0.0-draft.4` is skipped by a claim of `v1.0.0-draft.1` and run by a claim of `v1.0.0`. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -487,8 +489,9 @@ tool's root path resolves. Prefer invoking it as
 
 - Config: every `schema/examples/valid-*.json` loads. Every
   `schema/examples/invalid-*.json` is rejected. Semantic checks in
-  `docs/CONFIG.md` run after schema checks: real address parse, duplicate
-  names once uniqueness scope is decided.
+  `docs/CONFIG.md` run after schema checks: real address parse, name
+  uniqueness, pre-created TUN/TAP `device`, scheduler `m`, and history
+  window versus memory cap.
 - API: live responses validate against `schema/api/*.schema.json`.
   Fixtures under `schema/api/examples/` are the first schema tests.
 - Metrics coverage test: registered series names are a subset of
@@ -505,7 +508,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.3`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.4`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order. It does not use
   software version except for implementation-row and deny-list matches.
 - After accept, the path refuses to send a frame or extension that needs
@@ -628,10 +631,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.3`, commit `279b30cac3677f851d6c2b69b4296db2bd688f91`.
+  `v1.0.0-draft.4`, commit `3de88fed65be3946f6402a003af3ed556f84de8d`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.3`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.4`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -1004,8 +1007,9 @@ IPv4 and IPv6.
   idempotent.
 - Unknown fields are rejected (`OVPN-E2002`).
 - Defaults match `docs/CONFIG.md`. Omitted `api.listeners` follows the
-  pin default: one HTTP listener on `127.0.0.1:9100`. Whether
-  `[::1]:9100` is also a default is open in that document.
+  pin default: HTTP on `127.0.0.1:9100` and `[::1]:9100`.
+- `SIGHUP` reloads `log` settings, API TLS certificate and key, and the
+  API allowlist. Other changes need a restart. The project is Linux-only.
 - IPv6 listen and remote addresses MUST be bracketed. Unbracketed
   `::1:9100` is rejected.
 - `octorsvpn check-config` and `octorsvpncfg validate` share the config
@@ -1048,9 +1052,9 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.3` has no stability guarantee. Expect
-  `v1.0.0-draft.4` and later before `v1.0.0`. Handshake, MTU, and
-  fragment code must stay easy to change.
+- Draft pin. `v1.0.0-draft.4` has no stability guarantee. Expect
+  later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
+  stay easy to change.
 - Proposed compatibility points A, B, and C can reverse. Keep them in
   `crates/compat`.
 - Vector label ordering was resolved in `v1.0.0-draft.2`. Registry
@@ -1067,7 +1071,7 @@ Branch model, decided by Sean:
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.4` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.5` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
 files. This plan was re-pinned from `v1.0.0-draft.1` to
 `v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
@@ -1077,7 +1081,16 @@ re-pinned from `v1.0.0-draft.2` to `v1.0.0-draft.3`. That re-pin set
 `OVPN-E1003` catalog severity to `crit`, made registry `introduced_in`
 labels tag-exact, added feature-bit `planned_for`, and moved the
 manifest `protocol` to `v1.0.0-draft.3`. It did not change the wire
-layouts, the compatibility table, or the open-question text.
+layouts, the compatibility table, or the open-question text. The
+workspace was then re-pinned from `v1.0.0-draft.3` to
+`v1.0.0-draft.4`. That re-pin closed several CONFIG questions: dual-stack
+default API listeners, name uniqueness scope, pre-created TUN/TAP
+`device`, per-site scheduler replace, scheduler `m` rules, history
+window versus memory cap, TCP fallback on TCP, and Linux-only `SIGHUP`
+reload of log settings, TLS cert/key, and API allowlist. Manifest
+`protocol` is `v1.0.0-draft.4`. Vector and registry `introduced_in`
+labels stay `v1.0.0-draft.1`. Wire layouts and the compatibility table
+are unchanged.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1153,7 +1166,7 @@ blocked.
 | OQ-35 | spec §7.2 | Proposed point A: higher means higher protocol release. Implement as written | M8 |
 | OQ-36 | spec §7.2 | Proposed point B: on a tie, a reject from either side stands. Implement as written | M8 |
 | OQ-37 | spec §7.3 | Proposed point C: unknown release is rejected. Implement as written | M8 |
-| CONFIG | CONFIG open list | Node ID in config, site id assignment, scheduler scope, adaptive thresholds, listen versus connect-only, proxy keys, generator keys, auth/crypto names, default API listeners, cert reload signal | M2, M14, M22, O2 |
+| CONFIG | CONFIG open list | Site id assignment, adaptive thresholds, listen versus connect-only, TAP versus TUN route keys | M2, M14, M18, M22 |
 | API | API open list | Paths other than `/api/v1/metrics`, site key, history query, latency/loss aggregation, histograms, pagination | O2, O5 |
 | LOGGING | LOGGING open list | Subsystem name set, `u16` mapping, `log_messages_total` labels, journal NOTICE versus INFO | M1 |
 | TESTING | TESTING open list | Family-helper interface, netns in public CI, interop software-version rows, histogram assertions | M5, M15, interop |
@@ -1166,7 +1179,7 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.3`. The open-question text is
+Wire spec section 13, tag `v1.0.0-draft.4`. The open-question text is
 unchanged from `v1.0.0-draft.2`:
 
 - OQ-1 (spec §5.11, §6.2): Fragment extension encoding: raw 8-byte block after the 32-byte header (Header length at least 40), or TLV type 1 with a 4-byte TLV header plus 8-byte value (Header length at least 44)? The design plan states both.
@@ -1208,16 +1221,13 @@ unchanged from `v1.0.0-draft.2`:
 
 `docs/CONFIG.md` open questions:
 
-- Node ID format and whether it appears in the config file.
-- Path ID assignment versus path `name`.
-- Whether scheduler redundancy is global, per-site, or both.
+- Site `id` assignment rules.
 - Adaptive loss thresholds and hold times.
 - Underlay listen versus connect-only.
-- Proxy endpoint protocol and keys.
-- Generator traffic parameters.
-- Auth and crypto scheme names and key material.
-- Exact default for `api.listeners` when the key is omitted: this Draft uses HTTP on `127.0.0.1:9100`. Confirm, and confirm whether `[::1]:9100` is also a default listener.
-- Certificate reload signal on non-Unix platforms.
+- TAP versus TUN route installation keys.
+
+Deferred in `docs/CONFIG.md`, not open for this Draft: Node ID, Path ID,
+proxy keys, generator keys, and auth/crypto scheme names.
 
 `docs/API.md` open questions:
 
@@ -1251,6 +1261,17 @@ release tags and reject a bare pre-release; feature-bit `planned_for`
 is the plain release that activates the bit and MAY exceed the manifest
 `protocol`. Spec section 13, CONFIG, API, LOGGING, and TESTING open
 questions are otherwise unchanged.
+
+Resolved in `v1.0.0-draft.4`: default `api.listeners` is HTTP on
+`127.0.0.1:9100` and `[::1]:9100`; site names are globally unique; path
+and endpoint names are unique within a site; top-level endpoints are
+unique among themselves; the same path name MAY appear on two sites; a
+pre-created TUN or TAP requires `device`; a per-site scheduler replaces
+the global block as a whole; `m` is allowed only with `n+m`;
+`api.history` sets exactly one of `window` or `max_bytes` and defaults
+to window `1h`; TCP fallback on a TCP underlay is rejected; `SIGHUP`
+reloads log settings, API TLS cert/key, and the API allowlist; the
+project is Linux-only. Spec section 13 open questions are unchanged.
 
 ### Open questions for Sean
 

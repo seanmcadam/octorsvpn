@@ -228,17 +228,18 @@ mod tests {
     fn protocol_label_order() {
         assert_eq!(cmp("v1.0.0-draft.1", "v1.0.0-draft.2"), Ordering::Less);
         assert_eq!(cmp("v1.0.0-draft.2", "v1.0.0-draft.3"), Ordering::Less);
-        assert_eq!(cmp("v1.0.0-draft.3", "v1.0.0"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.3", "v1.0.0-draft.4"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.4", "v1.0.0"), Ordering::Less);
         assert_eq!(cmp("v1.0.0", "v1.0.1"), Ordering::Less);
-        assert_eq!(cmp("1.0.0-draft.3", "v1.0.0-draft.3"), Ordering::Equal);
-        assert_eq!(cmp("v1.0.0-draft.3", "v1.0.0-draft.3"), Ordering::Equal);
+        assert_eq!(cmp("1.0.0-draft.4", "v1.0.0-draft.4"), Ordering::Equal);
+        assert_eq!(cmp("v1.0.0-draft.4", "v1.0.0-draft.4"), Ordering::Equal);
     }
 
     #[test]
     fn leading_v_is_ignored() {
         assert_eq!(
-            parse("v1.0.0-draft.3").unwrap(),
-            parse("1.0.0-draft.3").unwrap()
+            parse("v1.0.0-draft.4").unwrap(),
+            parse("1.0.0-draft.4").unwrap()
         );
     }
 
@@ -262,9 +263,9 @@ mod tests {
     #[test]
     fn release_label_rejects_bare_prerelease() {
         let err =
-            check_release_label("entry", "v1.0.0-draft", Some("v1.0.0-draft.3"), None).unwrap_err();
+            check_release_label("entry", "v1.0.0-draft", Some("v1.0.0-draft.4"), None).unwrap_err();
         assert!(err.contains("bare pre-release"), "{err}");
-        check_release_label("entry", "v1.0.0-draft.1", Some("v1.0.0-draft.3"), None).unwrap();
+        check_release_label("entry", "v1.0.0-draft.1", Some("v1.0.0-draft.4"), None).unwrap();
     }
 
     #[test]

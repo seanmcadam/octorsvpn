@@ -74,11 +74,11 @@ fn reject_history_pair(instance: &Value) -> Result<(), ConfigError> {
         return Ok(());
     };
     let window = obj.get("window").and_then(Value::as_str);
-    let max_bytes = obj.get("max_bytes").and_then(Value::as_u64).unwrap_or(0);
-    if window.is_some() && max_bytes >= 1 {
+    let max_bytes = obj.get("max_bytes").and_then(Value::as_u64);
+    if window.is_some() && obj.contains_key("max_bytes") {
         return Err(ConfigError::history_window_and_cap(
             window.unwrap_or(""),
-            max_bytes,
+            max_bytes.unwrap_or(0),
         ));
     }
     Ok(())

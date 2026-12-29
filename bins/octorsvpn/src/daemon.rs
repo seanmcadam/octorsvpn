@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use octorsvpn_config::{Config, load_path};
+use octorsvpn_config::{Config, HangupReload, load_path};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
 use octorsvpn_metrics::{Registry, register_process};
 use tokio::signal::unix::{SignalKind, signal};
@@ -37,18 +37,29 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     }
     let logger = builder.build()?;
 
-    logger.emit_catalog(Level::Notice, "OVPN-N1001", Fields::new())?;
+    // API listener, TLS serving, and allowlist enforcement land in O2.
+    // Keep the hangup-reloadable subset so SIGHUP can refresh it now.
+    let mut hangup_state = config.as_ref().map(Config::hangup_reload);
 
+    // Arm signals before the ready log so a hangup or terminate that
+    // arrives as soon as the process is ready is handled, not fatal.
     let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
 
+    logger.emit_catalog(Level::Notice, "OVPN-N1001", Fields::new())?;
+
     loop {
         tokio::select! {
             _ = hangup.recv() => {
-                // docs/LOGGING.md: a hangup MUST apply level changes.
-                // Certificate reload waits for the API listener (O2).
-                if let Err(err) = reload_on_hangup(&logger, config_path.as_deref()) {
+                // docs/CONFIG.md Reload: SIGHUP reloads log settings, API TLS
+                // cert/key, and API allowlist. Paths, sites, and endpoints
+                // need a restart. Linux-only; the signal is SIGHUP.
+                if let Err(err) = reload_on_hangup(
+                    &logger,
+                    config_path.as_deref(),
+                    &mut hangup_state,
+                ) {
                     let _ = logger.emit(
                         Level::Err,
                         "config",
@@ -62,6 +73,7 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
             _ = terminate.recv() => break,
         }
     }
+    drop(hangup_state);
     Ok(())
 }
 
@@ -78,16 +90,30 @@ fn apply_log_builder(builder: LoggerBuilder, config: &Config) -> Result<LoggerBu
     Ok(builder)
 }
 
-fn reload_on_hangup(logger: &Logger, config_path: Option<&str>) -> Result<(), String> {
+fn reload_on_hangup(
+    logger: &Logger,
+    config_path: Option<&str>,
+    hangup_state: &mut Option<HangupReload>,
+) -> Result<(), String> {
     let Some(path) = config_path else {
         logger.set_level(Level::DEFAULT);
         return Ok(());
     };
     let config = load_path(path).map_err(|err| err.to_string())?;
-    logger.set_level(Level::from_str(&config.log.level)?);
-    logger.set_format(Format::parse(&config.log.format)?);
+    let reload = config.hangup_reload();
+    apply_log_reload(logger, &reload)?;
+    // TLS cert/key bytes and allowlist enforcement bind in O2. Keep the
+    // reloaded paths and prefixes so that listener can pick them up.
+    *hangup_state = Some(reload);
+    Ok(())
+}
+
+fn apply_log_reload(logger: &Logger, reload: &HangupReload) -> Result<(), String> {
+    logger.set_level(Level::from_str(&reload.log.level)?);
+    logger.set_format(Format::parse(&reload.log.format)?);
+    logger.set_ring_size(reload.log.ring_size as usize);
     let mut subsystems = std::collections::BTreeMap::new();
-    for (subsystem, level) in &config.log.subsystems {
+    for (subsystem, level) in &reload.log.subsystems {
         subsystems.insert(subsystem.clone(), Level::from_str(level)?);
     }
     logger.replace_subsystems(subsystems);
