@@ -20,11 +20,11 @@ fn version_prints_the_embedded_string() {
         version.starts_with('v'),
         "version {version:?} does not look like a software tag"
     );
-    // When git describe is unavailable the fallback is v0.7.0-dev. After
+    // When git describe is unavailable the fallback is v0.8.0-dev. After
     // a tag, git describe supplies the string. Either form is accepted
     // here.
     assert!(
-        version == "v0.7.0-dev" || version.starts_with("v0."),
+        version == "v0.8.0-dev" || version.starts_with("v0."),
         "unexpected version {version:?}"
     );
 }
