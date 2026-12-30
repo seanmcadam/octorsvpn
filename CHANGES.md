@@ -7,6 +7,32 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M9 ping and path stats: after Up, `LivePath` sends Ping every 1 s and
+  expects a Pong that echoes sequence and Timestamp. Pong timeout is 3 s.
+  Three consecutive lost Pings go Closing then Down, then reconnect with
+  the M8 backoff. Ping sequence starts at 1 and wraps as `u32`, including
+  0. Local graceful shutdown sends Close catalog 0 once, best effort,
+  on Up, Hello, or Connecting paths, then goes straight to Down. Down
+  and Closing send nothing. A peer that receives Close code 0 goes Down
+  immediately; 3 lost Pings remain the fallback if the Close is lost.
+  Close code 0 on local shutdown, normative in draft.11
+  (octovpn-protocol PR #20); will verify against draft.11 vectors at
+  re-pin. RTT is RFC 6298
+  SRTT/RTTVAR; RTO is recorded and the Pong timeout stays 3 s. Loss is
+  an EWMA of ping hits and misses. One in-flight limiter per path covers
+  Pings and Data (default 32, minimum 3). Hello and HelloAck take no
+  slots. A Ping holds a slot until Pong or timeout. Data releases its
+  slot after the write. A full limiter returns `PathError::Saturated`
+  and emits Saturated (`OVPN-W4004`). Bandwidth is a 1 s rate. Late or
+  unknown Pongs are dropped. Data Packet ID is a per-Session counter
+  starting at 1 and Data sends never emit Packet ID 0. The draft.10
+  codec refuses Packet ID 0 on Data and Fragment; Path assigns the
+  counter before encode. After `u64::MAX` the next Data send fails.
+  Raw paths do not ping. `path_state` keeps Down=0,
+  Connecting=1, Hello=2, Up=3 and adds Closing=4. Stats are metrics plus
+  `stats()` and `events()`. Latency events wait for M12. Tests:
+  `cargo test -p octorsvpn-core --test liveness`. Notes are in
+  `docs/LIVENESS.md`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.9` (tag object
   `da4ca8f72cb9a5ab30a62b2f6b3e539ba99e2473`, commit

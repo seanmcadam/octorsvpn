@@ -318,6 +318,7 @@ impl Handshake {
         self.state = HandshakeState::Idle;
         self.deadline_us = None;
         self.attempts = 0;
+        self.agreed = None;
         self.clear_attempt()
     }
 
@@ -648,6 +649,13 @@ impl HandshakePath {
         &mut self.path
     }
 
+    /// Reset the handshake after Down so the path can Hello again.
+    pub fn reconnect(&mut self) -> Vec<HandshakeAction> {
+        self.path.clear_agreed();
+        self.path.set_state(PathState::Connecting);
+        self.handshake.step(HandshakeEvent::Reconnect, 0)
+    }
+
     /// Handshake machine.
     pub fn handshake(&self) -> &Handshake {
         &self.handshake
@@ -699,7 +707,7 @@ impl HandshakePath {
 
     /// Encode a frame for send. After accept, refuse a type whose feature
     /// bit is outside the agreed set. Hello and HelloAck always pass.
-    pub fn encode_send(&self, frame: &Frame) -> Result<Vec<u8>, crate::path::PathError> {
+    pub fn encode_send(&mut self, frame: &Frame) -> Result<Vec<u8>, crate::path::PathError> {
         if self.handshake.state() == HandshakeState::Accepted
             && let Some(agreed) = self.handshake.agreed()
             && let Some(bit) = required_feature(frame.header.frame_type)

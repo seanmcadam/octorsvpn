@@ -1,0 +1,1121 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Ping, RTT, loss, path events, and the in-flight limiter. Spec §8.3.
+//!
+//! The machine is synchronous. Tests drive it with [`crate::FakeClock`].
+//! Raw [`crate::Path`] values do not ping. Latency events wait for M12.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
+use octorsvpn_wire::{Close, Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
+
+use crate::clock::Clock;
+use crate::handshake::{
+    CONNECT_BACKOFF_START, HandshakeAction, HandshakePath, HandshakeState, next_backoff,
+};
+use crate::limiter::{DEFAULT_INFLIGHT_CAP, InFlightLimiter, LimiterError};
+use crate::path::{PathError, PathState};
+
+/// Ping interval default. Spec §8.3.
+pub const PING_INTERVAL: Duration = Duration::from_secs(1);
+/// Pong timeout default. Spec §8.3.
+pub const PONG_TIMEOUT: Duration = Duration::from_secs(3);
+/// Consecutive lost Pings that take the path Down. Spec §8.3.
+pub const LOST_PING_LIMIT: u32 = 3;
+/// Bandwidth sample window.
+pub const BANDWIDTH_WINDOW: Duration = Duration::from_secs(1);
+
+/// RFC 6298 alpha.
+pub const RTT_ALPHA: f64 = 0.125;
+/// RFC 6298 beta.
+pub const RTT_BETA: f64 = 0.25;
+/// RFC 6298 K.
+pub const RTT_K: f64 = 4.0;
+/// RFC 6298 minimum RTO.
+pub const RTO_MIN: Duration = Duration::from_secs(1);
+/// RFC 6298 suggested maximum RTO.
+pub const RTO_MAX: Duration = Duration::from_secs(60);
+/// Clock granularity used as G.
+pub const RTO_G: Duration = Duration::from_micros(1);
+/// Loss EWMA weight. Same 1/8 as RFC 6298 SRTT.
+pub const LOSS_ALPHA: f64 = 0.125;
+
+/// Catalog: path up.
+pub const CODE_N4001: &str = "OVPN-N4001";
+/// Catalog: path loss.
+pub const CODE_W4001: &str = "OVPN-W4001";
+/// Catalog: path down.
+pub const CODE_E4001: &str = "OVPN-E4001";
+/// Catalog: path saturated.
+pub const CODE_W4004: &str = "OVPN-W4004";
+
+/// One Ping waiting for a Pong.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PendingPing {
+    /// Sequence written into the Ping.
+    pub sequence: u32,
+    /// Header Timestamp of the Ping, echoed by the Pong.
+    pub timestamp_us: u64,
+    /// Clock time at which the Ping is declared lost.
+    pub deadline_us: u64,
+}
+
+/// Tracks outstanding Pings, consecutive losses, SRTT, and loss EWMA.
+#[derive(Clone, Debug)]
+pub struct PingTracker {
+    next_seq: u32,
+    pending: BTreeMap<u32, PendingPing>,
+    consecutive_lost: u32,
+    srtt: Duration,
+    rttvar: Duration,
+    rto: Duration,
+    have_rtt: bool,
+    loss: f64,
+    have_loss: bool,
+}
+
+impl PingTracker {
+    /// Empty tracker. First sequence sent is 1.
+    pub fn new() -> Self {
+        Self {
+            next_seq: 0,
+            pending: BTreeMap::new(),
+            consecutive_lost: 0,
+            srtt: Duration::ZERO,
+            rttvar: Duration::ZERO,
+            rto: RTO_MIN,
+            have_rtt: false,
+            loss: 0.0,
+            have_loss: false,
+        }
+    }
+
+    /// Next sequence. Counter starts at 0 so the first Ping is 1.
+    /// Wraps as `u32`; 0 after `u32::MAX` is a normal sequence.
+    pub fn next_sequence(&mut self) -> u32 {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq
+    }
+
+    /// Record a Ping that holds a limiter slot.
+    pub fn insert(&mut self, pending: PendingPing) {
+        self.pending.insert(pending.sequence, pending);
+    }
+
+    /// Match a Pong. Sequence and echoed Timestamp must both match.
+    pub fn take_pong(&mut self, sequence: u32, timestamp_us: u64) -> Option<PendingPing> {
+        match self.pending.get(&sequence) {
+            Some(pending) if pending.timestamp_us == timestamp_us => self.pending.remove(&sequence),
+            _ => None,
+        }
+    }
+
+    /// Drop Pings whose deadline is at or before `now_us`.
+    pub fn expire(&mut self, now_us: u64) -> Vec<PendingPing> {
+        let lost: Vec<u32> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| now_us >= pending.deadline_us)
+            .map(|(seq, _)| *seq)
+            .collect();
+        lost.into_iter()
+            .filter_map(|seq| self.pending.remove(&seq))
+            .collect()
+    }
+
+    /// Drop every outstanding Ping. Returns how many slots to release.
+    pub fn clear(&mut self) -> usize {
+        let n = self.pending.len();
+        self.pending.clear();
+        n
+    }
+
+    /// Outstanding Ping count.
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Consecutive lost Pings since the last hit.
+    pub fn consecutive_lost(&self) -> u32 {
+        self.consecutive_lost
+    }
+
+    /// Reset the consecutive-loss counter after a Pong hit.
+    pub fn note_hit(&mut self) {
+        self.consecutive_lost = 0;
+    }
+
+    /// Count one lost Ping.
+    pub fn note_miss(&mut self) {
+        self.consecutive_lost = self.consecutive_lost.saturating_add(1);
+    }
+
+    /// RFC 6298 sample. First measurement sets SRTT=R and RTTVAR=R/2.
+    pub fn note_rtt(&mut self, sample: Duration) {
+        if !self.have_rtt {
+            self.srtt = sample;
+            self.rttvar = sample / 2;
+            self.have_rtt = true;
+        } else {
+            let delta = abs_diff(self.srtt, sample);
+            self.rttvar = duration_from_secs_f64(
+                (1.0 - RTT_BETA) * self.rttvar.as_secs_f64() + RTT_BETA * delta.as_secs_f64(),
+            );
+            self.srtt = duration_from_secs_f64(
+                (1.0 - RTT_ALPHA) * self.srtt.as_secs_f64() + RTT_ALPHA * sample.as_secs_f64(),
+            );
+        }
+        self.rto = compute_rto(self.srtt, self.rttvar);
+    }
+
+    /// EWMA of ping hits (`0`) and misses (`1`), clamped to `0..=1`.
+    pub fn note_loss_sample(&mut self, sample: f64) {
+        let sample = sample.clamp(0.0, 1.0);
+        if !self.have_loss {
+            self.loss = sample;
+            self.have_loss = true;
+        } else {
+            self.loss = ((1.0 - LOSS_ALPHA) * self.loss + LOSS_ALPHA * sample).clamp(0.0, 1.0);
+        }
+    }
+
+    /// Smoothed RTT.
+    pub fn srtt(&self) -> Duration {
+        self.srtt
+    }
+
+    /// RTT variance.
+    pub fn rttvar(&self) -> Duration {
+        self.rttvar
+    }
+
+    /// RFC 6298 RTO.
+    pub fn rto(&self) -> Duration {
+        self.rto
+    }
+
+    /// Loss EWMA.
+    pub fn loss(&self) -> f64 {
+        self.loss
+    }
+
+    /// True after the first RTT sample.
+    pub fn have_rtt(&self) -> bool {
+        self.have_rtt
+    }
+
+    /// Force the next sequence. Tests use this for wrap coverage.
+    pub fn set_next_seq(&mut self, seq: u32) {
+        self.next_seq = seq;
+    }
+}
+
+impl Default for PingTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// RFC 6298 RTO = SRTT + max(G, K*RTTVAR), clamped to `[RTO_MIN, RTO_MAX]`.
+pub fn compute_rto(srtt: Duration, rttvar: Duration) -> Duration {
+    let var_k = duration_from_secs_f64(RTT_K * rttvar.as_secs_f64());
+    let slack = if var_k > RTO_G { var_k } else { RTO_G };
+    let mut rto = srtt.saturating_add(slack);
+    if rto < RTO_MIN {
+        rto = RTO_MIN;
+    }
+    if rto > RTO_MAX {
+        rto = RTO_MAX;
+    }
+    rto
+}
+
+/// Snapshot of one path. [`LivePath::stats`] returns this value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathStats {
+    /// Path ID.
+    pub id: u16,
+    /// Config path name.
+    pub name: String,
+    /// Spec §8.1 state.
+    pub state: PathState,
+    /// Smoothed RTT.
+    pub srtt: Duration,
+    /// RTT variance.
+    pub rttvar: Duration,
+    /// RFC 6298 RTO.
+    pub rto: Duration,
+    /// Ping-loss EWMA.
+    pub loss_ratio: f64,
+    /// Slots currently held.
+    pub inflight: u32,
+    /// Limiter capacity.
+    pub inflight_cap: u32,
+    /// Frames sent.
+    pub tx_frames: u64,
+    /// Frames received.
+    pub rx_frames: u64,
+    /// Frame bytes sent.
+    pub tx_bytes: u64,
+    /// Frame bytes received.
+    pub rx_bytes: u64,
+    /// Send rate over the last 1 s window.
+    pub tx_bits_per_second: f64,
+    /// Receive rate over the last 1 s window.
+    pub rx_bits_per_second: f64,
+    /// Clock microseconds when the snapshot was taken.
+    pub updated_us: u64,
+}
+
+/// Kind label for `path_events_total` and [`PathEvent`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PathEventKind {
+    /// Handshake accepted and ping started.
+    Up,
+    /// Path went Down.
+    Down,
+    /// One Ping missed its Pong.
+    Loss,
+    /// Send refused because the limiter was full.
+    Saturated,
+}
+
+impl PathEventKind {
+    /// Metric label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Loss => "loss",
+            Self::Saturated => "saturated",
+        }
+    }
+
+    /// Catalog code for this event.
+    pub fn catalog(self) -> &'static str {
+        match self {
+            Self::Up => CODE_N4001,
+            Self::Down => CODE_E4001,
+            Self::Loss => CODE_W4001,
+            Self::Saturated => CODE_W4004,
+        }
+    }
+}
+
+/// One path event. Latency events wait for M12.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathEvent {
+    /// Path ID.
+    pub path_id: u16,
+    /// Event kind.
+    pub kind: PathEventKind,
+    /// Stats at emit time.
+    pub stats: PathStats,
+    /// Clock microseconds.
+    pub at_us: u64,
+}
+
+/// Ping, limiter, and timer settings.
+#[derive(Clone, Debug)]
+pub struct LivenessConfig {
+    /// In-flight cap. `0` selects the default 32. Minimum 3.
+    pub inflight_cap: u32,
+    /// Ping interval.
+    pub ping_interval: Duration,
+    /// Pong timeout.
+    pub pong_timeout: Duration,
+    /// Consecutive losses that take the path Down.
+    pub lost_limit: u32,
+}
+
+impl Default for LivenessConfig {
+    fn default() -> Self {
+        Self {
+            inflight_cap: DEFAULT_INFLIGHT_CAP,
+            ping_interval: PING_INTERVAL,
+            pong_timeout: PONG_TIMEOUT,
+            lost_limit: LOST_PING_LIMIT,
+        }
+    }
+}
+
+impl LivenessConfig {
+    /// Defaults with `inflight_cap`.
+    pub fn with_cap(inflight_cap: u32) -> Self {
+        Self {
+            inflight_cap,
+            ..Self::default()
+        }
+    }
+}
+
+/// Bytes and frames produced by one receive.
+#[derive(Clone, Debug, Default)]
+pub struct LiveIo {
+    /// Datagrams to write on the underlay.
+    pub send: Vec<Vec<u8>>,
+    /// Data frames delivered after Up.
+    pub deliver: Vec<Frame>,
+}
+
+/// Handshake path plus ping, stats, and the in-flight limiter.
+pub struct LivePath {
+    hs: HandshakePath,
+    config: LivenessConfig,
+    limiter: InFlightLimiter,
+    tracker: PingTracker,
+    events: Vec<PathEvent>,
+    pinging: bool,
+    next_ping_us: u64,
+    last_rate_us: u64,
+    last_tx_bytes: u64,
+    last_rx_bytes: u64,
+    tx_bps: f64,
+    rx_bps: f64,
+    backoff: Duration,
+    down_at_us: Option<u64>,
+    ping_down: bool,
+    state_g: Gauge,
+    rtt_g: Gauge,
+    loss_g: Gauge,
+    inflight_g: Gauge,
+    tx_bps_g: Gauge,
+    rx_bps_g: Gauge,
+    pings_sent: Counter,
+    pings_lost: Counter,
+    limiter_rejects: Counter,
+}
+
+impl LivePath {
+    /// Bind handshake, limiter, and M9 series.
+    pub fn new(
+        registry: &Registry,
+        hs: HandshakePath,
+        config: LivenessConfig,
+    ) -> Result<Self, String> {
+        let limiter = InFlightLimiter::new(config.inflight_cap).map_err(|err| match err {
+            LimiterError::CapTooSmall { cap } => {
+                format!("path: in-flight cap {cap} is below minimum 3")
+            }
+        })?;
+        let name = hs.path().name().to_string();
+        let family = hs.path().family().as_str();
+        let fam = path_family_labels(&name, family);
+        let plain = path_label(&name);
+        let cap = limiter.cap();
+        registry
+            .gauge("path_inflight_cap", plain.clone())?
+            .set(f64::from(cap));
+        let inflight_g = registry.gauge("path_inflight", plain.clone())?;
+        inflight_g.set(0.0);
+        let state_g = registry.gauge("path_state", plain.clone())?;
+        state_g.set(hs.path().state().as_metric());
+        Ok(Self {
+            hs,
+            config,
+            limiter,
+            tracker: PingTracker::new(),
+            events: Vec::new(),
+            pinging: false,
+            next_ping_us: 0,
+            last_rate_us: 0,
+            last_tx_bytes: 0,
+            last_rx_bytes: 0,
+            tx_bps: 0.0,
+            rx_bps: 0.0,
+            backoff: CONNECT_BACKOFF_START,
+            down_at_us: None,
+            ping_down: false,
+            state_g,
+            inflight_g,
+            rtt_g: registry.gauge("path_rtt_seconds", fam.clone())?,
+            loss_g: registry.gauge("path_loss_ratio", fam.clone())?,
+            tx_bps_g: registry.gauge("path_tx_bits_per_second", fam.clone())?,
+            rx_bps_g: registry.gauge("path_rx_bits_per_second", fam.clone())?,
+            pings_sent: registry.counter("path_pings_sent_total", fam.clone())?,
+            pings_lost: registry.counter("path_pings_lost_total", fam)?,
+            limiter_rejects: registry.counter("path_limiter_rejects_total", plain)?,
+        })
+    }
+
+    /// Inner handshake path.
+    pub fn handshake_path(&self) -> &HandshakePath {
+        &self.hs
+    }
+
+    /// Inner handshake path, mutably.
+    pub fn handshake_path_mut(&mut self) -> &mut HandshakePath {
+        &mut self.hs
+    }
+
+    /// Spec §8.1 state.
+    pub fn state(&self) -> PathState {
+        self.hs.path().state()
+    }
+
+    /// Shared limiter.
+    pub fn limiter(&self) -> &InFlightLimiter {
+        &self.limiter
+    }
+
+    /// Ping tracker.
+    pub fn tracker(&self) -> &PingTracker {
+        &self.tracker
+    }
+
+    /// Ping tracker, mutably. Tests use this for sequence wrap.
+    pub fn tracker_mut(&mut self) -> &mut PingTracker {
+        &mut self.tracker
+    }
+
+    /// Current reconnect backoff.
+    pub fn backoff(&self) -> Duration {
+        self.backoff
+    }
+
+    /// True when a ping-triggered Down may reconnect.
+    pub fn reconnect_ready(&self, clock: &dyn Clock) -> bool {
+        if !self.ping_down {
+            return false;
+        }
+        match self.down_at_us {
+            Some(down_at) => {
+                let wait = duration_us(self.backoff);
+                clock.now_us() >= down_at.saturating_add(wait)
+            }
+            None => false,
+        }
+    }
+
+    /// Start Hello. Hello and HelloAck take no limiter slots.
+    pub fn start(&mut self, clock: &dyn Clock) -> Result<Vec<Vec<u8>>, PathError> {
+        let actions = self.hs.start(clock);
+        self.sync_state();
+        self.encode_handshake_sends(&actions)
+    }
+
+    /// Advance handshake timers, ping, loss, and the 1 s bandwidth window.
+    pub fn poll(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        let mut out = Vec::new();
+        let timeout_actions = self.hs.poll_timeout(registry, clock);
+        self.sync_state();
+        out.extend(self.encode_handshake_sends(&timeout_actions)?);
+        if self.hs.handshake().state() == HandshakeState::Accepted
+            && self.hs.path().state() == PathState::Up
+        {
+            if !self.pinging {
+                self.begin_ping(registry, clock);
+            }
+            out.extend(self.tick(registry, clock)?);
+        }
+        Ok(out)
+    }
+
+    /// Decode one datagram, run handshake, then Ping/Pong/Close/Data.
+    pub fn on_datagram(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        datagram: &[u8],
+    ) -> Result<LiveIo, PathError> {
+        let actions = self.hs.on_datagram(registry, clock, datagram)?;
+        self.sync_state();
+        let mut io = LiveIo {
+            send: self.encode_handshake_sends(&actions)?,
+            deliver: Vec::new(),
+        };
+        if self.hs.handshake().state() == HandshakeState::Accepted
+            && self.hs.path().state() == PathState::Up
+            && !self.pinging
+        {
+            self.begin_ping(registry, clock);
+        }
+        for action in actions {
+            if let HandshakeAction::Deliver(frame) = action {
+                self.on_delivered(registry, clock, *frame, &mut io)?;
+            }
+        }
+        Ok(io)
+    }
+
+    /// Send one Data frame. Takes a limiter slot and releases it after the write.
+    pub fn send_data(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, PathError> {
+        if self.hs.path().state() != PathState::Up {
+            return Err(
+                if matches!(self.hs.path().state(), PathState::Down | PathState::Closing) {
+                    PathError::Closed
+                } else {
+                    PathError::NotReady
+                },
+            );
+        }
+        if !self.limiter.try_acquire() {
+            self.note_saturated(registry, clock);
+            return Err(PathError::Saturated);
+        }
+        self.sync_inflight();
+        let frame = data_frame(
+            self.hs.path().id(),
+            self.hs.path().session(),
+            clock.now_us(),
+            payload,
+        );
+        let encoded = self.hs.path_mut().encode_frame(&frame);
+        self.limiter.release();
+        self.sync_inflight();
+        encoded
+    }
+
+    /// Local graceful shutdown. Paths in Up, Hello, or Connecting send
+    /// Close catalog 0 once, best effort. Encode failure is ignored.
+    /// Down and Closing send nothing. State goes straight to Down.
+    pub fn close(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<u8>>, PathError> {
+        let state = self.hs.path().state();
+        if matches!(state, PathState::Down | PathState::Closing) {
+            return Ok(None);
+        }
+        let close = if matches!(
+            state,
+            PathState::Up | PathState::Hello | PathState::Connecting
+        ) {
+            let frame = close_frame(
+                self.hs.path().id(),
+                self.hs.path().session(),
+                clock.now_us(),
+            );
+            self.hs.path_mut().encode_frame(&frame).ok()
+        } else {
+            None
+        };
+        self.go_down(registry, clock, false);
+        Ok(close)
+    }
+
+    /// Reconnect after a ping-triggered Down once the backoff has elapsed.
+    pub fn reconnect(&mut self, clock: &dyn Clock) -> Result<Vec<Vec<u8>>, PathError> {
+        if !self.reconnect_ready(clock) {
+            return Err(PathError::NotReady);
+        }
+        self.ping_down = false;
+        self.down_at_us = None;
+        self.backoff = next_backoff(self.backoff);
+        self.tracker = PingTracker::new();
+        self.limiter.release_all();
+        self.sync_inflight();
+        let _ = self.hs.reconnect();
+        self.sync_state();
+        self.start(clock)
+    }
+
+    /// Snapshot of path stats.
+    pub fn stats(&self, clock: &dyn Clock) -> PathStats {
+        PathStats {
+            id: self.hs.path().id(),
+            name: self.hs.path().name().to_string(),
+            state: self.hs.path().state(),
+            srtt: self.tracker.srtt(),
+            rttvar: self.tracker.rttvar(),
+            rto: self.tracker.rto(),
+            loss_ratio: self.tracker.loss(),
+            inflight: self.limiter.inflight(),
+            inflight_cap: self.limiter.cap(),
+            tx_frames: self.hs.path().tx_frames(),
+            rx_frames: self.hs.path().rx_frames(),
+            tx_bytes: self.hs.path().tx_bytes(),
+            rx_bytes: self.hs.path().rx_bytes(),
+            tx_bits_per_second: self.tx_bps,
+            rx_bits_per_second: self.rx_bps,
+            updated_us: clock.now_us(),
+        }
+    }
+
+    /// Drain queued events.
+    pub fn events(&mut self) -> Vec<PathEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn begin_ping(&mut self, registry: &Registry, clock: &dyn Clock) {
+        self.pinging = true;
+        self.next_ping_us = clock.now_us();
+        self.last_rate_us = clock.now_us();
+        self.last_tx_bytes = self.hs.path().tx_bytes();
+        self.last_rx_bytes = self.hs.path().rx_bytes();
+        self.emit(registry, clock, PathEventKind::Up);
+    }
+
+    fn tick(&mut self, registry: &Registry, clock: &dyn Clock) -> Result<Vec<Vec<u8>>, PathError> {
+        let mut out = Vec::new();
+        self.expire_pings(registry, clock);
+        if self.hs.path().state() != PathState::Up {
+            return Ok(out);
+        }
+        if clock.now_us() >= self.next_ping_us {
+            if let Some(bytes) = self.send_ping(registry, clock)? {
+                out.push(bytes);
+            }
+            self.next_ping_us = clock
+                .now_us()
+                .saturating_add(duration_us(self.config.ping_interval));
+        }
+        self.sample_rate(clock);
+        Ok(out)
+    }
+
+    fn send_ping(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<u8>>, PathError> {
+        if !self.limiter.try_acquire() {
+            self.note_saturated(registry, clock);
+            return Ok(None);
+        }
+        self.sync_inflight();
+        let seq = self.tracker.next_sequence();
+        let ts = clock.now_us();
+        let timeout_us = duration_us(self.config.pong_timeout);
+        self.tracker.insert(PendingPing {
+            sequence: seq,
+            timestamp_us: ts,
+            deadline_us: ts.saturating_add(timeout_us),
+        });
+        let frame = ping_frame(self.hs.path().id(), self.hs.path().session(), ts, seq);
+        match self.hs.path_mut().encode_frame(&frame) {
+            Ok(bytes) => {
+                self.pings_sent.inc();
+                Ok(Some(bytes))
+            }
+            Err(err) => {
+                let _ = self.tracker.take_pong(seq, ts);
+                self.limiter.release();
+                self.sync_inflight();
+                Err(err)
+            }
+        }
+    }
+
+    fn expire_pings(&mut self, registry: &Registry, clock: &dyn Clock) {
+        let lost = self.tracker.expire(clock.now_us());
+        for _ in lost {
+            self.limiter.release();
+            self.sync_inflight();
+            self.pings_lost.inc();
+            self.tracker.note_miss();
+            self.tracker.note_loss_sample(1.0);
+            self.loss_g.set(self.tracker.loss());
+            self.hs.path_mut().set_loss(self.tracker.loss());
+            self.emit(registry, clock, PathEventKind::Loss);
+            if self.tracker.consecutive_lost() >= self.config.lost_limit {
+                self.hs.path_mut().set_state(PathState::Closing);
+                self.sync_state();
+                self.go_down(registry, clock, true);
+                return;
+            }
+        }
+    }
+
+    fn on_delivered(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        frame: Frame,
+        io: &mut LiveIo,
+    ) -> Result<(), PathError> {
+        if let Payload::Close(_) = frame.payload {
+            self.go_down(registry, clock, false);
+            return Ok(());
+        }
+        if self.hs.path().state() != PathState::Up {
+            return Ok(());
+        }
+        match frame.payload {
+            Payload::Ping(ping) => {
+                let pong = pong_frame(
+                    self.hs.path().id(),
+                    self.hs.path().session(),
+                    frame.header.timestamp_us,
+                    ping.sequence,
+                );
+                io.send.push(self.hs.path_mut().encode_frame(&pong)?);
+            }
+            Payload::Pong(ping) => {
+                self.on_pong(clock, ping.sequence, frame.header.timestamp_us);
+            }
+            Payload::Data(_) => io.deliver.push(frame),
+            _ => io.deliver.push(frame),
+        }
+        Ok(())
+    }
+
+    fn on_pong(&mut self, clock: &dyn Clock, sequence: u32, timestamp_us: u64) {
+        if self.hs.path().state() != PathState::Up {
+            return;
+        }
+        let Some(pending) = self.tracker.take_pong(sequence, timestamp_us) else {
+            return;
+        };
+        self.limiter.release();
+        self.sync_inflight();
+        self.tracker.note_hit();
+        let rtt_us = clock.now_us().saturating_sub(pending.timestamp_us);
+        self.tracker.note_rtt(Duration::from_micros(rtt_us));
+        self.tracker.note_loss_sample(0.0);
+        self.rtt_g.set(self.tracker.srtt().as_secs_f64());
+        self.loss_g.set(self.tracker.loss());
+        self.hs.path_mut().set_srtt(self.tracker.srtt());
+        self.hs.path_mut().set_loss(self.tracker.loss());
+    }
+
+    fn go_down(&mut self, registry: &Registry, clock: &dyn Clock, from_ping: bool) {
+        let pending = self.tracker.clear();
+        for _ in 0..pending {
+            self.limiter.release();
+        }
+        self.limiter.release_all();
+        self.sync_inflight();
+        self.pinging = false;
+        let _ = self.hs.reconnect();
+        self.hs.path_mut().set_state(PathState::Down);
+        self.sync_state();
+        if from_ping {
+            self.ping_down = true;
+            self.down_at_us = Some(clock.now_us());
+        } else {
+            self.ping_down = false;
+            self.down_at_us = None;
+        }
+        self.emit(registry, clock, PathEventKind::Down);
+    }
+
+    fn note_saturated(&mut self, registry: &Registry, clock: &dyn Clock) {
+        self.limiter_rejects.inc();
+        self.emit(registry, clock, PathEventKind::Saturated);
+    }
+
+    fn emit(&mut self, registry: &Registry, clock: &dyn Clock, kind: PathEventKind) {
+        let mut labels = Labels::new();
+        labels.insert("path".to_string(), self.hs.path().name().to_string());
+        labels.insert("kind".to_string(), kind.as_str().to_string());
+        if let Ok(counter) = registry.counter("path_events_total", labels) {
+            counter.inc();
+        }
+        let event = PathEvent {
+            path_id: self.hs.path().id(),
+            kind,
+            stats: self.stats(clock),
+            at_us: clock.now_us(),
+        };
+        self.events.push(event);
+        if kind == PathEventKind::Up {
+            self.sync_state();
+        }
+    }
+
+    fn sample_rate(&mut self, clock: &dyn Clock) {
+        let now = clock.now_us();
+        let window = duration_us(BANDWIDTH_WINDOW);
+        if now < self.last_rate_us.saturating_add(window) {
+            return;
+        }
+        let elapsed = (now - self.last_rate_us) as f64 / 1_000_000.0;
+        if elapsed <= 0.0 {
+            return;
+        }
+        let tx = self.hs.path().tx_bytes();
+        let rx = self.hs.path().rx_bytes();
+        self.tx_bps = (tx.saturating_sub(self.last_tx_bytes) as f64) * 8.0 / elapsed;
+        self.rx_bps = (rx.saturating_sub(self.last_rx_bytes) as f64) * 8.0 / elapsed;
+        self.last_tx_bytes = tx;
+        self.last_rx_bytes = rx;
+        self.last_rate_us = now;
+        self.tx_bps_g.set(self.tx_bps);
+        self.rx_bps_g.set(self.rx_bps);
+    }
+
+    fn encode_handshake_sends(
+        &mut self,
+        actions: &[HandshakeAction],
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        let mut out = Vec::new();
+        for action in actions {
+            if let HandshakeAction::Send(frame) = action {
+                out.push(self.hs.encode_send(frame)?);
+            }
+            if matches!(action, HandshakeAction::Accepted { .. }) {
+                self.sync_state();
+            }
+        }
+        Ok(out)
+    }
+
+    fn sync_state(&self) {
+        self.state_g.set(self.hs.path().state().as_metric());
+    }
+
+    fn sync_inflight(&self) {
+        self.inflight_g.set(f64::from(self.limiter.inflight()));
+    }
+}
+
+fn ping_frame(path_id: u16, session: u32, timestamp_us: u64, sequence: u32) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Ping.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: 8,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Ping(Ping {
+            sequence,
+            reserved: 0,
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn pong_frame(path_id: u16, session: u32, timestamp_us: u64, sequence: u32) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Pong.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: 8,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Pong(Ping {
+            sequence,
+            reserved: 0,
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn close_frame(path_id: u16, session: u32, timestamp_us: u64) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Close.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: 4,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Close(Close {
+            catalog: 0,
+            reserved: 0,
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn data_frame(path_id: u16, session: u32, timestamp_us: u64, payload: &[u8]) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Data.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: payload.len() as u16,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Data(payload.to_vec()),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn path_family_labels(name: &str, family: &str) -> Labels {
+    let mut labels = Labels::new();
+    labels.insert("path".to_string(), name.to_string());
+    labels.insert("family".to_string(), family.to_string());
+    labels
+}
+
+fn path_label(name: &str) -> Labels {
+    let mut labels = Labels::new();
+    labels.insert("path".to_string(), name.to_string());
+    labels
+}
+
+fn duration_us(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+fn duration_from_secs_f64(secs: f64) -> Duration {
+    if !secs.is_finite() || secs <= 0.0 {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f64(secs)
+    }
+}
+
+fn abs_diff(a: Duration, b: Duration) -> Duration {
+    a.abs_diff(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_rtt_sample_sets_srtt_and_half_var() {
+        let mut tracker = PingTracker::new();
+        tracker.note_rtt(Duration::from_millis(100));
+        assert_eq!(tracker.srtt(), Duration::from_millis(100));
+        assert_eq!(tracker.rttvar(), Duration::from_millis(50));
+        assert_eq!(tracker.rto(), RTO_MIN);
+        assert!(tracker.have_rtt());
+    }
+
+    #[test]
+    fn subsequent_rtt_follows_rfc6298() {
+        let mut tracker = PingTracker::new();
+        tracker.note_rtt(Duration::from_millis(100));
+        tracker.note_rtt(Duration::from_millis(200));
+        // SRTT = 0.875*100 + 0.125*200 = 112.5 ms
+        let srtt = tracker.srtt().as_secs_f64();
+        assert!((srtt - 0.1125).abs() < 1e-9, "{srtt}");
+        // RTTVAR = 0.75*50 + 0.25*|100-200| = 62.5 ms
+        let rttvar = tracker.rttvar().as_secs_f64();
+        assert!((rttvar - 0.0625).abs() < 1e-9, "{rttvar}");
+        // RTO = 112.5 + 4*62.5 = 362.5 ms, clamped to 1 s
+        assert_eq!(tracker.rto(), RTO_MIN);
+    }
+
+    #[test]
+    fn rto_uses_k_times_rttvar_when_above_one_second() {
+        let rto = compute_rto(Duration::from_millis(800), Duration::from_millis(200));
+        // 800 + 4*200 = 1600 ms
+        assert_eq!(rto, Duration::from_millis(1600));
+        let capped = compute_rto(Duration::from_secs(50), Duration::from_secs(10));
+        assert_eq!(capped, RTO_MAX);
+        let floor_g = compute_rto(Duration::ZERO, Duration::ZERO);
+        assert_eq!(floor_g, RTO_MIN);
+    }
+
+    #[test]
+    fn loss_ewma_starts_at_sample_and_stays_in_unit_interval() {
+        let mut tracker = PingTracker::new();
+        tracker.note_loss_sample(1.0);
+        assert_eq!(tracker.loss(), 1.0);
+        tracker.note_loss_sample(0.0);
+        assert!((tracker.loss() - 0.875).abs() < 1e-12);
+        tracker.note_loss_sample(2.0);
+        assert!(tracker.loss() <= 1.0);
+        tracker.note_loss_sample(-1.0);
+        assert!(tracker.loss() >= 0.0);
+    }
+
+    #[test]
+    fn sequence_starts_at_one_and_wraps_to_zero() {
+        let mut tracker = PingTracker::new();
+        assert_eq!(tracker.next_sequence(), 1);
+        tracker.set_next_seq(u32::MAX);
+        assert_eq!(tracker.next_sequence(), 0);
+        assert_eq!(tracker.next_sequence(), 1);
+    }
+
+    #[test]
+    fn consecutive_miss_saturates_and_hit_resets() {
+        let mut tracker = PingTracker::new();
+        tracker.note_miss();
+        tracker.note_miss();
+        assert_eq!(tracker.consecutive_lost(), 2);
+        tracker.note_hit();
+        assert_eq!(tracker.consecutive_lost(), 0);
+        tracker.consecutive_lost = u32::MAX;
+        tracker.note_miss();
+        assert_eq!(tracker.consecutive_lost(), u32::MAX);
+    }
+
+    #[test]
+    fn pong_requires_sequence_and_timestamp() {
+        let mut tracker = PingTracker::new();
+        tracker.insert(PendingPing {
+            sequence: 1,
+            timestamp_us: 50,
+            deadline_us: 100,
+        });
+        assert!(tracker.take_pong(1, 49).is_none());
+        assert!(tracker.take_pong(2, 50).is_none());
+        assert!(tracker.take_pong(1, 50).is_some());
+        assert!(tracker.take_pong(1, 50).is_none());
+    }
+
+    #[test]
+    fn expire_and_clear_pending() {
+        let mut tracker = PingTracker::new();
+        tracker.insert(PendingPing {
+            sequence: 1,
+            timestamp_us: 1,
+            deadline_us: 10,
+        });
+        tracker.insert(PendingPing {
+            sequence: 2,
+            timestamp_us: 2,
+            deadline_us: 20,
+        });
+        let lost = tracker.expire(10);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(tracker.pending_len(), 1);
+        assert_eq!(tracker.clear(), 1);
+        assert_eq!(tracker.pending_len(), 0);
+    }
+
+    #[test]
+    fn event_kind_labels_and_catalog() {
+        assert_eq!(PathEventKind::Up.as_str(), "up");
+        assert_eq!(PathEventKind::Down.catalog(), CODE_E4001);
+        assert_eq!(PathEventKind::Loss.catalog(), CODE_W4001);
+        assert_eq!(PathEventKind::Saturated.catalog(), CODE_W4004);
+        assert_eq!(PathEventKind::Up.catalog(), CODE_N4001);
+        let _ = LivenessConfig::with_cap(3);
+        assert_eq!(duration_from_secs_f64(f64::NAN), Duration::ZERO);
+        assert_eq!(duration_from_secs_f64(-1.0), Duration::ZERO);
+    }
+}

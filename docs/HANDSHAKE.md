@@ -18,9 +18,10 @@ wire layout.
 | Local site id | Hello offset 12 and HelloAck offset 20 carry top-level config `site_id`. |
 | Timers | Hello timeout 1 s, 5 retries, then `OVPN-E7004` and Down. Connect backoff starts at 1 s and doubles to 30 s. |
 | Limiter | Hello and HelloAck do not take an in-flight limiter slot. The limiter itself is M9. |
-| `path_state` | Spec numbering stays as-is. M9 adds Closing. |
+| `path_state` | Down=0, Connecting=1, Hello=2, Up=3. M9 adds Closing=4. |
 
-M8 does not start ping, stats, or the daemon loopback. Those are M9 and M10.
+M8 does not start ping or the daemon loopback. Ping and stats are M9.
+Notes are in [`LIVENESS.md`](LIVENESS.md). Daemon loopback is M10.
 
 ## Tests
 

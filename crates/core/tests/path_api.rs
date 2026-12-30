@@ -67,7 +67,7 @@ fn path_new_rejects_session_zero_and_empty_name() {
 #[test]
 fn path_getters_and_encode_fill_session_path_and_version() {
     let registry = registry();
-    let path = Path::new(&registry, 9, "wan", 0x1111_1111, Family::Ipv6, 1400).expect("path");
+    let mut path = Path::new(&registry, 9, "wan", 0x1111_1111, Family::Ipv6, 1400).expect("path");
     assert_eq!(path.id(), 9);
     assert_eq!(path.name(), "wan");
     assert_eq!(path.state(), PathState::Connecting);
@@ -154,7 +154,7 @@ fn successful_decode_records_peer_session_and_rx() {
 #[test]
 fn encode_error_is_path_encode() {
     let registry = registry();
-    let path = Path::new(&registry, 1, "wan", 7, Family::Ipv4, 1500).expect("path");
+    let mut path = Path::new(&registry, 1, "wan", 7, Family::Ipv4, 1500).expect("path");
     let mut frame = ping_frame(7, 1);
     frame.payload = Payload::Data(b"x".to_vec());
     let err = path.encode_frame(&frame).expect_err("payload type");
