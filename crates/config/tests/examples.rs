@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.8");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.9");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "01ecee186cf7c49f43eab9027fcd7574a82aa384"
+        "a09897d0e9bdd824be98e97ba0a841126ffb5bb6"
     );
 }
 
@@ -80,19 +80,26 @@ fn every_invalid_pin_example_fails_with_named_code() {
     }
     names.sort();
     assert_eq!(
-        rejected, 42,
-        "expected forty-two invalid pin examples: {names:?}"
+        rejected, 45,
+        "expected forty-five invalid pin examples: {names:?}"
     );
     assert_eq!(
         codes.len(),
-        42,
+        45,
         "config-invalid-codes.json MUST name every invalid fixture"
     );
 }
 
 #[test]
-fn empty_object_loads_with_defaults() {
-    let config = load_str("{}").expect("empty object is valid");
+fn empty_object_is_rejected() {
+    let err = load_str("{}").expect_err("empty object is missing site_id");
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn minimal_site_id_loads_with_defaults() {
+    let config = load_str(r#"{"site_id":100}"#).expect("site_id-only document is valid");
+    assert_eq!(config.site_id, 100);
     assert!(config.sites.is_empty());
     assert!(config.endpoints.is_empty());
     assert_eq!(config.scheduler.redundancy.as_str(), "n");
@@ -127,42 +134,45 @@ fn empty_object_loads_with_defaults() {
 
 #[test]
 fn unknown_field_uses_e2002() {
-    let err = load_str(r#"{"not_a_config_key": true}"#).expect_err("unknown field");
+    let err = load_str(r#"{"site_id":100,"not_a_config_key": true}"#).expect_err("unknown field");
     assert_eq!(err.code, "OVPN-E2002");
 }
 
 #[test]
 fn history_window_and_cap_uses_e2003() {
-    let err = load_str(r#"{"api":{"history":{"window":"1h","max_bytes":16777216}}}"#)
+    let err = load_str(r#"{"site_id":100,"api":{"history":{"window":"1h","max_bytes":16777216}}}"#)
         .expect_err("window and cap");
     assert_eq!(err.code, "OVPN-E2003");
 }
 
 #[test]
 fn tls_cert_without_key_uses_e2005() {
-    let err = load_str(r#"{"api":{"tls":{"cert_file":"/etc/octovpn/api.crt","key_file":""}}}"#)
-        .expect_err("cert without key");
+    let err = load_str(
+        r#"{"site_id":100,"api":{"tls":{"cert_file":"/etc/octovpn/api.crt","key_file":""}}}"#,
+    )
+    .expect_err("cert without key");
     assert_eq!(err.code, "OVPN-E2005");
 }
 
 #[test]
 fn omitted_m_follows_redundancy() {
-    let n_plus_1 = load_str(r#"{"scheduler":{"redundancy":"n+1"}}"#).expect("n+1");
+    let n_plus_1 = load_str(r#"{"site_id":100,"scheduler":{"redundancy":"n+1"}}"#).expect("n+1");
     assert_eq!(n_plus_1.scheduler.m, 1);
-    let n = load_str(r#"{"scheduler":{"redundancy":"n"}}"#).expect("n");
+    let n = load_str(r#"{"site_id":100,"scheduler":{"redundancy":"n"}}"#).expect("n");
     assert_eq!(n.scheduler.m, 0);
 }
 
 #[test]
 fn history_max_bytes_does_not_keep_default_window() {
-    let config = load_str(r#"{"api":{"history":{"max_bytes":16777216}}}"#).expect("memory cap");
+    let config = load_str(r#"{"site_id":100,"api":{"history":{"max_bytes":16777216}}}"#)
+        .expect("memory cap");
     assert_eq!(config.api.history.max_bytes, Some(16_777_216));
     assert_eq!(config.api.history.window, None);
 }
 
 #[test]
 fn history_window_does_not_set_max_bytes() {
-    let config = load_str(r#"{"api":{"history":{"window":"30m"}}}"#).expect("window");
+    let config = load_str(r#"{"site_id":100,"api":{"history":{"window":"30m"}}}"#).expect("window");
     assert_eq!(config.api.history.window, Some(Duration::from_secs(1800)));
     assert_eq!(config.api.history.max_bytes, None);
 }

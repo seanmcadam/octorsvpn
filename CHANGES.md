@@ -7,6 +7,36 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.8` (tag object
+  `801361f66f849c4744a5f037625a8dd6864187e8`, commit
+  `01ecee186cf7c49f43eab9027fcd7574a82aa384`) to annotated tag
+  `v1.0.0-draft.9` (tag object
+  `da4ca8f72cb9a5ab30a62b2f6b3e539ba99e2473`, commit
+  `a09897d0e9bdd824be98e97ba0a841126ffb5bb6`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.9`. Vector bytes and labels
+  stay unchanged. Existing registry `introduced_in` labels stay
+  unchanged. New catalog label is `v1.0.0-draft.9`. The vector
+  harness claimed release is `v1.0.0-draft.9`.
+- Align config to draft.9 `docs/CONFIG.md` and the schema: top-level
+  `site_id` is required, a `u32` in `1..=4294967295`. Missing or `0`
+  is `OVPN-E2001`. A `sites[].id` equal to local `site_id` is
+  `OVPN-E2011` local-site-id-conflict. Catalog code `OVPN-E2011`
+  loads (54 codes). Pin fixtures carry `site_id` 100. `{}` is no
+  longer valid. `octorsvpncfg init` writes `site_id` 100. Config
+  tests load all 18 valid pin examples and reject all 45 invalid pin
+  examples with the code named in `schema/config-invalid-codes.json`.
+- Record draft.9 handshake and Data Packet ID rulings. A HelloAck
+  received before the peer Hello is held (at most one, a later one
+  replaces it, processed if Hello arrives within the Hello timeout);
+  that hold belongs to M8. Data Packet ID is a per-Session counter
+  starting at 1 for every endpoint type and is never reused within a
+  Session; dedup keys on Session plus Packet ID. M6 loop, sink, and
+  generator exchange inner packets and do not assign Data Packet IDs.
+  The M7 path test Data frames already use Packet ID 1. This re-pin
+  does not implement M8 handshake or M9+ Data framing.
+
 ## v0.7.0 (M7) — 2026-12-29
 
 - M7 UDP underlay and single path: `crates/underlay` opens IPv4 and IPv6

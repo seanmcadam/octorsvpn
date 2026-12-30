@@ -5,10 +5,11 @@ use std::fs;
 use octorsvpn_config::{config_examples_dir, format_json, init_document, load_str};
 
 #[test]
-fn init_document_is_pretty_empty_object() {
+fn init_document_is_pretty_minimal_site_id() {
     let text = init_document();
-    assert_eq!(text, "{\n}\n");
-    load_str(&text).expect("init document loads");
+    assert_eq!(text, "{\n  \"site_id\": 100\n}\n");
+    let config = load_str(&text).expect("init document loads");
+    assert_eq!(config.site_id, 100);
 }
 
 #[test]
@@ -24,7 +25,7 @@ fn fmt_is_idempotent_on_pin_examples() {
         let once = format_json(&original).unwrap_or_else(|err| panic!("{name}: {err}"));
         assert!(once.ends_with('\n'), "{name} missing trailing newline");
         assert!(
-            once.contains("\n  ") || once == "{\n}\n" || !once.contains('\n'),
+            once.contains("\n  ") || !once.contains('\n'),
             "{name} is not 2-space indented:\n{once}"
         );
         let twice = format_json(&once).expect("second fmt");
@@ -34,9 +35,10 @@ fn fmt_is_idempotent_on_pin_examples() {
 
 #[test]
 fn fmt_uses_two_space_indent() {
-    let formatted = format_json(r#"{"endpoints":[{"name":"loop0","type":"loop"}]}"#).unwrap();
+    let formatted =
+        format_json(r#"{"site_id":100,"endpoints":[{"name":"loop0","type":"loop"}]}"#).unwrap();
     assert_eq!(
         formatted,
-        "{\n  \"endpoints\": [\n    {\n      \"name\": \"loop0\",\n      \"type\": \"loop\"\n    }\n  ]\n}\n"
+        "{\n  \"site_id\": 100,\n  \"endpoints\": [\n    {\n      \"name\": \"loop0\",\n      \"type\": \"loop\"\n    }\n  ]\n}\n"
     );
 }

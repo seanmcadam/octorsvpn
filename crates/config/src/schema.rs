@@ -39,6 +39,7 @@ fn compile_validator() -> Result<Validator, String> {
 pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
     reject_reserved_keys(instance)?;
     reject_unknown_fields(instance)?;
+    reject_local_site_id(instance)?;
     reject_site_ids(instance)?;
     reject_path_roles(instance)?;
     reject_route_tables(instance)?;
@@ -71,6 +72,34 @@ pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
         err = err.key(key);
     }
     Err(err)
+}
+
+fn reject_local_site_id(instance: &Value) -> Result<(), ConfigError> {
+    match instance.get("site_id") {
+        None => Err(ConfigError::invalid("local site_id is missing").key("site_id")),
+        Some(Value::Number(number)) => {
+            if let Some(id) = number.as_u64() {
+                if id == 0 || id > u64::from(u32::MAX) {
+                    return Err(ConfigError::invalid(format!(
+                        "local site_id {id} is reserved or out of range"
+                    ))
+                    .key("site_id")
+                    .value(id.to_string()));
+                }
+                Ok(())
+            } else {
+                Err(
+                    ConfigError::invalid("local site_id MUST be an unsigned 32-bit integer")
+                        .key("site_id"),
+                )
+            }
+        }
+        Some(other) => Err(ConfigError::invalid(
+            "local site_id MUST be an unsigned 32-bit integer",
+        )
+        .key("site_id")
+        .value(other.to_string())),
+    }
 }
 
 fn reject_site_ids(instance: &Value) -> Result<(), ConfigError> {

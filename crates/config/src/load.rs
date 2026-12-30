@@ -62,6 +62,7 @@ pub fn validate_str(text: &str) -> Result<(), ConfigError> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
+    site_id: u32,
     #[serde(default)]
     sites: Vec<RawSite>,
     #[serde(default)]
@@ -226,6 +227,7 @@ fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
         endpoints.push(apply_endpoint(&format!("endpoints[{index}]"), endpoint)?);
     }
     Ok(Config {
+        site_id: raw.site_id,
         sites,
         endpoints,
         scheduler: apply_scheduler("scheduler", raw.scheduler)?,
@@ -750,6 +752,7 @@ fn parse_optional_duration(
 fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
     unique_names("sites", config.sites.iter().map(|site| site.name.as_str()))?;
     unique_site_ids(config)?;
+    local_site_id_conflicts(config)?;
     unique_names(
         "endpoints",
         config
@@ -846,6 +849,20 @@ fn check_scheduler(key: &str, scheduler: Option<&Scheduler>) -> Result<(), Confi
         ))
         .key(key))
     }
+}
+
+fn local_site_id_conflicts(config: &Config) -> Result<(), ConfigError> {
+    for (index, site) in config.sites.iter().enumerate() {
+        if site.id == config.site_id {
+            return Err(ConfigError::local_site_id_conflict(format!(
+                "sites[{index}].id equals local site_id {}",
+                config.site_id
+            ))
+            .key(format!("sites[{index}].id"))
+            .value(site.id.to_string()));
+        }
+    }
+    Ok(())
 }
 
 fn unique_site_ids(config: &Config) -> Result<(), ConfigError> {

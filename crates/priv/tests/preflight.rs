@@ -34,6 +34,7 @@ fn loop_sink_generator_need_no_caps() {
 
     let endpoints = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [
             {"name": "loop0", "type": "loop"},
             {"name": "sink0", "type": "sink"},
@@ -68,6 +69,7 @@ fn tun_without_precreated_needs_net_admin() {
 fn tap_without_precreated_needs_net_admin() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [{
             "name": "tap0",
             "type": "tap",
@@ -125,6 +127,7 @@ fn high_port_listeners_need_no_bind_service() {
 fn injected_bind_service_satisfies_privileged_listener() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "api": {
             "listeners": [{"address": "127.0.0.1:443"}]
           }

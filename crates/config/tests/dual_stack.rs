@@ -6,7 +6,7 @@ use octorsvpn_config::{Family, load_str};
 
 #[test]
 fn ipv4_default_api_listener_is_loopback() {
-    let config = load_str("{}").expect("defaults");
+    let config = load_str(r#"{"site_id":100}"#).expect("defaults");
     assert_eq!(
         config.api.listeners[0].address.socket.to_string(),
         "127.0.0.1:9100"
@@ -16,7 +16,7 @@ fn ipv4_default_api_listener_is_loopback() {
 
 #[test]
 fn ipv6_default_api_listener_is_loopback() {
-    let config = load_str("{}").expect("defaults");
+    let config = load_str(r#"{"site_id":100}"#).expect("defaults");
     assert_eq!(
         config.api.listeners[1].address.socket.to_string(),
         "[::1]:9100"
@@ -28,6 +28,7 @@ fn ipv6_default_api_listener_is_loopback() {
 fn ipv4_addresses_prefixes_and_listeners_accepted() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -67,6 +68,7 @@ fn ipv4_addresses_prefixes_and_listeners_accepted() {
 fn ipv6_addresses_prefixes_and_listeners_accepted() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -104,30 +106,33 @@ fn ipv6_addresses_prefixes_and_listeners_accepted() {
 
 #[test]
 fn ipv4_invalid_prefix_and_listen_rejected() {
-    let prefix = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/33"]}]}"#)
-        .expect_err("ipv4 prefix /33");
+    let prefix =
+        load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/33"]}]}"#)
+            .expect_err("ipv4 prefix /33");
     assert!(prefix.code.starts_with("OVPN-E200"), "{prefix}");
 
-    let listen = load_str(r#"{"api":{"listeners":[{"address": "999.0.0.1:9100"}]}}"#)
+    let listen = load_str(r#"{"site_id":100,"api":{"listeners":[{"address": "999.0.0.1:9100"}]}}"#)
         .expect_err("ipv4 listen");
     assert!(listen.code.starts_with("OVPN-E200"), "{listen}");
 }
 
 #[test]
 fn ipv6_invalid_prefix_and_unbracketed_listen_rejected() {
-    let prefix = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["fd77::1/129"]}]}"#)
-        .expect_err("ipv6 prefix /129");
+    let prefix =
+        load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1,"prefixes":["fd77::1/129"]}]}"#)
+            .expect_err("ipv6 prefix /129");
     assert!(prefix.code.starts_with("OVPN-E200"), "{prefix}");
 
-    let listen = load_str(r#"{"api":{"listeners":[{"address": "::1:9100"}]}}"#)
+    let listen = load_str(r#"{"site_id":100,"api":{"listeners":[{"address": "::1:9100"}]}}"#)
         .expect_err("unbracketed ipv6");
     assert!(listen.code.starts_with("OVPN-E200"), "{listen}");
 }
 
 #[test]
 fn ipv4_valid_prefix_still_runs_semantic_parse() {
-    let config = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/24"]}]}"#)
-        .expect("valid ipv4 prefix");
+    let config =
+        load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1,"prefixes":["10.77.1.0/24"]}]}"#)
+            .expect("valid ipv4 prefix");
     assert_eq!(config.sites[0].prefixes[0].prefix_len, 24);
     assert_eq!(config.sites[0].prefixes[0].family, Family::Ipv4);
 }
@@ -135,7 +140,7 @@ fn ipv4_valid_prefix_still_runs_semantic_parse() {
 #[test]
 fn ipv6_schema_regex_accepts_colon_text_that_is_not_an_address() {
     // `$defs/ipv6` is `^[0-9A-Fa-f:]+$`, which accepts `::::`.
-    let err = load_str(r#"{"sites":[{"name":"lab","id":1,"prefixes":["::::/64"]}]}"#)
+    let err = load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1,"prefixes":["::::/64"]}]}"#)
         .expect_err(":::: is not IPv6");
     assert_eq!(err.code, "OVPN-E2004");
     assert_eq!(err.family.as_deref(), Some("ipv6"));
