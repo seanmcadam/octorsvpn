@@ -38,9 +38,14 @@ impl Format {
 
     /// Resolve `auto` using whether `stderr` is a terminal.
     pub fn resolve(self) -> Self {
+        self.resolve_for(io::stderr().is_terminal())
+    }
+
+    /// Resolve `auto` from an injected terminal flag.
+    pub fn resolve_for(self, is_terminal: bool) -> Self {
         match self {
             Self::Auto => {
-                if io::stderr().is_terminal() {
+                if is_terminal {
                     Self::Text
                 } else {
                     Self::Json

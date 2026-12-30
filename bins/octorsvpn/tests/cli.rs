@@ -442,6 +442,8 @@ fn run_exits_on_sigterm() {
 
 #[path = "cases/loopback.rs"]
 mod loopback;
+#[path = "cases/preflight.rs"]
+mod preflight;
 #[path = "cases/runtime.rs"]
 mod runtime;
 #[path = "cases/signals.rs"]

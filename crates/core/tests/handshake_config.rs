@@ -7,9 +7,39 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use octorsvpn_core::{
     Clock, FakeClock, HELLO_TIMEOUT, Handshake, HandshakeConfig, HandshakeEvent, HandshakeState,
-    load_or_create, next_backoff, random_session, random_u64,
+    OsUrandom, RngSource, generate, generate_from, load_or_create, load_or_create_from,
+    next_backoff, random_session, random_u64,
 };
 use octorsvpn_metrics::Registry;
+
+struct ScriptedRng {
+    draws: Vec<Result<[u8; 16], String>>,
+}
+
+impl RngSource for ScriptedRng {
+    fn fill_random(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        let next = if self.draws.is_empty() {
+            Err("nodeid: urandom read: injected empty".to_string())
+        } else {
+            self.draws.remove(0)
+        }?;
+        if buf.len() != next.len() {
+            return Err(format!("nodeid: urandom read: length {}", buf.len()));
+        }
+        buf.copy_from_slice(&next);
+        Ok(())
+    }
+}
+
+struct FailRng {
+    message: &'static str,
+}
+
+impl RngSource for FailRng {
+    fn fill_random(&mut self, _buf: &mut [u8]) -> Result<(), String> {
+        Err(self.message.to_string())
+    }
+}
 
 fn temp_dir() -> std::path::PathBuf {
     let stamp = SystemTime::now()
@@ -99,6 +129,68 @@ fn node_id_rejects_empty_state_dir_and_random_helpers_are_nonzero() {
         assert!(err.contains("nodeid"), "{err}");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generate_from_redraws_all_zero_and_surfaces_rng_errors() {
+    let mut redraw = ScriptedRng {
+        draws: vec![Ok([0u8; 16]), Ok([7u8; 16])],
+    };
+    let id = generate_from(&mut redraw).expect("redraw");
+    assert_eq!(id, [7u8; 16]);
+    assert_ne!(id, [0u8; 16]);
+
+    let mut zeros_only = ScriptedRng {
+        draws: vec![Ok([0u8; 16]), Ok([0u8; 16]), Ok([9u8; 16])],
+    };
+    assert_eq!(
+        generate_from(&mut zeros_only).expect("later draw"),
+        [9u8; 16]
+    );
+
+    let mut open_fail = FailRng {
+        message: "nodeid: urandom: injected open",
+    };
+    let err = generate_from(&mut open_fail).unwrap_err();
+    assert!(err.contains("urandom"), "{err}");
+    assert!(err.contains("injected open"), "{err}");
+
+    let mut read_fail = FailRng {
+        message: "nodeid: urandom read: injected read",
+    };
+    let err = generate_from(&mut read_fail).unwrap_err();
+    assert!(err.contains("urandom read"), "{err}");
+
+    let live = generate().expect("live urandom");
+    assert_ne!(live, [0u8; 16]);
+    let mut os = OsUrandom;
+    let mut buf = [0u8; 16];
+    os.fill_random(&mut buf).expect("os fill");
+}
+
+#[test]
+fn load_or_create_from_uses_injected_rng_and_keeps_existing_file() {
+    let dir = temp_dir();
+    let mut fail = FailRng {
+        message: "nodeid: urandom: injected",
+    };
+    let err = load_or_create_from(&dir, &mut fail).unwrap_err();
+    assert!(err.contains("injected"), "{err}");
+    assert!(!dir.join("node.id").exists());
+
+    let mut rng = ScriptedRng {
+        draws: vec![Ok([0u8; 16]), Ok([3u8; 16])],
+    };
+    let id = load_or_create_from(&dir, &mut rng).expect("create");
+    assert_eq!(id, [3u8; 16]);
+    assert_eq!(fs::read(dir.join("node.id")).unwrap(), [3u8; 16]);
+
+    let mut unused = FailRng {
+        message: "should not be called",
+    };
+    let again = load_or_create_from(&dir, &mut unused).expect("reload");
+    assert_eq!(again, [3u8; 16]);
     let _ = fs::remove_dir_all(&dir);
 }
 

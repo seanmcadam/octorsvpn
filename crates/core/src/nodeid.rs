@@ -16,8 +16,32 @@ pub const NODE_ID_FILE: &str = "node.id";
 /// explicit directory from config `state_dir`.
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/octovpn";
 
+/// Fill a buffer with random bytes. Production uses [`OsUrandom`].
+pub trait RngSource {
+    /// Write random bytes into `buf`.
+    fn fill_random(&mut self, buf: &mut [u8]) -> Result<(), String>;
+}
+
+/// Live `/dev/urandom` source.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OsUrandom;
+
+impl RngSource for OsUrandom {
+    fn fill_random(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        fill_random(buf)
+    }
+}
+
 /// Load the persisted Node ID, creating it on first start.
 pub fn load_or_create(state_dir: impl AsRef<Path>) -> Result<[u8; 16], String> {
+    load_or_create_from(state_dir, &mut OsUrandom)
+}
+
+/// Same load with an injected [`RngSource`].
+pub fn load_or_create_from(
+    state_dir: impl AsRef<Path>,
+    rng: &mut dyn RngSource,
+) -> Result<[u8; 16], String> {
     let state_dir = state_dir.as_ref();
     if state_dir.as_os_str().is_empty() {
         return Err("nodeid: state dir is empty".to_string());
@@ -27,7 +51,7 @@ pub fn load_or_create(state_dir: impl AsRef<Path>) -> Result<[u8; 16], String> {
     match fs::read(&path) {
         Ok(raw) => parse(&raw),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let id = generate()?;
+            let id = generate_from(rng)?;
             write_atomic(&path, &id)?;
             Ok(id)
         }
@@ -49,9 +73,14 @@ fn parse(raw: &[u8]) -> Result<[u8; 16], String> {
 
 /// 16 random bytes from `/dev/urandom`. All-zero is redrawn.
 pub fn generate() -> Result<[u8; 16], String> {
+    generate_from(&mut OsUrandom)
+}
+
+/// Same generate with an injected [`RngSource`]. All-zero is redrawn.
+pub fn generate_from(rng: &mut dyn RngSource) -> Result<[u8; 16], String> {
     loop {
         let mut id = [0u8; 16];
-        fill_random(&mut id)?;
+        rng.fill_random(&mut id)?;
         if id != [0u8; 16] {
             return Ok(id);
         }

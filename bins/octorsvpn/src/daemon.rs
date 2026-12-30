@@ -16,13 +16,75 @@ use octorsvpn_metrics::{
     record_validation_error, register_process, register_reload_timestamp,
 };
 use octorsvpn_priv::{
-    CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, apply_metrics,
-    current_exe_fix, run_preflight,
+    CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, PreflightReport,
+    apply_metrics, current_exe_fix, run_preflight,
 };
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::runtime::Runtime;
 use crate::version::{COMMIT, VERSION};
+
+/// Capability preflight used at daemon startup.
+///
+/// Production uses [`LivePreflight`]. Tests inject a fake that can fail
+/// the capability read. TUN device open waits for M21.
+pub trait Preflight {
+    /// Compare required capabilities with the effective set.
+    fn run(&self, config: &octorsvpn_config::Config) -> Result<PreflightReport, String>;
+}
+
+/// Live `capget` preflight.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LivePreflight;
+
+impl Preflight for LivePreflight {
+    fn run(&self, config: &octorsvpn_config::Config) -> Result<PreflightReport, String> {
+        run_preflight(config, &LinuxCaps)
+    }
+}
+
+/// Run preflight, record metrics, and abort when a required capability is missing.
+pub fn enforce_preflight(
+    logger: &Logger,
+    registry: &Registry,
+    config: &octorsvpn_config::Config,
+    preflight: &dyn Preflight,
+) -> Result<(), String> {
+    let report = preflight.run(config)?;
+    apply_metrics(registry, &report)?;
+    for endpoint in &report.degraded {
+        logger.emit_catalog(
+            Level::Warning,
+            CODE_PRECREATED_DEGRADED,
+            Fields::new().endpoint(endpoint.name.clone()),
+        )?;
+    }
+    if !report.ok {
+        let subject = report
+            .first_missing_requirement()
+            .map(|item| item.subject.clone())
+            .unwrap_or_else(|| "-".to_string());
+        let missing = report.missing_list();
+        let _ = logger.emit_catalog(
+            Level::Err,
+            CODE_MISSING,
+            Fields::new()
+                .endpoint(subject)
+                .extra("missing", missing.clone())
+                .reason(format!("missing {missing}")),
+        );
+        let _ = logger.emit_catalog(
+            Level::Err,
+            CODE_ABORTED,
+            Fields::new().reason("capability preflight failed"),
+        );
+        let fix = current_exe_fix(report.missing.iter().copied());
+        return Err(format!(
+            "capability preflight failed missing={missing}; fix: {fix}"
+        ));
+    }
+    Ok(())
+}
 
 pub fn run(config_path: Option<String>, metrics_path: Option<String>) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -59,39 +121,7 @@ async fn run_async(
     }
     let logger = builder.build()?;
 
-    let report = run_preflight(&preflight_config, &LinuxCaps)?;
-    apply_metrics(&registry, &report)?;
-    for endpoint in &report.degraded {
-        logger.emit_catalog(
-            Level::Warning,
-            CODE_PRECREATED_DEGRADED,
-            Fields::new().endpoint(endpoint.name.clone()),
-        )?;
-    }
-    if !report.ok {
-        let subject = report
-            .first_missing_requirement()
-            .map(|item| item.subject.clone())
-            .unwrap_or_else(|| "-".to_string());
-        let missing = report.missing_list();
-        let _ = logger.emit_catalog(
-            Level::Err,
-            CODE_MISSING,
-            Fields::new()
-                .endpoint(subject)
-                .extra("missing", missing.clone())
-                .reason(format!("missing {missing}")),
-        );
-        let _ = logger.emit_catalog(
-            Level::Err,
-            CODE_ABORTED,
-            Fields::new().reason("capability preflight failed"),
-        );
-        let fix = current_exe_fix(report.missing.iter().copied());
-        return Err(format!(
-            "capability preflight failed missing={missing}; fix: {fix}"
-        ));
-    }
+    enforce_preflight(&logger, &registry, &preflight_config, &LivePreflight)?;
 
     // M10: open every configured path and endpoint. `run` with no config
     // starts with no paths. TUN waits for M21.

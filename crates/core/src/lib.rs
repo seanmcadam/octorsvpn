@@ -39,7 +39,10 @@ pub use liveness::{
     PathStats, PendingPing, PingTracker, RTO_G, RTO_MAX, RTO_MIN, RTT_ALPHA, RTT_BETA, RTT_K,
     compute_rto,
 };
-pub use nodeid::{DEFAULT_STATE_DIR, NODE_ID_FILE, load_or_create, random_session, random_u64};
+pub use nodeid::{
+    DEFAULT_STATE_DIR, NODE_ID_FILE, OsUrandom, RngSource, generate, generate_from, load_or_create,
+    load_or_create_from, random_session, random_u64,
+};
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
 pub use site::{
     DropReason, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub, SiteEndpoint,
