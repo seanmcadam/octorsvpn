@@ -96,6 +96,10 @@ impl ConfigError {
     pub fn invalid_generator(reason: impl Into<String>) -> Self {
         Self::new("OVPN-E2010", reason)
     }
+
+    pub fn local_site_id_conflict(reason: impl Into<String>) -> Self {
+        Self::new("OVPN-E2011", reason)
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -129,6 +133,7 @@ fn catalog_message(code: &str) -> &'static str {
         "OVPN-E2008" => "invalid path role",
         "OVPN-E2009" => "invalid route table",
         "OVPN-E2010" => "invalid generator config",
+        "OVPN-E2011" => "local site id conflict",
         _ => "invalid config",
     }
 }

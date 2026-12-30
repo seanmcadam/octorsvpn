@@ -65,6 +65,20 @@ fn validate_rejects_invalid_route_table_name() {
 }
 
 #[test]
+fn validate_rejects_local_site_id_conflict() {
+    let output = bin()
+        .args([
+            "validate",
+            &example("invalid-local-site-id-equals-remote.json"),
+        ])
+        .output()
+        .expect("validate");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("OVPN-E2011"), "{stderr}");
+}
+
+#[test]
 fn validate_rejects_invalid_generator_keys() {
     let output = bin()
         .args(["validate", &example("invalid-generator-keys-on-loop.json")])
@@ -85,7 +99,7 @@ fn init_then_validate() {
         .expect("init");
     assert!(init.status.success(), "{init:?}");
     let text = fs::read_to_string(&path).unwrap();
-    assert_eq!(text, "{\n}\n");
+    assert_eq!(text, "{\n  \"site_id\": 100\n}\n");
     let validate = bin()
         .args(["validate", path.to_str().unwrap()])
         .output()

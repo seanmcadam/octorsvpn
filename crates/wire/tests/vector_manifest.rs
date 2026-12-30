@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.8");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.9");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "01ecee186cf7c49f43eab9027fcd7574a82aa384"
+        "a09897d0e9bdd824be98e97ba0a841126ffb5bb6"
     );
 }
 
@@ -32,8 +32,8 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.8");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.8");
+    assert_eq!(report.claim, "v1.0.0-draft.9");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.9");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
     assert_eq!(report.selected, 42);
@@ -78,6 +78,13 @@ fn claim_draft7_skips_draft8_vectors() {
     let report = run_harness("v1.0.0-draft.7").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 23);
     assert_eq!(report.skipped, 19);
+}
+
+#[test]
+fn claim_draft8_selects_current_corpus() {
+    let report = run_harness("v1.0.0-draft.8").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 42);
+    assert_eq!(report.skipped, 0);
 }
 
 #[test]

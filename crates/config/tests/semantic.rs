@@ -4,27 +4,57 @@ use octorsvpn_config::{GeneratorFamily, PathRole, RouteTable, Scheduler, load_st
 
 #[test]
 fn duplicate_site_names_rejected() {
-    let err = load_str(r#"{"sites":[{"name":"lab","id":1},{"name":"lab","id":2}]}"#)
+    let err = load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1},{"name":"lab","id":2}]}"#)
         .expect_err("dup site");
     assert_eq!(err.code, "OVPN-E2001");
 }
 
 #[test]
 fn duplicate_site_ids_rejected() {
-    let err = load_str(r#"{"sites":[{"name":"east","id":1},{"name":"west","id":1}]}"#)
-        .expect_err("dup site id");
+    let err =
+        load_str(r#"{"site_id":100,"sites":[{"name":"east","id":1},{"name":"west","id":1}]}"#)
+            .expect_err("dup site id");
     assert_eq!(err.code, "OVPN-E2006");
 }
 
 #[test]
 fn missing_site_id_rejected() {
-    let err = load_str(r#"{"sites":[{"name":"lab"}]}"#).expect_err("missing site id");
+    let err = load_str(r#"{"site_id":100,"sites":[{"name":"lab"}]}"#).expect_err("missing site id");
     assert_eq!(err.code, "OVPN-E2006");
 }
 
 #[test]
+fn missing_local_site_id_rejected() {
+    let err = load_str(r#"{"endpoints":[{"name":"loop0","type":"loop"}]}"#)
+        .expect_err("missing local site_id");
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn zero_local_site_id_rejected() {
+    let err = load_str(r#"{"site_id":0}"#).expect_err("local site_id 0");
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn local_site_id_equals_remote_rejected() {
+    let err = load_str(r#"{"site_id":7,"sites":[{"name":"lab","id":7}]}"#)
+        .expect_err("local site_id equals remote");
+    assert_eq!(err.code, "OVPN-E2011");
+}
+
+#[test]
+fn local_site_id_loads() {
+    let config = load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1}]}"#)
+        .expect("distinct local and remote site ids");
+    assert_eq!(config.site_id, 100);
+    assert_eq!(config.sites[0].id, 1);
+}
+
+#[test]
 fn zero_site_id_rejected() {
-    let err = load_str(r#"{"sites":[{"name":"lab","id":0}]}"#).expect_err("site id 0");
+    let err =
+        load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":0}]}"#).expect_err("site id 0");
     assert_eq!(err.code, "OVPN-E2006");
 }
 
@@ -32,6 +62,7 @@ fn zero_site_id_rejected() {
 fn duplicate_path_names_in_one_site_rejected() {
     let err = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -50,6 +81,7 @@ fn duplicate_path_names_in_one_site_rejected() {
 fn same_path_name_on_two_sites_accepted() {
     load_str(
         r#"{
+          "site_id": 100,
           "sites": [
             {"name": "a", "id": 1, "paths": [{"name": "wan", "role": "client", "remote": "192.0.2.10:4500"}]},
             {"name": "b", "id": 2, "paths": [{"name": "wan", "role": "client", "remote": "192.0.2.11:4500"}]}
@@ -63,6 +95,7 @@ fn same_path_name_on_two_sites_accepted() {
 fn duplicate_endpoint_names_in_one_site_rejected() {
     let err = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -81,6 +114,7 @@ fn duplicate_endpoint_names_in_one_site_rejected() {
 fn duplicate_top_level_endpoint_names_rejected() {
     let err = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [
             {"name": "loop0", "type": "loop"},
             {"name": "loop0", "type": "sink"}
@@ -95,6 +129,7 @@ fn duplicate_top_level_endpoint_names_rejected() {
 fn tcp_underlay_with_tcp_fallback_rejected() {
     let err = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -114,47 +149,52 @@ fn tcp_underlay_with_tcp_fallback_rejected() {
 
 #[test]
 fn precreated_tun_without_device_rejected() {
-    let err = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","precreated":true}]}"#)
-        .expect_err("precreated without device");
+    let err = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","precreated":true}]}"#,
+    )
+    .expect_err("precreated without device");
     assert!(err.code.starts_with("OVPN-E200"), "{err}");
 }
 
 #[test]
 fn precreated_tap_empty_device_rejected() {
     let err =
-        load_str(r#"{"endpoints":[{"name":"tap0","type":"tap","device":"","precreated":true}]}"#)
+        load_str(r#"{"site_id":100,"endpoints":[{"name":"tap0","type":"tap","device":"","precreated":true}]}"#)
             .expect_err("precreated empty device");
     assert!(err.code.starts_with("OVPN-E200"), "{err}");
 }
 
 #[test]
 fn precreated_named_device_accepted() {
-    load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","device":"octo0","precreated":true}]}"#)
+    load_str(r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","device":"octo0","precreated":true}]}"#)
         .expect("named precreated device");
 }
 
 #[test]
 fn redundancy_n_with_m_rejected() {
-    let err = load_str(r#"{"scheduler":{"redundancy":"n","m":1}}"#).expect_err("n with m");
+    let err =
+        load_str(r#"{"site_id":100,"scheduler":{"redundancy":"n","m":1}}"#).expect_err("n with m");
     assert!(err.code.starts_with("OVPN-E200"), "{err}");
 }
 
 #[test]
 fn redundancy_n1_with_m_rejected() {
-    let err = load_str(r#"{"scheduler":{"redundancy":"n+1","m":1}}"#).expect_err("n+1 with m");
+    let err = load_str(r#"{"site_id":100,"scheduler":{"redundancy":"n+1","m":1}}"#)
+        .expect_err("n+1 with m");
     assert!(err.code.starts_with("OVPN-E200"), "{err}");
 }
 
 #[test]
 fn reserved_adaptive_keys_rejected() {
-    let err = load_str(r#"{"scheduler":{"adapt_hold":"30s"}}"#).expect_err("reserved key");
+    let err =
+        load_str(r#"{"site_id":100,"scheduler":{"adapt_hold":"30s"}}"#).expect_err("reserved key");
     assert_eq!(err.code, "OVPN-E2007");
 }
 
 #[test]
 fn path_role_required() {
     let err = load_str(
-        r#"{"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","remote":"192.0.2.10:4500"}]}]}"#,
+        r#"{"site_id":100,"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","remote":"192.0.2.10:4500"}]}]}"#,
     )
     .expect_err("missing role");
     assert_eq!(err.code, "OVPN-E2008");
@@ -163,7 +203,7 @@ fn path_role_required() {
 #[test]
 fn server_path_loads_listen_only() {
     let config = load_str(
-        r#"{"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","role":"server","listen":"0.0.0.0:4500"}]}]}"#,
+        r#"{"site_id":100,"sites":[{"name":"lab","id":1,"paths":[{"name":"wan","role":"server","listen":"0.0.0.0:4500"}]}]}"#,
     )
     .expect("server path");
     let path = &config.sites[0].paths[0];
@@ -174,8 +214,8 @@ fn server_path_loads_listen_only() {
 
 #[test]
 fn tun_route_table_defaults_to_main() {
-    let config =
-        load_str(r#"{"endpoints":[{"name":"octo0","type":"tun"}]}"#).expect("tun default table");
+    let config = load_str(r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun"}]}"#)
+        .expect("tun default table");
     assert_eq!(
         config.endpoints[0].route_table,
         Some(RouteTable::Name("main".to_string()))
@@ -184,32 +224,40 @@ fn tun_route_table_defaults_to_main() {
 
 #[test]
 fn tap_route_table_rejected() {
-    let err = load_str(r#"{"endpoints":[{"name":"tap0","type":"tap","route_table":"main"}]}"#)
-        .expect_err("tap route_table");
+    let err = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"tap0","type":"tap","route_table":"main"}]}"#,
+    )
+    .expect_err("tap route_table");
     assert_eq!(err.code, "OVPN-E2009");
 }
 
 #[test]
 fn invalid_route_table_name_rejected() {
-    let err = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":"1table"}]}"#)
-        .expect_err("route_table name");
+    let err = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","route_table":"1table"}]}"#,
+    )
+    .expect_err("route_table name");
     assert_eq!(err.code, "OVPN-E2009");
 }
 
 #[test]
 fn numeric_route_table_bounds() {
-    let zero = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":0}]}"#)
-        .expect("table 0");
+    let zero =
+        load_str(r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","route_table":0}]}"#)
+            .expect("table 0");
     assert_eq!(zero.endpoints[0].route_table, Some(RouteTable::Id(0)));
-    let max = load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":4294967295}]}"#)
-        .expect("table u32 max");
+    let max = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","route_table":4294967295}]}"#,
+    )
+    .expect("table u32 max");
     assert_eq!(
         max.endpoints[0].route_table,
         Some(RouteTable::Id(4_294_967_295))
     );
-    let over =
-        load_str(r#"{"endpoints":[{"name":"octo0","type":"tun","route_table":4294967296}]}"#)
-            .expect_err("table over u32");
+    let over = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"octo0","type":"tun","route_table":4294967296}]}"#,
+    )
+    .expect_err("table over u32");
     assert_eq!(over.code, "OVPN-E2009");
 }
 
@@ -226,6 +274,7 @@ fn adaptive_defaults_are_normative() {
 fn per_site_scheduler_replaces_global_whole() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "scheduler": {"redundancy": "n+m", "m": 2, "adaptive": false},
           "sites": [{
             "name": "lab",
@@ -251,8 +300,8 @@ fn per_site_scheduler_replaces_global_whole() {
 
 #[test]
 fn generator_defaults_are_typed() {
-    let config =
-        load_str(r#"{"endpoints":[{"name":"gen0","type":"generator"}]}"#).expect("generator");
+    let config = load_str(r#"{"site_id":100,"endpoints":[{"name":"gen0","type":"generator"}]}"#)
+        .expect("generator");
     let settings = config.endpoints[0]
         .generator
         .as_ref()
@@ -268,6 +317,7 @@ fn generator_defaults_are_typed() {
 fn valid_generator_example_exposes_settings() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [{
             "name": "gen0",
             "type": "generator",
@@ -290,7 +340,7 @@ fn valid_generator_example_exposes_settings() {
 #[test]
 fn generator_keys_on_loop_are_e2010() {
     let err = load_str(
-        r#"{"endpoints":[{"name":"loop0","type":"loop","packet_size":128,"rate_pps":100}]}"#,
+        r#"{"site_id":100,"endpoints":[{"name":"loop0","type":"loop","packet_size":128,"rate_pps":100}]}"#,
     )
     .expect_err("generator keys on loop");
     assert_eq!(err.code, "OVPN-E2010");
@@ -299,11 +349,11 @@ fn generator_keys_on_loop_are_e2010() {
 #[test]
 fn generator_packet_size_family_minimum() {
     load_str(
-        r#"{"endpoints":[{"name":"gen0","type":"generator","family":"ipv4","packet_size":40}]}"#,
+        r#"{"site_id":100,"endpoints":[{"name":"gen0","type":"generator","family":"ipv4","packet_size":40}]}"#,
     )
     .expect("ipv4 minimum");
     let err = load_str(
-        r#"{"endpoints":[{"name":"gen0","type":"generator","family":"both","packet_size":40}]}"#,
+        r#"{"site_id":100,"endpoints":[{"name":"gen0","type":"generator","family":"both","packet_size":40}]}"#,
     )
     .expect_err("both requires 60");
     assert_eq!(err.code, "OVPN-E2010");
@@ -313,6 +363,7 @@ fn generator_packet_size_family_minimum() {
 fn valid_compat_deny_is_typed() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "compat": {
             "deny": [
               {"implementation": "octovpn", "software_version": "v0.0.1"}
@@ -328,7 +379,7 @@ fn valid_compat_deny_is_typed() {
 
 #[test]
 fn compat_deny_missing_version_is_e2001() {
-    let err = load_str(r#"{"compat":{"deny":[{"implementation":"octovpn"}]}}"#)
+    let err = load_str(r#"{"site_id":100,"compat":{"deny":[{"implementation":"octovpn"}]}}"#)
         .expect_err("missing software_version");
     assert_eq!(err.code, "OVPN-E2001");
 }
@@ -337,6 +388,7 @@ fn compat_deny_missing_version_is_e2001() {
 fn hangup_reload_exposes_log_allow_and_tls() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "log": {"level": "DEBUG", "format": "json", "ring_size": 32},
           "api": {
             "allow": ["192.0.2.0/24", "2001:db8::/32"],

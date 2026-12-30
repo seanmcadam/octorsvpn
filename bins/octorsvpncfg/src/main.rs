@@ -22,7 +22,7 @@ Usage:
   octorsvpncfg help
 
 Commands:
-  init       Write a minimal pretty-printed config (`{}`)
+  init       Write a minimal pretty-printed config (`site_id` 100)
   validate   Load and validate a config file
   fmt        Pretty-print a config file to stdout
   cert       Write a self-signed certificate and key

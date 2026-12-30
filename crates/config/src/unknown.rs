@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::error::ConfigError;
 
 const ROOT: &[&str] = &[
+    "site_id",
     "sites",
     "endpoints",
     "scheduler",

@@ -7,8 +7,11 @@ use serde_json::Value;
 use crate::error::ConfigError;
 
 /// Minimal valid document written by `octorsvpncfg init`.
+///
+/// Pin fixtures use local `site_id` 100. `docs/CONFIG.md` requires the
+/// key and does not name a default.
 pub fn init_document() -> String {
-    "{\n}\n".to_string()
+    "{\n  \"site_id\": 100\n}\n".to_string()
 }
 
 /// Pretty-print JSON with a 2-space indent and a trailing newline.

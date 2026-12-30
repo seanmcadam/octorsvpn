@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use crate::addr::{IpPrefix, ListenAddr};
 
-/// Root configuration object. Every key is optional on disk.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Root configuration object. `site_id` is required on disk.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// Local site id sent in Hello offset 12 and HelloAck offset 20.
+    /// Unsigned 32-bit integer in `1..=4294967295`. `0` is reserved.
+    pub site_id: u32,
     pub sites: Vec<Site>,
     pub endpoints: Vec<Endpoint>,
     pub scheduler: Scheduler,
