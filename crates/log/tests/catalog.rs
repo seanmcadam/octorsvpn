@@ -24,17 +24,17 @@ const WIRE_CODES: &[(&str, &str)] = &[
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.14");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.20");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "7b4ce4919604d3aa64a91ef8ca3ba5aab0791c77"
+        "e26358879fd79a75aee358dc839dd61745158c29"
     );
 }
 
 #[test]
 fn catalog_loads_every_pin_code() {
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 58);
+    assert_eq!(catalog.len(), 59);
     for code in catalog.codes() {
         assert!(
             code.starts_with("OVPN-"),
@@ -89,6 +89,15 @@ fn catalog_loads_every_pin_code() {
     assert_eq!(
         catalog.get("OVPN-W9005").expect("OVPN-W9005").name,
         "fauxtap-invalid-frame"
+    );
+    assert!(catalog.get("OVPN-W5006").is_some());
+    assert_eq!(
+        catalog.get("OVPN-W5006").expect("OVPN-W5006").introduced_in,
+        "v1.0.0-draft.19"
+    );
+    assert_eq!(
+        catalog.get("OVPN-W5006").expect("OVPN-W5006").name,
+        "site-state-change"
     );
     assert!(catalog.get("OVPN-W3005").is_some());
     assert!(catalog.get("OVPN-E7008").is_some());
@@ -145,7 +154,7 @@ fn catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.14",
+  "protocol": "v1.0.0-draft.20",
   "append_only": true,
   "error_codes_mapping": { "codes": [] },
   "entries": [

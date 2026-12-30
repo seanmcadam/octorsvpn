@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 use octorsvpn_config::{
-    FauxKind, FauxMatch, GeneratorFamily, PathRole, RouteTable, Scheduler, load_path, load_str,
+    FauxKind, FauxMatch, GeneratorFamily, PathRole, RouteTable, Scheduler, config_examples_dir,
+    load_path, load_str,
 };
 
 #[test]
@@ -442,28 +443,37 @@ fn compat_deny_missing_version_is_e2001() {
     let err = load_str(r#"{"site_id":100,"compat":{"deny":[{"implementation":"octovpn"}]}}"#)
         .expect_err("missing software_version");
     assert_eq!(err.code, "OVPN-E2001");
+    let empty_impl = load_str(
+        r#"{"site_id":100,"compat":{"deny":[{"implementation":"","software_version":"1.0.0"}]}}"#,
+    )
+    .expect_err("empty implementation");
+    assert_eq!(empty_impl.code, "OVPN-E2001");
+    let empty_version = load_str(
+        r#"{"site_id":100,"compat":{"deny":[{"implementation":"octovpn","software_version":""}]}}"#,
+    )
+    .expect_err("empty software_version");
+    assert_eq!(empty_version.code, "OVPN-E2001");
 }
 
 #[test]
 fn valid_fauxtun_and_fauxtap_load() {
-    let tun = load_str(
-        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"vectors/faux/fauxtun-ipv4-roundtrip.jsonl","capture":"capture.jsonl"}}]}"#,
-    )
-    .expect("fauxtun");
+    let tun = load_path(config_examples_dir().join("valid-fauxtun.json")).expect("fauxtun");
     let faux = tun.endpoints[0].faux.as_ref().expect("faux");
     assert_eq!(faux.kind, FauxKind::Tun);
     assert_eq!(faux.mtu, 1500);
     assert_eq!(faux.match_mode, FauxMatch::Ordered);
+    assert_eq!(
+        faux.inject,
+        "../../vectors/faux/fauxtun-ipv4-roundtrip.jsonl"
+    );
     assert!(tun.endpoints[0].device.is_empty());
 
-    let tap = load_str(
-        r#"{"site_id":100,"endpoints":[{"name":"fp0","type":"tap","device":{"type":"fauxtap","inject":"vectors/faux/fauxtap-arp-request.jsonl","capture":"capture.jsonl","expect":"vectors/faux/fauxtap-arp-request.expect.jsonl","match":"set","mtu":1500,"mac":"02:11:22:33:44:55"}}]}"#,
-    )
-    .expect("fauxtap");
+    let tap = load_path(config_examples_dir().join("valid-fauxtap.json")).expect("fauxtap");
     let faux = tap.endpoints[0].faux.as_ref().expect("faux");
     assert_eq!(faux.kind, FauxKind::Tap);
-    assert_eq!(faux.match_mode, FauxMatch::Set);
+    assert_eq!(faux.match_mode, FauxMatch::Ordered);
     assert_eq!(faux.mac.as_deref(), Some("02:11:22:33:44:55"));
+    assert_eq!(faux.inject, "../../vectors/faux/fauxtap-arp-request.jsonl");
 }
 
 #[test]
@@ -513,10 +523,22 @@ fn fauxtap_on_tun_and_multicast_mac_are_e2001() {
 
 #[test]
 fn faux_on_site_endpoint_and_unknown_device_key() {
-    let config = load_str(
-        r#"{"site_id":100,"sites":[{"name":"east","id":1,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"missing.jsonl","capture":"out.jsonl"}}]}]}"#,
+    let dir = std::env::temp_dir().join(format!(
+        "octorsvpn-site-faux-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("inject.jsonl"), "{\"t_us\": 0, \"hex\": \"00\"}\n").unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"site_id":100,"sites":[{"name":"east","id":1,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"inject.jsonl","capture":"out.jsonl"}}]}]}"#,
     )
-    .expect("site fauxtun");
+    .unwrap();
+    let config = load_path(&config_path).expect("site fauxtun");
     assert_eq!(
         config.sites[0].endpoints[0]
             .faux
@@ -530,6 +552,63 @@ fn faux_on_site_endpoint_and_unknown_device_key() {
     )
     .expect_err("unknown faux key");
     assert_eq!(unknown.code, "OVPN-E2002");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_faux_inject_is_e2001() {
+    let missing = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"missing.jsonl","capture":"out.jsonl"}}]}"#,
+    )
+    .expect_err("missing inject");
+    assert_eq!(missing.code, "OVPN-E2001");
+
+    let dir = std::env::temp_dir().join(format!(
+        "octorsvpn-missing-inject-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"missing.jsonl","capture":"out.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let err = load_path(&config_path).expect_err("missing inject from config dir");
+    assert_eq!(err.code, "OVPN-E2001");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn faux_inject_does_not_resolve_from_cwd_or_protocol_root() {
+    let dir = std::env::temp_dir().join(format!(
+        "octorsvpn-faux-cwd-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"vectors/faux/fauxtun-ipv4-roundtrip.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let err = load_path(&config_path).expect_err("protocol-root relative inject");
+    assert_eq!(err.code, "OVPN-E2001");
+
+    std::fs::write(
+        &config_path,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"/no/such/octorsvpn-inject.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let missing_abs = load_path(&config_path).expect_err("missing absolute inject");
+    assert_eq!(missing_abs.code, "OVPN-E2001");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -18,7 +18,6 @@ use crate::model::{
     PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site,
     UnderlayKind,
 };
-use crate::pin::protocol_root;
 use crate::schema::validate_schema;
 
 /// Load, default, and validate a config file.
@@ -957,9 +956,11 @@ fn check_faux_inject(
     kind: FauxKind,
     match_mode: FauxMatch,
 ) -> Result<(), ConfigError> {
-    let Some(path) = resolve_inject_path(inject, base) else {
-        return Ok(());
-    };
+    let path = resolve_inject_path(inject, base).ok_or_else(|| {
+        ConfigError::invalid(format!("missing {} inject file {inject}", kind.as_str()))
+            .key(key)
+            .value(inject)
+    })?;
     let text = fs::read_to_string(&path).map_err(|err| {
         ConfigError::invalid(format!(
             "read {} inject {}: {err}",
@@ -997,20 +998,14 @@ fn check_faux_inject(
 
 fn resolve_inject_path(inject: &str, base: Option<&Path>) -> Option<std::path::PathBuf> {
     let given = Path::new(inject);
-    if given.is_file() {
-        return Some(given.to_path_buf());
-    }
-    if let Some(base) = base {
-        let joined = base.join(inject);
-        if joined.is_file() {
-            return Some(joined);
-        }
-    }
-    let pinned = protocol_root().join(inject);
-    if pinned.is_file() {
-        return Some(pinned);
-    }
-    None
+    let path = if given.is_absolute() {
+        given.to_path_buf()
+    } else {
+        // Relative paths resolve against the config directory only.
+        // The process working directory is never consulted.
+        base?.join(inject)
+    };
+    path.is_file().then_some(path)
 }
 
 fn check_history(history: &ApiHistory) -> Result<(), ConfigError> {

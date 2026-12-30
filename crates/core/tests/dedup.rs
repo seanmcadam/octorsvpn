@@ -20,9 +20,15 @@ fn window() -> Window {
     Window::new()
 }
 
+const TEST_SITE: &str = "lab";
+
+fn site_labels() -> [(&'static str, &'static str); 1] {
+    [("site", TEST_SITE)]
+}
+
 fn metered() -> (Registry, Window) {
     let registry = registry();
-    let window = Window::with_metrics(&registry).unwrap_or_else(|err| panic!("{err}"));
+    let window = Window::with_metrics(&registry, TEST_SITE).unwrap_or_else(|err| panic!("{err}"));
     (registry, window)
 }
 
@@ -78,9 +84,10 @@ fn packet_id_zero_is_invalid_and_does_not_reset() {
     assert_eq!(w.check(2, 0), Verdict::Invalid);
     assert_eq!(w.check(1, 4), Verdict::Duplicate);
     assert_eq!(w.session(), Some(1));
-    metrics.assert_eq(NAME_INVALID, &[], 2.0);
-    metrics.assert_eq(NAME_SESSION_RESETS, &[], 0.0);
-    metrics.assert_eq(NAME_ACCEPTED, &[], 1.0);
+    let labels = site_labels();
+    metrics.assert_eq(NAME_INVALID, &labels, 2.0);
+    metrics.assert_eq(NAME_SESSION_RESETS, &labels, 0.0);
+    metrics.assert_eq(NAME_ACCEPTED, &labels, 1.0);
 }
 
 #[test]
@@ -166,8 +173,9 @@ fn session_change_resets_window() {
     assert_eq!(w.session(), Some(2));
     assert_eq!(w.check(2, 1), Verdict::Duplicate);
     assert_eq!(w.check(2, 5), Verdict::New);
-    metrics.assert_eq(NAME_SESSION_RESETS, &[], 1.0);
-    metrics.assert_eq(NAME_ACCEPTED, &[], 4.0);
+    let labels = site_labels();
+    metrics.assert_eq(NAME_SESSION_RESETS, &labels, 1.0);
+    metrics.assert_eq(NAME_ACCEPTED, &labels, 4.0);
 }
 
 #[test]
@@ -197,12 +205,13 @@ fn metrics_count_every_verdict() {
     assert_eq!(w.check(1, 1), Verdict::TooOld);
     assert_eq!(w.check(1, 0), Verdict::Invalid);
     assert_eq!(w.check(2, 3), Verdict::SessionReset);
-    metrics.assert_eq(NAME_ACCEPTED, &[], 3.0);
-    metrics.assert_eq(NAME_DUPLICATES, &[], 1.0);
-    metrics.assert_eq(NAME_TOO_OLD, &[], 1.0);
-    metrics.assert_eq(NAME_INVALID, &[], 1.0);
-    metrics.assert_eq(NAME_SESSION_RESETS, &[], 1.0);
-    metrics.assert_json_eq("v0.11.0-dev", NAME_ACCEPTED, &[], 3.0);
+    let labels = site_labels();
+    metrics.assert_eq(NAME_ACCEPTED, &labels, 3.0);
+    metrics.assert_eq(NAME_DUPLICATES, &labels, 1.0);
+    metrics.assert_eq(NAME_TOO_OLD, &labels, 1.0);
+    metrics.assert_eq(NAME_INVALID, &labels, 1.0);
+    metrics.assert_eq(NAME_SESSION_RESETS, &labels, 1.0);
+    metrics.assert_json_eq("v0.11.0-dev", NAME_ACCEPTED, &labels, 3.0);
 }
 
 #[test]
@@ -229,13 +238,10 @@ fn metric_names_match_the_registry() {
         NAME_INVALID,
     ] {
         let def = catalog.get(name).unwrap_or_else(|| panic!("{name}"));
-        assert!(
-            def.labels.is_empty(),
-            "{name} must stay unlabeled until M13"
-        );
+        assert_eq!(def.labels, vec!["site".to_string()], "{name} requires site");
     }
     let registry = registry();
-    DedupMetrics::register(&registry).unwrap_or_else(|err| panic!("{err}"));
+    DedupMetrics::register(&registry, TEST_SITE).unwrap_or_else(|err| panic!("{err}"));
 }
 
 #[test]
@@ -258,7 +264,7 @@ fn with_metrics_fails_when_a_series_is_missing() {
         fs::write(&path, serde_json::to_vec_pretty(&value).expect("encode")).expect("write");
         let catalog = Catalog::load_from(&path).unwrap_or_else(|err| panic!("{err}"));
         let registry = Registry::new(catalog);
-        let err = Window::with_metrics(&registry).expect_err("missing series");
+        let err = Window::with_metrics(&registry, TEST_SITE).expect_err("missing series");
         assert!(err.contains(missing), "{err}");
         let _ = fs::remove_file(&path);
     }

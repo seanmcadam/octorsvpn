@@ -11,12 +11,12 @@ octorsvpn implements M11. It does not define a local wire layout.
 | --- | --- |
 | `Window` | Sliding bitmap of 4096 Packet IDs for one origin Session. |
 | `Verdict` | `New`, `Duplicate`, `TooOld`, `Invalid`, `SessionReset`. |
-| `DedupMetrics` | Unlabeled counters from the pin registry. |
+| `DedupMetrics` | `dedup_*` counters labeled `{site}` from the pin registry. |
 | `WINDOW_SIZE` | 4096. |
 
-One `Window` tracks one Session. The per-peer table keyed by Node ID and
-Session comes in M13. The window covers the highest accepted ID and the
-4095 IDs below it.
+One `Window` tracks one Session. The per-remote-site table comes in
+M13. The window covers the highest accepted ID and the 4095 IDs below
+it.
 
 ## Implementation
 
@@ -47,10 +47,12 @@ Family-independent.
 
 ## Metrics
 
-Unlabeled until M13:
+Draft.18 requires the `site` label. The standalone M11 window registers
+each series with a caller-supplied remote site name. The window is still
+not wired into the site receive path until M13.
 
-- `dedup_accepted_total`
-- `dedup_duplicates_total`
-- `dedup_too_old_total`
-- `dedup_session_resets_total`
-- `dedup_invalid_total`
+- `dedup_accepted_total{site}`
+- `dedup_duplicates_total{site}`
+- `dedup_too_old_total{site}`
+- `dedup_session_resets_total{site}`
+- `dedup_invalid_total{site}`
