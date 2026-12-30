@@ -2,14 +2,39 @@
 
 use std::fs;
 
-use octorsvpn_config::{config_examples_dir, format_json, init_document, load_str};
+use octorsvpn_config::{
+    config_examples_dir, format_json, init_document_with_site_id, load_str, parse_site_id_arg,
+    random_site_id_with,
+};
 
 #[test]
 fn init_document_is_pretty_minimal_site_id() {
-    let text = init_document();
-    assert_eq!(text, "{\n  \"site_id\": 100\n}\n");
+    let text = init_document_with_site_id(42).expect("site id 42");
+    assert_eq!(text, "{\n  \"site_id\": 42\n}\n");
     let config = load_str(&text).expect("init document loads");
-    assert_eq!(config.site_id, 100);
+    assert_eq!(config.site_id, 42);
+}
+
+#[test]
+fn parse_site_id_rejects_zero_and_garbage() {
+    assert!(parse_site_id_arg("0").is_err());
+    assert!(parse_site_id_arg("nope").is_err());
+    assert!(parse_site_id_arg("4294967296").is_err());
+    assert_eq!(parse_site_id_arg("7").expect("7"), 7);
+}
+
+#[test]
+fn random_site_id_skips_zero_and_differs_across_seeds() {
+    let mut first = [0u32, 11].into_iter();
+    let a = random_site_id_with(&mut || Ok(first.next().expect("draw"))).expect("a");
+    assert_eq!(a, 11);
+    let mut left = [21u32].into_iter();
+    let mut right = [22u32].into_iter();
+    let b = random_site_id_with(&mut || Ok(left.next().expect("draw"))).expect("b");
+    let c = random_site_id_with(&mut || Ok(right.next().expect("draw"))).expect("c");
+    assert_ne!(b, 0);
+    assert_ne!(c, 0);
+    assert_ne!(b, c);
 }
 
 #[test]

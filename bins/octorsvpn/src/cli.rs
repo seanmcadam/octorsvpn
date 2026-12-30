@@ -131,7 +131,10 @@ fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
 fn load_optional_config(path: Option<&str>) -> Result<Config, String> {
     match path {
         Some(path) => load_and_record(path),
-        None => load_str(&init_document()).map_err(|err| err.to_string()),
+        None => {
+            let text = init_document().map_err(|err| err.to_string())?;
+            load_str(&text).map_err(|err| err.to_string())
+        }
     }
 }
 

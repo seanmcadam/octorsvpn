@@ -637,6 +637,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "octorsvpn-compat"
+version = "0.7.0"
+dependencies = [
+ "octorsvpn-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "octorsvpn-config"
 version = "0.7.0"
 dependencies = [
@@ -650,6 +659,7 @@ dependencies = [
 name = "octorsvpn-core"
 version = "0.7.0"
 dependencies = [
+ "octorsvpn-compat",
  "octorsvpn-config",
  "octorsvpn-metrics",
  "octorsvpn-underlay",
@@ -731,6 +741,7 @@ name = "octorsvpncfg"
 version = "0.7.0"
 dependencies = [
  "octorsvpn-config",
+ "serde_json",
 ]
 
 [[package]]

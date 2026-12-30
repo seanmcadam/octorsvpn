@@ -7,6 +7,49 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M8 version handshake: `crates/compat` embeds the pin compatibility
+  table and feature-bit registry. `decide` runs spec §7.3 in order:
+  wire version, site-id loop (`OVPN-E7008`) after the wire check and
+  before the deny list, deny list (table plus local `compat.deny[]`;
+  config can add rows and cannot remove table entries), implementation
+  row, protocol releases, required features, agreed release and
+  features. The higher protocol release decides. Equal release
+  tie-break is larger Hello nonce, then larger Node ID. A full tie
+  means both ends decide from the table. A reject from either side
+  stands and keeps the rejecting end's code. Deny-list and
+  implementation-row checks run peer first, then local. Unknown peer
+  release is `OVPN-E7006`. HelloAck accept may carry Agreed features 0.
+  `crates/core` runs the handshake as an explicit `HandshakeState`
+  enum. Node ID is 16 raw bytes in `node.id`, mode 0600, written
+  atomically. Top-level `state_dir` is accepted as a pre-draft.10
+  extension. Root or systemd defaults to `/var/lib/octovpn`. A
+  non-root user MUST set `state_dir`; the missing-key error uses
+  provisional code `octorsvpn-state-dir-required` until draft.10
+  assigns a catalog code. A corrupt Node ID file is an error and is
+  not regenerated. Hello timeout is 1 s with 5
+  retries (`OVPN-E7004`). Connect backoff starts at 1 s and doubles to
+  30 s. Frames that are neither Hello nor HelloAck before accept are
+  dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello
+  is held in one slot for the whole handshake attempt: a later early
+  HelloAck replaces it, a Hello retry does not clear it, and the slot
+  is cleared only when retries are exhausted or the path reconnects.
+  When the peer Hello arrives, local HelloAck is sent first, then the
+  held ack is replayed. Local site id is top-level config `site_id`.
+  Hello and HelloAck do not take an in-flight limiter slot. Path ID
+  stays sender-local. Session 0 is rejected. Handshake tests use
+  FakeClock, the memory path, impairment, and UDP loopback on IPv4 and
+  IPv6. Metrics: `hello_sent_total`, `hello_received_total`,
+  `hello_accepted_total`, `hello_rejected_total{reason}`,
+  `hello_timeouts_total`, `path_peer_info{path,version,wire}`,
+  `path_data_before_hello_total`. Notes are in `docs/HANDSHAKE.md`.
+  `cargo test -p octorsvpn-compat` and
+  `cargo test -p octorsvpn-core --test handshake`.
+- `octorsvpncfg init` accepts `--site-id <u32>`. The value must be
+  non-zero; `0` or out of range is a usage error. If omitted, init
+  generates a random non-zero `u32` and writes it into the config so
+  it persists. `octorsvpn run` and `check-privileges` with no PATH
+  use the same random generation for the built-in document; that id
+  is not written to disk.
 - CI job `coverage` reports workspace and per-crate source-based
   coverage from `cargo-llvm-cov`. Pull requests get a sticky comment
   with head, base, and delta. The check fails when workspace line
@@ -29,7 +72,7 @@ tag, and a fresh Unreleased section stays at the top.
   is `OVPN-E2001`. A `sites[].id` equal to local `site_id` is
   `OVPN-E2011` local-site-id-conflict. Catalog code `OVPN-E2011`
   loads (54 codes). Pin fixtures carry `site_id` 100. `{}` is no
-  longer valid. `octorsvpncfg init` writes `site_id` 100. Config
+  longer valid. Config
   tests load all 18 valid pin examples and reject all 45 invalid pin
   examples with the code named in `schema/config-invalid-codes.json`.
 - Record draft.9 handshake and Data Packet ID rulings. A HelloAck

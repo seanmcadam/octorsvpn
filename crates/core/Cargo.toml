@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+octorsvpn-compat = { path = "../compat" }
 octorsvpn-metrics = { path = "../metrics" }
 octorsvpn-wire = { path = "../wire" }
 serde_json = "1"

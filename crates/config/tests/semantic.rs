@@ -44,6 +44,31 @@ fn local_site_id_equals_remote_rejected() {
 }
 
 #[test]
+fn state_dir_extension_loads() {
+    let config = load_str(r#"{"site_id":100,"state_dir":"/tmp/octorsvpn-state"}"#)
+        .expect("state_dir extension");
+    assert_eq!(config.state_dir.as_deref(), Some("/tmp/octorsvpn-state"));
+}
+
+#[test]
+fn state_dir_root_default_and_non_root_required() {
+    use octorsvpn_config::{
+        PROVISIONAL_STATE_DIR_REQUIRED, SYSTEM_STATE_DIR, resolve_state_dir_for,
+    };
+    assert_eq!(
+        resolve_state_dir_for(None, true).expect("root default"),
+        SYSTEM_STATE_DIR
+    );
+    let err = resolve_state_dir_for(None, false).expect_err("non-root missing");
+    assert_eq!(err.code, PROVISIONAL_STATE_DIR_REQUIRED);
+    assert!(err.reason.contains("state_dir MUST be set"), "{err:?}");
+    assert_eq!(
+        resolve_state_dir_for(Some("/var/lib/custom"), false).expect("explicit"),
+        "/var/lib/custom"
+    );
+}
+
+#[test]
 fn local_site_id_loads() {
     let config = load_str(r#"{"site_id":100,"sites":[{"name":"lab","id":1}]}"#)
         .expect("distinct local and remote site ids");

@@ -99,13 +99,53 @@ fn init_then_validate() {
         .expect("init");
     assert!(init.status.success(), "{init:?}");
     let text = fs::read_to_string(&path).unwrap();
-    assert_eq!(text, "{\n  \"site_id\": 100\n}\n");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let site_id = value["site_id"].as_u64().expect("site_id");
+    assert_ne!(site_id, 0);
     let validate = bin()
         .args(["validate", path.to_str().unwrap()])
         .output()
         .expect("validate");
     assert!(validate.status.success(), "{validate:?}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn init_site_id_round_trips() {
+    let dir = temp_dir();
+    let path = dir.join("explicit.json");
+    let init = bin()
+        .args(["init", "--site-id", "4242", path.to_str().unwrap()])
+        .output()
+        .expect("init");
+    assert!(init.status.success(), "{init:?}");
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text, "{\n  \"site_id\": 4242\n}\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn init_omitted_site_id_is_nonzero_and_differs() {
+    let first = bin().args(["init"]).output().expect("init 1");
+    let second = bin().args(["init"]).output().expect("init 2");
+    assert!(first.status.success(), "{first:?}");
+    assert!(second.status.success(), "{second:?}");
+    let a: serde_json::Value = serde_json::from_slice(&first.stdout).expect("json 1");
+    let b: serde_json::Value = serde_json::from_slice(&second.stdout).expect("json 2");
+    let id_a = a["site_id"].as_u64().expect("site_id a");
+    let id_b = b["site_id"].as_u64().expect("site_id b");
+    assert_ne!(id_a, 0);
+    assert_ne!(id_b, 0);
+    assert_ne!(id_a, id_b);
+}
+
+#[test]
+fn init_site_id_zero_is_usage_error() {
+    let output = bin()
+        .args(["init", "--site-id", "0"])
+        .output()
+        .expect("init");
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]

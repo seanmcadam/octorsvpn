@@ -17,7 +17,11 @@ and a single path in `crates/core`: IPv4 and IPv6 sockets, Don't
 Fragment, link MTU, message-too-big as an error, one frame per
 datagram, and a plain protector that copies bytes and checks length
 and version. Implementation notes are in
-[`docs/UNDERLAY.md`](docs/UNDERLAY.md). The development plan is in
+[`docs/UNDERLAY.md`](docs/UNDERLAY.md). M8 adds the version handshake
+in `crates/compat` and `crates/core`: Hello and HelloAck first on each
+path, the pin compatibility table, Node ID persistence, and the
+HelloAck-before-Hello hold. Implementation notes are in
+[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -48,7 +52,8 @@ types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
 nonzero site id. Site id 0, an all-zero Node ID, a software version that
 contains `+`, and a header Version that disagrees with the payload Wire
 version are `OVPN-W3001`. Pin vector `helloack-site-id-loop` decodes at
-the codec; the peer-site-id loop check (`OVPN-E7008`) is M8.
+the codec; the peer-site-id loop check (`OVPN-E7008`) runs in the M8
+handshake.
 
 `cargo test -p octorsvpn-core --test testkit` checks the fake clock,
 in-memory path pair (including per-direction MTU drops), impairment
@@ -70,6 +75,14 @@ locally. `cargo test -p octorsvpn-core --test path_udp` sends one frame
 each way on a single path, counts too-big and live wire decode errors,
 and asserts the M7 series from the metrics snapshot. Implementation
 notes are in [`docs/UNDERLAY.md`](docs/UNDERLAY.md).
+
+`cargo test -p octorsvpn-compat` checks the embedded table and the
+spec §7.3 verdict, including site-id loop, deny list, missing release,
+and unadvertised features. `cargo test -p octorsvpn-core --test handshake`
+runs Hello/HelloAck on the fake clock and memory path, impairment
+(loss, reorder, duplicate), the HelloAck-before-Hello hold, handshake
+vectors, and UDP loopback on `127.0.0.1` and `::1`. Notes are in
+[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md).
 
 ## Coverage
 
@@ -136,7 +149,9 @@ typed settings on a generator endpoint and are `OVPN-E2010` on any
 other endpoint type. Top-level `compat.deny[]` rows of
 `implementation` and `software_version` load as typed config for M8.
 Those rows add to the compatibility table deny list and cannot remove
-table entries.
+table entries. Top-level `state_dir` is accepted as a pre-draft.10
+extension for the Node ID directory. Root or systemd defaults to
+`/var/lib/octovpn`. A non-root user MUST set `state_dir`.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path
@@ -159,6 +174,11 @@ when no software tag is available. `check-config` loads and validates a
 config file. `check-privileges [PATH]` reports whether the process holds
 the capabilities the config needs and prints a `setcap` fix on failure.
 Config files are pretty-printed JSON with a 2-space indent.
+`octorsvpncfg init [--site-id ID] [PATH]` writes a minimal document.
+`--site-id` must be a non-zero `u32`. If it is omitted, init writes a
+random non-zero id so the value persists. `octorsvpn run` and
+`check-privileges` with no PATH load a built-in document with the same
+random generation; that id is not saved.
 
 Release notes accumulate in [`CHANGES.md`](CHANGES.md). Logo art is in
 [`art/`](art/).

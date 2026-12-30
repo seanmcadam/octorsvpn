@@ -8,6 +8,9 @@ use crate::error::ConfigError;
 
 const ROOT: &[&str] = &[
     "site_id",
+    // TODO(draft.10): `state_dir` is a pre-draft.10 extension. The draft.9
+    // schema does not name it. Drop this comment when the pin schema does.
+    "state_dir",
     "sites",
     "endpoints",
     "scheduler",

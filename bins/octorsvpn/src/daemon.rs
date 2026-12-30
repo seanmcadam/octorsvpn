@@ -42,7 +42,10 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     };
     let preflight_config = match &config {
         Some(config) => config.clone(),
-        None => load_str(&init_document()).map_err(|err| err.to_string())?,
+        None => {
+            let text = init_document().map_err(|err| err.to_string())?;
+            load_str(&text).map_err(|err| err.to_string())?
+        }
     };
 
     let mut builder = LoggerBuilder::new(catalog, VERSION).metrics(Arc::clone(&registry));
