@@ -79,6 +79,15 @@ fn node_id_rejects_empty_state_dir_and_random_helpers_are_nonzero() {
     let nested = dir.join("nested");
     let id = load_or_create(&nested).expect("create nested");
     assert_ne!(id, [0; 16]);
+    let blocked = dir.join("blocked");
+    fs::write(&blocked, b"file").unwrap();
+    let err = load_or_create(&blocked).expect_err("state dir is a file");
+    assert!(err.contains("nodeid"), "{err}");
+
+    let as_dir = dir.join("as-dir");
+    fs::create_dir_all(as_dir.join("node.id")).unwrap();
+    let err = load_or_create(&as_dir).expect_err("node.id is a directory");
+    assert!(err.contains("nodeid"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -36,8 +36,8 @@ pub use liveness::{
 pub use nodeid::{DEFAULT_STATE_DIR, NODE_ID_FILE, load_or_create, random_session, random_u64};
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
 pub use site::{
-    DropReason, METRICS_FILE, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub,
-    SiteEndpoint, SiteLoop, SiteMetrics, metrics_snapshot_path,
+    DropReason, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub, SiteEndpoint,
+    SiteLoop, SiteMetrics,
 };
 pub use testkit::{
     FakeClock, Family, FamilyCoverage, ImpairmentConfig, ImpairmentShim, MemEnd, MemPathConfig,

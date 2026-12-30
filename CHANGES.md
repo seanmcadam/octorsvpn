@@ -16,8 +16,14 @@ tag, and a fresh Unreleased section stays at the top.
   is the per-Session counter starting at 1. Drop reasons are `no_path`,
   `send`, `endpoint`, and `not_data`. Metrics:
   `site_packets_routed_total{site}`, `site_drops_total{site,reason}`.
-  SIGUSR1 and shutdown write `{state_dir}/metrics.json`. SIGTERM and
-  SIGINT send Close catalog 0 once per Up, Hello, or Connecting path.
+  `octorsvpn run --metrics FILE` writes an atomic mode-0644 snapshot
+  at READY, on SIGUSR1, and at shutdown. Without `--metrics` no
+  snapshot is written. SIGTERM and SIGINT send `STOPPING=1`, Close
+  catalog 0 once per Up, Hello, or Connecting path, drain up to 5 s,
+  then write the snapshot. `sd_notify` sends `READY=1` after paths
+  and endpoints open. SIGHUP reloads log settings live and logs
+  restart-required for other changes. This matches octovpn; spec
+  status pending draft.14.
   `octorsvpn-peer` accepts `--listen`, `--remote`, `--site-id`,
   `--peer-site-id`, `--path`, and `--path-role`. Accept tests send
   10,000 packets at `rate_pps` 2000 on `127.0.0.1` and `::1` with IPv4

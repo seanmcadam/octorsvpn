@@ -14,18 +14,27 @@ M10. It does not define a local wire layout.
 | `DropReason` | `no_path`, `send`, `endpoint`, `not_data`. Labels of `site_drops_total{site,reason}`. |
 | `SchedulerStub` | First path that is Up, in config order. Real ranking is M12. |
 | `SiteMetrics` | `site_packets_routed_total{site}` and the four drop series. |
-| Metrics snapshot | Pretty JSON written to `{state_dir}/metrics.json`. |
+| Metrics snapshot | Pretty JSON written only when `--metrics FILE` is given. |
 
-The pin plan and `docs/CONFIG.md` do not name the metrics file. This
-build writes `{state_dir}/metrics.json` on start, on `SIGUSR1`, and at
-shutdown. There is no CLI status command. The HTTP metrics API is O2.
+`octorsvpn run --metrics FILE` writes the snapshot at READY (right after
+`sd_notify` `READY=1`), on `SIGUSR1`, and at shutdown after the drain.
+Writes are atomic (temp file in the same directory, then rename) with
+mode 0644. The JSON includes `version`. Without `--metrics`, no file is
+written and `SIGUSR1` is a no-op. `state_dir` is not used for the
+snapshot. This matches octovpn; spec status pending draft.14. There is
+no CLI status command. The HTTP metrics API is O2.
 
 ## Implementation
 
 | Piece | Behaviour |
 | --- | --- |
-| `octorsvpn run PATH` | Opens every configured UDP path and every loop, sink, and generator. |
+| `octorsvpn run [--metrics FILE] [PATH]` | Opens every configured UDP path and every loop, sink, and generator. |
 | `octorsvpn run` | No config: starts with no paths. |
+| `sd_notify` | If `NOTIFY_SOCKET` is set, send `READY=1` after paths and endpoints open and `STOPPING=1` on shutdown. Abstract `@` sockets are supported. |
+| `SIGHUP` | Reload config. Log settings apply live. TLS and allowlist changes are logged only. Any other change logs that a restart is required. A bad config logs the error and keeps the old config. |
+| `SIGUSR1` | Write the snapshot when `--metrics` is set. |
+| `SIGTERM` / `SIGINT` | `STOPPING=1`, Close catalog 0, drain up to 5 s, snapshot if `--metrics`, exit 0. |
+| `SIGUSR2` | Not handled. |
 | Top-level endpoints | Join the first site that has paths and no site endpoints of its own. Otherwise they stay loose, as in M6. |
 | Handshake hold | Endpoint reads wait while a started path is still Connecting or Hello, so generator packets are not dropped as `no_path` during handshake. |
 | No path Up | A packet read while every path is Down, or when the site has no paths, is dropped as `no_path`. |
@@ -47,7 +56,7 @@ octorsvpn-peer --mode loop|sink|generator --remote ADDR --site-id N --peer-site-
 
 ```bash
 cargo test -p octorsvpn-core --test site
-cargo test -p octorsvpn --test loopback
+cargo test -p octorsvpn
 ```
 
 Site tests use FakeClock and the memory path. Loopback accept sends

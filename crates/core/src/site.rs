@@ -16,8 +16,6 @@ use crate::path::{PathError, PathState};
 pub const NAME_ROUTED: &str = "site_packets_routed_total";
 /// Registry name: site drops labeled by reason.
 pub const NAME_DROPS: &str = "site_drops_total";
-/// File name written under the resolved `state_dir`.
-pub const METRICS_FILE: &str = "metrics.json";
 
 /// Why the site dropped a packet. Labels of `site_drops_total{site,reason}`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -381,9 +379,4 @@ impl SiteLoop {
         }
         self.metrics.drop(DropReason::Endpoint);
     }
-}
-
-/// Path of the metrics snapshot under a resolved state directory.
-pub fn metrics_snapshot_path(state_dir: &str) -> std::path::PathBuf {
-    std::path::Path::new(state_dir).join(METRICS_FILE)
 }

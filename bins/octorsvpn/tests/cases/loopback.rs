@@ -427,9 +427,6 @@ fn run_in_process(underlay: Family, inner: &str) {
     );
     client.shutdown().expect("client close");
     server.shutdown().expect("server close");
-    client.write_metrics().expect("client metrics");
-    server.write_metrics().expect("server metrics");
-    assert!(client_state.join("metrics.json").is_file());
 }
 
 fn run_two_process(underlay: Family, inner: &str) {
@@ -470,11 +467,29 @@ fn run_two_process(underlay: Family, inner: &str) {
             state_dir: &client_state,
         }),
     );
-    let mut server = Proc::start(&daemon_bin(), &["run", server_cfg.to_str().expect("utf8")]);
+    let server_metrics = dir.join("server-metrics.json");
+    let client_metrics = dir.join("client-metrics.json");
+    let mut server = Proc::start(
+        &daemon_bin(),
+        &[
+            "run",
+            "--metrics",
+            server_metrics.to_str().expect("utf8"),
+            server_cfg.to_str().expect("utf8"),
+        ],
+    );
     server.wait_ready("OVPN-N1001");
-    let mut client = Proc::start(&daemon_bin(), &["run", client_cfg.to_str().expect("utf8")]);
+    let mut client = Proc::start(
+        &daemon_bin(),
+        &[
+            "run",
+            "--metrics",
+            client_metrics.to_str().expect("utf8"),
+            client_cfg.to_str().expect("utf8"),
+        ],
+    );
     client.wait_ready("OVPN-N1001");
-    let metrics = client_state.join("metrics.json");
+    let metrics = client_metrics;
     let mut rtts = Vec::new();
     let deadline = Instant::now() + WAIT;
     loop {
@@ -573,9 +588,17 @@ fn two_process_daemon_to_peer() {
             ],
         );
         peer.wait_ready("OVPN-N9001");
-        let mut client = Proc::start(&daemon_bin(), &["run", client_cfg.to_str().expect("utf8")]);
+        let metrics = dir.join("client-metrics.json");
+        let mut client = Proc::start(
+            &daemon_bin(),
+            &[
+                "run",
+                "--metrics",
+                metrics.to_str().expect("utf8"),
+                client_cfg.to_str().expect("utf8"),
+            ],
+        );
         client.wait_ready("OVPN-N1001");
-        let metrics = client_state.join("metrics.json");
         let snap = wait_received(&metrics, &client, COUNT as f64);
         assert_pass_bar(&snap);
         client.stop();
@@ -604,14 +627,21 @@ fn sigusr1_twice_rewrites_metrics() {
             state.display()
         ),
     );
-    let mut child = Proc::start(&daemon_bin(), &["run", cfg.to_str().unwrap()]);
+    let metrics = dir.join("snap.json");
+    let mut child = Proc::start(
+        &daemon_bin(),
+        &[
+            "run",
+            "--metrics",
+            metrics.to_str().unwrap(),
+            cfg.to_str().unwrap(),
+        ],
+    );
     child.wait_ready("OVPN-N1001");
-    let metrics = state.join("metrics.json");
+    let ready = fs::read_to_string(&metrics).expect("READY dump");
+    assert!(ready.contains("\"version\""), "{ready}");
     child.signal("-USR1");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !metrics.is_file() {
-        thread::sleep(Duration::from_millis(20));
-    }
+    thread::sleep(Duration::from_millis(80));
     let first = fs::read_to_string(&metrics).expect("first dump");
     thread::sleep(Duration::from_millis(50));
     child.signal("-USR1");

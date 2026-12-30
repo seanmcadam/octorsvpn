@@ -25,9 +25,10 @@ HelloAck-before-Hello hold. Implementation notes are in
 RTT, ping-loss EWMA, path events, and a shared in-flight limiter.
 Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md). Unreleased M10
 adds the site loop: `octorsvpn run` opens every configured path and
-endpoint, routes inner packets on the first Up path, and writes
-`{state_dir}/metrics.json` on `SIGUSR1` and at shutdown. Notes are in
-[`docs/SITE.md`](docs/SITE.md). The development plan is in
+endpoint, routes inner packets on the first Up path, and writes a
+metrics snapshot only when `--metrics FILE` is given (READY, `SIGUSR1`,
+and shutdown). This matches octovpn; spec status pending draft.14.
+Notes are in [`docs/SITE.md`](docs/SITE.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -98,9 +99,8 @@ UDP loopback on `127.0.0.1` and `::1`. Raw paths do not ping. Notes
 are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
 
 `cargo test -p octorsvpn-core --test site` runs the M10 site loop on
-FakeClock and the memory path. `cargo test -p octorsvpn --test loopback`
-runs the in-process harness and the two-process gate on `127.0.0.1`
-and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
+FakeClock and the memory path. `cargo test -p octorsvpn` runs the
+in-process harness and the two-process gate on `127.0.0.1` and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
 0 lost and RTT under 50 ms. Notes are in [`docs/SITE.md`](docs/SITE.md).
 
 ## Coverage

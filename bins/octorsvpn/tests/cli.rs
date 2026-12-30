@@ -37,6 +37,7 @@ fn help_lists_m1_commands() {
     for cmd in ["run", "check-config", "check-privileges", "version", "help"] {
         assert!(stdout.contains(cmd), "help missing {cmd}:\n{stdout}");
     }
+    assert!(stdout.contains("--metrics"), "{stdout}");
 }
 
 #[test]
@@ -140,6 +141,17 @@ fn check_privileges_requires_valid_config() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).expect("utf-8");
     assert!(stderr.contains("OVPN-E2002"), "{stderr}");
+}
+
+#[test]
+fn run_rejects_unknown_flag_and_extra_path() {
+    let unknown = bin().args(["run", "--nope"]).output().expect("unknown");
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+    let extra = bin()
+        .args(["run", "a.json", "b.json"])
+        .output()
+        .expect("extra path");
+    assert_eq!(extra.status.code(), Some(2), "{extra:?}");
 }
 
 #[test]
@@ -427,3 +439,10 @@ fn run_exits_on_sigterm() {
         thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[path = "cases/loopback.rs"]
+mod loopback;
+#[path = "cases/runtime.rs"]
+mod runtime;
+#[path = "cases/signals.rs"]
+mod signals;

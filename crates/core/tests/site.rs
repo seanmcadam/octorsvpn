@@ -5,7 +5,7 @@
 use octorsvpn_core::{
     Clock, DropReason, FakeClock, Family, Handshake, HandshakeConfig, HandshakePath, LivePath,
     LivenessConfig, MemEnd, MemPathPair, MetricsAsserter, Path, PathState, RouteDecision,
-    SchedulerStub, SiteEndpoint, SiteLoop, metrics_snapshot_path,
+    SchedulerStub, SiteEndpoint, SiteLoop,
 };
 use octorsvpn_metrics::Registry;
 use octorsvpn_wire::{
@@ -185,12 +185,6 @@ fn scheduler_stub_picks_first_up_path() {
         RouteDecision::Send { path: 1 }
     );
     assert_eq!(stub.pick(&[true, true]), RouteDecision::Send { path: 0 });
-}
-
-#[test]
-fn metrics_snapshot_path_joins_state_dir() {
-    let path = metrics_snapshot_path("/tmp/octorsvpn-state");
-    assert!(path.ends_with("metrics.json"));
 }
 
 #[test]
@@ -614,4 +608,78 @@ fn saturated_site_send_keeps_the_packet() {
         &[("site", "east")],
         1.0,
     );
+}
+
+#[test]
+fn site_accessors_and_out_of_range_datagram() {
+    let registry = registry();
+    let clock = FakeClock::new();
+    let mut site = SiteLoop::new(
+        &registry,
+        "east",
+        vec![live(&registry, "wan", 100, 1, 10, 0x1111_1111, 1)],
+        Vec::new(),
+    )
+    .expect("site");
+    assert_eq!(site.name(), "east");
+    assert_eq!(site.paths().len(), 1);
+    assert!(!site.started(0));
+    assert!(!site.started(9));
+    assert!(site.start_path(9, &clock).expect("oob").is_none());
+    let started = site.start_path(0, &clock).expect("start").expect("hello");
+    assert!(!started.datagrams.is_empty());
+    assert!(site.started(0));
+    assert!(site.start_path(0, &clock).expect("again").is_none());
+    let io = site
+        .on_datagram(&registry, &clock, 9, b"nope")
+        .expect("oob datagram");
+    assert!(io.datagrams.is_empty());
+    let _ = site.paths_mut();
+}
+
+#[test]
+fn site_reconnects_after_ping_loss() {
+    let registry = registry();
+    let clock = FakeClock::new();
+    let (a_end, b_end) = MemPathPair::open();
+    let mut a = SiteLoop::new(
+        &registry,
+        "east",
+        vec![live(&registry, "wan-a", 100, 1, 10, 0x1111_1111, 1)],
+        vec![Box::new(Echo::new())],
+    )
+    .expect("a");
+    let mut b = SiteLoop::new(
+        &registry,
+        "west",
+        vec![live(&registry, "wan-b", 200, 2, 20, 0x2222_2222, 2)],
+        vec![Box::new(Echo::new())],
+    )
+    .expect("b");
+    send_io(&a_end, &a.start_all(&clock).expect("start a"));
+    send_io(&b_end, &b.start_all(&clock).expect("start b"));
+    for _ in 0..16 {
+        for datagram in a_end.recv_ready() {
+            let io = a.on_datagram(&registry, &clock, 0, &datagram).expect("a");
+            send_io_bytes(&a_end, &io.datagrams);
+        }
+        for datagram in b_end.recv_ready() {
+            let io = b.on_datagram(&registry, &clock, 0, &datagram).expect("b");
+            send_io_bytes(&b_end, &io.datagrams);
+        }
+        send_io(&a_end, &a.poll(&registry, &clock).expect("poll a"));
+        send_io(&b_end, &b.poll(&registry, &clock).expect("poll b"));
+    }
+    assert_eq!(a.paths()[0].state(), PathState::Up);
+    for _ in 0..4 {
+        let _ = a.poll(&registry, &clock).expect("ping");
+        clock.advance(std::time::Duration::from_secs(1));
+    }
+    clock.advance(std::time::Duration::from_secs(3));
+    let _ = a.poll(&registry, &clock).expect("down");
+    assert_eq!(a.paths()[0].state(), PathState::Down);
+    clock.advance(std::time::Duration::from_secs(1));
+    let again = a.poll(&registry, &clock).expect("reconnect");
+    assert!(!again.is_empty());
+    assert!(a.started(0));
 }

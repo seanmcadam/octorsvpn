@@ -11,8 +11,7 @@ use octorsvpn_compat::DenyRow;
 use octorsvpn_config::{Config, Endpoint as ConfigEndpoint, PathRole, UnderlayKind, load_str};
 use octorsvpn_core::{
     Clock, Family, Handshake, HandshakeConfig, HandshakePath, LivePath, LivenessConfig, Path,
-    PathError, PathIds, SiteEndpoint, SiteLoop, load_or_create, metrics_snapshot_path,
-    random_session, random_u64,
+    PathError, PathIds, SiteEndpoint, SiteLoop, load_or_create, random_session, random_u64,
 };
 use octorsvpn_endpoint::{Endpoint, OpenedEndpoint, open_config_endpoints};
 use octorsvpn_metrics::Registry;
@@ -47,7 +46,6 @@ pub struct Runtime {
     clock: Arc<dyn Clock>,
     registry: Arc<Registry>,
     state_dir: Option<String>,
-    version: String,
 }
 
 impl Runtime {
@@ -55,7 +53,7 @@ impl Runtime {
     pub fn empty(
         registry: Arc<Registry>,
         clock: Arc<dyn Clock>,
-        version: impl Into<String>,
+        _version: impl Into<String>,
     ) -> Self {
         Self {
             sites: Vec::new(),
@@ -64,7 +62,6 @@ impl Runtime {
             clock,
             registry,
             state_dir: None,
-            version: version.into(),
         }
     }
 
@@ -284,17 +281,18 @@ impl Runtime {
         Ok(())
     }
 
-    /// Write the metrics snapshot to `{state_dir}/metrics.json`.
-    pub fn write_metrics(&self) -> Result<(), String> {
-        let Some(dir) = &self.state_dir else {
-            return Ok(());
-        };
-        write_metrics_file(&self.registry, &self.version, dir)
-    }
-
-    /// Directory used for `node.id` and `metrics.json`.
+    /// Directory used for `node.id`.
     pub fn state_dir(&self) -> Option<&str> {
         self.state_dir.as_deref()
+    }
+
+    /// True when every opened path is Down.
+    pub fn all_paths_down(&self) -> bool {
+        self.sites.iter().all(|site| {
+            site.paths()
+                .iter()
+                .all(|path| path.state() == octorsvpn_core::PathState::Down)
+        })
     }
 
     /// Opened site loops.
@@ -349,21 +347,31 @@ fn send_underlay_best_effort(underlay: &UdpUnderlay, datagrams: &[Vec<u8>]) {
     }
 }
 
-/// Pretty JSON snapshot at `{state_dir}/metrics.json`, written atomically.
-pub fn write_metrics_file(
-    registry: &Registry,
-    version: &str,
-    state_dir: &str,
-) -> Result<(), String> {
+/// Pretty JSON snapshot at `path`, written atomically with mode 0644.
+pub fn write_metrics_file(registry: &Registry, version: &str, path: &str) -> Result<(), String> {
     let mut snap = registry.snapshot();
     snap.version = version.to_string();
     let json = snap.to_pretty_json()?;
-    let path = metrics_snapshot_path(state_dir);
-    if let Some(parent) = path.parent() {
+    let path = std::path::Path::new(path);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent).map_err(|err| format!("metrics dir: {err}"))?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json.as_bytes()).map_err(|err| format!("metrics write: {err}"))?;
-    std::fs::rename(&tmp, &path).map_err(|err| format!("metrics rename: {err}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))
+            .map_err(|err| format!("metrics chmod: {err}"))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|err| format!("metrics rename: {err}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+            .map_err(|err| format!("metrics chmod: {err}"))?;
+    }
     Ok(())
 }

@@ -58,6 +58,12 @@ fn cert_refuses_existing_key_and_creates_parent_dirs() {
     let nested_cert = dir.join("nested").join("api.crt");
     let nested_key = dir.join("nested").join("api.key");
     generate_self_signed(&nested_cert, &nested_key, &[]).expect("default localhost SAN");
+
+    let blocker = dir.join("not-dir");
+    fs::write(&blocker, b"x").unwrap();
+    let err = generate_self_signed(&blocker.join("api.crt"), &dir.join("other.key"), &[])
+        .expect_err("parent is a file");
+    assert_eq!(err.code, "OVPN-E2001");
     let pem = fs::read_to_string(&nested_cert).unwrap();
     assert!(pem.contains("BEGIN CERTIFICATE"), "{pem}");
     let _ = fs::remove_dir_all(&dir);

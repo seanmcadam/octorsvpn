@@ -347,15 +347,12 @@ async fn run_path(
         Some(state_dir.to_string_lossy().into_owned()),
     )?;
     runtime.start_clients()?;
-    runtime.write_metrics()?;
 
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            _ = usr1.recv() => {
-                runtime.write_metrics()?;
-            }
+            _ = usr1.recv() => {}
             _ = tick.tick() => {
                 runtime.tick()?;
             }
@@ -364,7 +361,6 @@ async fn run_path(
         }
     }
     runtime.shutdown()?;
-    runtime.write_metrics()?;
     let _ = std::fs::remove_dir_all(&state_dir);
     Ok(())
 }

@@ -24,15 +24,18 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::runtime::Runtime;
 use crate::version::{COMMIT, VERSION};
 
-pub fn run(config_path: Option<String>) -> Result<(), String> {
+pub fn run(config_path: Option<String>, metrics_path: Option<String>) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|err| format!("tokio runtime: {err}"))?;
-    runtime.block_on(run_async(config_path))
+    runtime.block_on(run_async(config_path, metrics_path))
 }
 
-async fn run_async(config_path: Option<String>) -> Result<(), String> {
+async fn run_async(
+    config_path: Option<String>,
+    metrics_path: Option<String>,
+) -> Result<(), String> {
     let catalog = Catalog::load_pinned()?;
     let registry = Arc::new(Registry::from_pinned_catalog()?);
     register_process(&registry, VERSION, COMMIT, SystemTime::now())?;
@@ -147,13 +150,24 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    crate::notify::notify("READY=1")?;
+    write_snapshot(&registry, metrics_path.as_deref())?;
     logger.emit_catalog(Level::Notice, "OVPN-N1001", Fields::new())?;
-    runtime.write_metrics()?;
 
     loop {
         tokio::select! {
             _ = usr1.recv() => {
-                runtime.write_metrics()?;
+                if metrics_path.is_some() {
+                    write_snapshot(&registry, metrics_path.as_deref())?;
+                } else {
+                    let _ = logger.emit(
+                        Level::Debug,
+                        "core",
+                        "OVPN-N1001",
+                        "metrics snapshot skipped",
+                        Fields::new().reason("no --metrics file"),
+                    );
+                }
             }
             _ = tick.tick() => {
                 runtime.tick()?;
@@ -182,10 +196,26 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
             _ = terminate.recv() => break,
         }
     }
+    crate::notify::notify("STOPPING=1")?;
     runtime.shutdown()?;
-    runtime.write_metrics()?;
+    let drain_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < drain_deadline {
+        runtime.tick()?;
+        if runtime.all_paths_down() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    write_snapshot(&registry, metrics_path.as_deref())?;
     drop(hangup_state);
     Ok(())
+}
+
+fn write_snapshot(registry: &Registry, metrics_path: Option<&str>) -> Result<(), String> {
+    let Some(path) = metrics_path else {
+        return Ok(());
+    };
+    crate::runtime::write_metrics_file(registry, VERSION, path)
 }
 
 fn config_endpoints(config: &Config) -> Vec<&octorsvpn_config::Endpoint> {
@@ -246,8 +276,28 @@ fn reload_on_hangup(
     };
     if restart_required(running, &config) {
         record_reload_restart_required(registry)?;
+        let _ = logger.emit(
+            Level::Notice,
+            "config",
+            "OVPN-N1001",
+            "restart required",
+            Fields::new().reason("sites, paths, or endpoints changed"),
+        );
     }
     let reload = config.hangup_reload();
+    if let Some(previous) = hangup_state.as_ref()
+        && (previous.tls_cert_file != reload.tls_cert_file
+            || previous.tls_key_file != reload.tls_key_file
+            || previous.allow != reload.allow)
+    {
+        let _ = logger.emit(
+            Level::Notice,
+            "config",
+            "OVPN-N1001",
+            "tls or allowlist reload noted",
+            Fields::new().reason("API listener lands in O2"),
+        );
+    }
     apply_log_reload(logger, &reload)?;
     // TLS cert/key bytes and allowlist enforcement bind in O2. Keep the
     // reloaded paths and prefixes so that listener can pick them up.
