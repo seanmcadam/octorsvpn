@@ -503,7 +503,15 @@ fn slot_release_on_timeout_and_close() {
         assert!(!sent.is_empty());
     }
     assert!(pair.a.limiter().inflight() >= 1);
-    pair.a.close(&registry, &clock).expect("close");
+    let close = pair
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("close frame");
+    assert_eq!(
+        decode(&close).expect("decode close").header.frame_type,
+        FrameType::Close.code()
+    );
     assert_eq!(pair.a.state(), PathState::Down);
     assert_eq!(pair.a.limiter().inflight(), 0);
 }
@@ -717,51 +725,150 @@ fn received_close_goes_down() {
     let mut pair = bring_up(&registry, &clock, 32);
     let close = pair
         .b
-        .handshake_path_mut()
-        .path_mut()
-        .encode_frame(&octorsvpn_wire::Frame {
-            header: octorsvpn_wire::Header {
-                version: 1,
-                frame_type: FrameType::Close.code(),
-                flags: 0,
-                path_id: 2,
-                header_len: 32,
-                packet_id: 0,
-                timestamp_us: 1,
-                session: 0x2222_2222,
-                payload_len: 4,
-                auth_ext: 0,
-            },
-            extensions: Vec::new(),
-            extension_bytes: Vec::new(),
-            payload: octorsvpn_wire::Payload::Close(octorsvpn_wire::Close {
-                catalog: 0,
-                reserved: 0,
-            }),
-            reserved_payload_nonzero: false,
-            reserved_fields: Vec::new(),
-        })
-        .expect("close");
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("frame");
+    let decoded = decode(&close).expect("decode");
+    match decoded.payload {
+        octorsvpn_wire::Payload::Close(payload) => assert_eq!(payload.catalog, 0),
+        other => panic!("{other:?}"),
+    }
     pair.b_end.send(&close).expect("send close");
     pump(&mut pair, &registry, &clock);
     assert_eq!(pair.a.state(), PathState::Down);
+    assert_eq!(pair.b.state(), PathState::Down);
 }
 
 #[test]
-fn local_close_emits_no_close_frame() {
+fn local_close_emits_close_code_zero_once_for_active_states() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+
+    let mut connecting = open_mem(&registry, clock.clone(), None, 32);
+    assert_eq!(connecting.a.state(), PathState::Connecting);
+    let close = connecting
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("connecting close");
+    match decode(&close).expect("decode").payload {
+        octorsvpn_wire::Payload::Close(payload) => assert_eq!(payload.catalog, 0),
+        other => panic!("{other:?}"),
+    }
+    connecting.a_end.send(&close).expect("send");
+    assert!(
+        connecting
+            .a
+            .close(&registry, &clock)
+            .expect("again")
+            .is_none()
+    );
+
+    let mut hello = open_mem(&registry, clock.clone(), None, 32);
+    let _ = hello.a.start(&clock).expect("start");
+    assert_eq!(hello.a.state(), PathState::Hello);
+    let close = hello
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("hello close");
+    match decode(&close).expect("decode").payload {
+        octorsvpn_wire::Payload::Close(payload) => assert_eq!(payload.catalog, 0),
+        other => panic!("{other:?}"),
+    }
+
+    let mut up = bring_up(&registry, &clock, 32);
+    let close =
+        up.a.close(&registry, &clock)
+            .expect("close")
+            .expect("up close");
+    match decode(&close).expect("decode").payload {
+        octorsvpn_wire::Payload::Close(payload) => assert_eq!(payload.catalog, 0),
+        other => panic!("{other:?}"),
+    }
+    up.a_end.send(&close).expect("send");
+    let captured = up.b_end.recv_ready();
+    assert_eq!(
+        captured
+            .iter()
+            .filter(|datagram| datagram[1] == FrameType::Close.code())
+            .count(),
+        1
+    );
+    assert!(up.a.close(&registry, &clock).expect("second").is_none());
+}
+
+#[test]
+fn local_close_send_error_is_ignored_and_path_stays_down() {
     let registry = pinned_registry();
     let clock = FakeClock::new();
     let mut pair = bring_up(&registry, &clock, 32);
-    pair.a.close(&registry, &clock).expect("close");
+    let close = pair
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("frame");
+    // Discard the datagram to simulate a send failure. Close is not retried.
+    let _ = close;
     assert_eq!(pair.a.state(), PathState::Down);
-    let captured = pair.b_end.recv_ready();
-    assert!(
-        captured
-            .iter()
-            .all(|datagram| datagram[1] != FrameType::Close.code()),
-        "local close must not emit a Close frame"
-    );
+    assert!(pair.a.close(&registry, &clock).expect("no retry").is_none());
+}
+
+#[test]
+fn lost_close_peer_goes_down_after_three_lost_pings() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = bring_up(&registry, &clock, 32);
+    let close = pair
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("frame");
+    // Drop the Close. Impairment loss of 1.0 is the same outcome: B never
+    // sees the frame.
+    let _ = close;
+    assert_eq!(pair.a.state(), PathState::Down);
     assert_eq!(pair.b.state(), PathState::Up);
+    drive_three_lost_pings(&mut pair, &registry, &clock);
+    assert_eq!(pair.b.state(), PathState::Down);
+}
+
+#[test]
+fn impaired_close_drop_peer_goes_down_after_three_lost_pings() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = bring_up(&registry, &clock, 32);
+    let close = pair
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("frame");
+    let cfg = MemPathConfig {
+        impair_ab: Some(ImpairmentConfig {
+            loss: 1.0,
+            ..ImpairmentConfig::default()
+        }),
+        ..MemPathConfig::default()
+    };
+    let (drop_a, drop_b) = MemPathPair::open_with(cfg, clock.clone()).expect("drop path");
+    drop_a.send(&close).expect("impaired send");
+    assert!(drop_b.recv_ready().is_empty());
+    assert_eq!(pair.b.state(), PathState::Up);
+    drive_three_lost_pings(&mut pair, &registry, &clock);
+    assert_eq!(pair.b.state(), PathState::Down);
+}
+
+fn drive_three_lost_pings(pair: &mut Pair, registry: &Registry, clock: &FakeClock) {
+    clock.advance(PING_INTERVAL);
+    for _ in 0..3 {
+        let sent = pair.b.poll(registry, clock).expect("ping");
+        assert!(!sent.is_empty());
+        send_all(&pair.b_end, &sent);
+        pump(pair, registry, clock);
+        clock.advance(PING_INTERVAL);
+    }
+    clock.advance(PONG_TIMEOUT);
+    let _ = pair.b.poll(registry, clock).expect("timeouts");
 }
 
 #[test]
@@ -934,13 +1041,23 @@ fn send_before_up_is_not_ready_and_after_close_is_closed() {
         .expect_err("not ready");
     assert_eq!(err, PathError::NotReady);
     handshake_up(&mut pair, &registry, &clock);
-    pair.a.close(&registry, &clock).expect("close");
+    let close = pair
+        .a
+        .close(&registry, &clock)
+        .expect("close")
+        .expect("frame");
+    assert_eq!(decode(&close).expect("d").header.frame_type, 6);
     let err = pair
         .a
         .send_data(&registry, &clock, b"x")
         .expect_err("closed");
     assert_eq!(err, PathError::Closed);
-    pair.a.close(&registry, &clock).expect("already down");
+    assert!(
+        pair.a
+            .close(&registry, &clock)
+            .expect("already down")
+            .is_none()
+    );
     assert_eq!(pair.a.state(), PathState::Down);
 }
 

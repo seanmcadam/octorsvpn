@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
-use octorsvpn_wire::{Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
+use octorsvpn_wire::{Close, Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
 
 use crate::clock::Clock;
 use crate::handshake::{
@@ -577,14 +577,33 @@ impl LivePath {
         encoded
     }
 
-    /// Local shutdown. Sends no Close frame. Goes straight to Down and
-    /// releases Ping slots.
-    pub fn close(&mut self, registry: &Registry, clock: &dyn Clock) -> Result<(), PathError> {
-        if matches!(self.hs.path().state(), PathState::Down) {
-            return Ok(());
+    /// Local graceful shutdown. Paths in Up, Hello, or Connecting send
+    /// Close catalog 0 once, best effort. Encode failure is ignored.
+    /// Down and Closing send nothing. State goes straight to Down.
+    pub fn close(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Option<Vec<u8>>, PathError> {
+        let state = self.hs.path().state();
+        if matches!(state, PathState::Down | PathState::Closing) {
+            return Ok(None);
         }
+        let close = if matches!(
+            state,
+            PathState::Up | PathState::Hello | PathState::Connecting
+        ) {
+            let frame = close_frame(
+                self.hs.path().id(),
+                self.hs.path().session(),
+                clock.now_us(),
+            );
+            self.hs.path_mut().encode_frame(&frame).ok()
+        } else {
+            None
+        };
         self.go_down(registry, clock, false);
-        Ok(())
+        Ok(close)
     }
 
     /// Reconnect after a ping-triggered Down once the backoff has elapsed.
@@ -717,6 +736,10 @@ impl LivePath {
         frame: Frame,
         io: &mut LiveIo,
     ) -> Result<(), PathError> {
+        if let Payload::Close(_) = frame.payload {
+            self.go_down(registry, clock, false);
+            return Ok(());
+        }
         if self.hs.path().state() != PathState::Up {
             return Ok(());
         }
@@ -732,9 +755,6 @@ impl LivePath {
             }
             Payload::Pong(ping) => {
                 self.on_pong(clock, ping.sequence, frame.header.timestamp_us);
-            }
-            Payload::Close(_) => {
-                self.go_down(registry, clock, false);
             }
             Payload::Data(_) => io.deliver.push(frame),
             _ => io.deliver.push(frame),
@@ -895,6 +915,31 @@ fn pong_frame(path_id: u16, session: u32, timestamp_us: u64, sequence: u32) -> F
         extension_bytes: Vec::new(),
         payload: Payload::Pong(Ping {
             sequence,
+            reserved: 0,
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn close_frame(path_id: u16, session: u32, timestamp_us: u64) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Close.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: 4,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Close(Close {
+            catalog: 0,
             reserved: 0,
         }),
         reserved_payload_nonzero: false,
