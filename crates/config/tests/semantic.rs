@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use octorsvpn_config::{GeneratorFamily, PathRole, RouteTable, Scheduler, load_str};
+use octorsvpn_config::{
+    FauxKind, FauxMatch, GeneratorFamily, PathRole, RouteTable, Scheduler, load_path, load_str,
+};
 
 #[test]
 fn duplicate_site_names_rejected() {
@@ -71,6 +73,14 @@ fn empty_tls_state_dir_is_e2001() {
     let err = load_str(r#"{"site_id":100,"api":{"tls":{"state_dir":""}}}"#)
         .expect_err("empty tls state_dir");
     assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn load_omitting_state_dir_does_not_raise_e2012() {
+    let config = load_str(r#"{"site_id":100}"#).expect("omit state_dir");
+    assert!(config.state_dir.is_none());
+    let err = octorsvpn_config::resolve_state_dir_for(None, false).expect_err("startup");
+    assert_eq!(err.code, "OVPN-E2012");
 }
 
 #[test]
@@ -432,6 +442,176 @@ fn compat_deny_missing_version_is_e2001() {
     let err = load_str(r#"{"site_id":100,"compat":{"deny":[{"implementation":"octovpn"}]}}"#)
         .expect_err("missing software_version");
     assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn valid_fauxtun_and_fauxtap_load() {
+    let tun = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"vectors/faux/fauxtun-ipv4-roundtrip.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .expect("fauxtun");
+    let faux = tun.endpoints[0].faux.as_ref().expect("faux");
+    assert_eq!(faux.kind, FauxKind::Tun);
+    assert_eq!(faux.mtu, 1500);
+    assert_eq!(faux.match_mode, FauxMatch::Ordered);
+    assert!(tun.endpoints[0].device.is_empty());
+
+    let tap = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"fp0","type":"tap","device":{"type":"fauxtap","inject":"vectors/faux/fauxtap-arp-request.jsonl","capture":"capture.jsonl","expect":"vectors/faux/fauxtap-arp-request.expect.jsonl","match":"set","mtu":1500,"mac":"02:11:22:33:44:55"}}]}"#,
+    )
+    .expect("fauxtap");
+    let faux = tap.endpoints[0].faux.as_ref().expect("faux");
+    assert_eq!(faux.kind, FauxKind::Tap);
+    assert_eq!(faux.match_mode, FauxMatch::Set);
+    assert_eq!(faux.mac.as_deref(), Some("02:11:22:33:44:55"));
+}
+
+#[test]
+fn fauxtun_on_tap_is_e2001() {
+    let err = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"bad0","type":"tap","device":{"type":"fauxtun","inject":"inject.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .expect_err("fauxtun on tap");
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn faux_precreated_and_fauxtun_mac_are_e2001() {
+    let precreated = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","precreated":true,"device":{"type":"fauxtun","inject":"in.jsonl","capture":"out.jsonl"}}]}"#,
+    )
+    .expect_err("precreated faux");
+    assert_eq!(precreated.code, "OVPN-E2001");
+    let mac = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"in.jsonl","capture":"out.jsonl","mac":"02:11:22:33:44:55"}}]}"#,
+    )
+    .expect_err("fauxtun mac");
+    assert_eq!(mac.code, "OVPN-E2001");
+}
+
+#[test]
+fn faux_kind_and_match_labels() {
+    assert_eq!(FauxKind::Tun.as_str(), "fauxtun");
+    assert_eq!(FauxKind::Tap.as_str(), "fauxtap");
+    assert_eq!(FauxMatch::Ordered.as_str(), "ordered");
+    assert_eq!(FauxMatch::Set.as_str(), "set");
+}
+
+#[test]
+fn fauxtap_on_tun_and_multicast_mac_are_e2001() {
+    let tap_on_tun = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtap","inject":"in.jsonl","capture":"out.jsonl"}}]}"#,
+    )
+    .expect_err("fauxtap on tun");
+    assert_eq!(tap_on_tun.code, "OVPN-E2001");
+    let multicast = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"fp0","type":"tap","device":{"type":"fauxtap","inject":"in.jsonl","capture":"out.jsonl","mac":"01:11:22:33:44:55"}}]}"#,
+    )
+    .expect_err("multicast mac");
+    assert_eq!(multicast.code, "OVPN-E2001");
+}
+
+#[test]
+fn faux_on_site_endpoint_and_unknown_device_key() {
+    let config = load_str(
+        r#"{"site_id":100,"sites":[{"name":"east","id":1,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"missing.jsonl","capture":"out.jsonl"}}]}]}"#,
+    )
+    .expect("site fauxtun");
+    assert_eq!(
+        config.sites[0].endpoints[0]
+            .faux
+            .as_ref()
+            .expect("faux")
+            .kind,
+        FauxKind::Tun
+    );
+    let unknown = load_str(
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"in.jsonl","capture":"out.jsonl","extra":true}}]}"#,
+    )
+    .expect_err("unknown faux key");
+    assert_eq!(unknown.code, "OVPN-E2002");
+}
+
+#[test]
+fn faux_inject_relative_to_config_and_script_errors() {
+    let dir = std::env::temp_dir().join(format!(
+        "octorsvpn-faux-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("ok.jsonl"),
+        "\n{\"t_us\": 1, \"hex\": \"00\"}\n{\"t_us\": 1, \"hex\": \"00\"}\n",
+    )
+    .unwrap();
+    let config = dir.join("config.json");
+    std::fs::write(
+        &config,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"ok.jsonl","capture":"capture.jsonl","match":"ordered"}}]}"#,
+    )
+    .unwrap();
+    load_path(&config).expect("ordered inject");
+
+    std::fs::write(dir.join("bad.jsonl"), "not-json\n").unwrap();
+    std::fs::write(
+        &config,
+        r#"{"site_id":100,"endpoints":[{"name":"fp0","type":"tap","device":{"type":"fauxtap","inject":"bad.jsonl","capture":"capture.jsonl","match":"set"}}]}"#,
+    )
+    .unwrap();
+    let bad = load_path(&config).expect_err("bad jsonl");
+    assert_eq!(bad.code, "OVPN-E2001");
+
+    std::fs::write(dir.join("notime.jsonl"), "{\"hex\":\"00\"}\n").unwrap();
+    std::fs::write(
+        &config,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"notime.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let missing_t = load_path(&config).expect_err("missing t_us");
+    assert_eq!(missing_t.code, "OVPN-E2001");
+
+    std::fs::write(dir.join("badutf.jsonl"), [0xff, 0xfe, 0xfd]).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"badutf.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let unread = load_path(&config).expect_err("inject is not utf-8");
+    assert_eq!(unread.code, "OVPN-E2001");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn decreasing_faux_inject_t_us_is_e2013() {
+    let dir = std::env::temp_dir().join(format!(
+        "octorsvpn-e2013-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let inject = dir.join("inject.jsonl");
+    std::fs::write(
+        &inject,
+        "{\"t_us\": 20, \"hex\": \"00\"}\n{\"t_us\": 10, \"hex\": \"00\"}\n",
+    )
+    .unwrap();
+    let config = dir.join("config.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"site_id":100,"endpoints":[{{"name":"ft0","type":"tun","device":{{"type":"fauxtun","inject":"{}","capture":"capture.jsonl"}}}}]}}"#,
+            inject.display()
+        ),
+    )
+    .unwrap();
+    let err = load_path(&config).expect_err("decreasing t_us");
+    assert_eq!(err.code, "OVPN-E2013");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

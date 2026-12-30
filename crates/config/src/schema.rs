@@ -44,6 +44,7 @@ pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
     reject_path_roles(instance)?;
     reject_route_tables(instance)?;
     reject_generator_keys(instance)?;
+    reject_faux_devices(instance)?;
     reject_history_pair(instance)?;
     reject_tls_mismatch(instance)?;
     reject_invalid_addresses(instance)?;
@@ -356,6 +357,69 @@ fn reject_endpoint_generator_keys(
         }
     }
     Ok(())
+}
+
+fn reject_faux_devices(instance: &Value) -> Result<(), ConfigError> {
+    reject_endpoint_faux_devices("endpoints", instance.get("endpoints"))?;
+    if let Some(sites) = instance.get("sites").and_then(Value::as_array) {
+        for (index, site) in sites.iter().enumerate() {
+            reject_endpoint_faux_devices(
+                &format!("sites[{index}].endpoints"),
+                site.get("endpoints"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn reject_endpoint_faux_devices(
+    prefix: &str,
+    endpoints: Option<&Value>,
+) -> Result<(), ConfigError> {
+    let Some(items) = endpoints.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for (index, endpoint) in items.iter().enumerate() {
+        let Some(obj) = endpoint.as_object() else {
+            continue;
+        };
+        let Some(device) = obj.get("device") else {
+            continue;
+        };
+        let Some(faux) = device.as_object() else {
+            continue;
+        };
+        let key = format!("{prefix}[{index}].device");
+        let kind = faux.get("type").and_then(Value::as_str).unwrap_or("");
+        let endpoint_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "fauxtun" && endpoint_type != "tun" {
+            return Err(ConfigError::invalid("fauxtun requires endpoint type tun").key(key));
+        }
+        if kind == "fauxtap" && endpoint_type != "tap" {
+            return Err(ConfigError::invalid("fauxtap requires endpoint type tap").key(key));
+        }
+        if obj.get("precreated").and_then(Value::as_bool) == Some(true) {
+            return Err(ConfigError::invalid("faux device must not set precreated").key(key));
+        }
+        if kind == "fauxtun" && faux.contains_key("mac") {
+            return Err(ConfigError::invalid("fauxtun must not set mac").key(format!("{key}.mac")));
+        }
+        if let Some(mac) = faux.get("mac").and_then(Value::as_str)
+            && mac_is_multicast(mac)
+        {
+            return Err(ConfigError::invalid("fauxtap MAC MUST NOT be multicast")
+                .key(format!("{key}.mac"))
+                .value(mac));
+        }
+    }
+    Ok(())
+}
+
+fn mac_is_multicast(mac: &str) -> bool {
+    let Some(first) = mac.split(':').next() else {
+        return false;
+    };
+    u8::from_str_radix(first, 16).is_ok_and(|octet| octet & 0x01 == 1)
 }
 
 fn json_u64(value: &Value) -> Option<u64> {

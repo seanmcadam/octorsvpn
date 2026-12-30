@@ -7,6 +7,36 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.10` (tag object
+  `fab2aa46791e0f3ca7dd1b79dead84661c25707a`, commit
+  `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1`) to annotated tag
+  `v1.0.0-draft.12` (tag object
+  `2fba17e5913e8c5e7b8690c6e40b8783b3b5d195`, commit
+  `a28ca174a0e61633043935ebdce636059eff4598`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.12`. New wire vectors
+  `close-code-0` and `close-during-hello` are labelled
+  `v1.0.0-draft.11`. The vector harness claimed release is
+  `v1.0.0-draft.12` and runs 45 vectors (25 decode, 20 reject).
+- Close catalog 0 is graceful close. A receiver takes the path Down
+  immediately, including during Connecting or Hello. `OVPN-W3003` does
+  not apply to that Close. M9 already sends Close code 0 once on local
+  graceful shutdown for Up, Hello, or Connecting paths. Catalog codes
+  `OVPN-E2013`, `OVPN-W9004`, and `OVPN-W9005` load (58 codes).
+  Metrics registry loads 140 entries, including unlabeled
+  `dedup_invalid_total`. `path_state` is Down=0, Connecting=1,
+  Hello=2, Up=3, Closing=4. Probing reports Up=3.
+- Draft.12 `docs/CONFIG.md`: `OVPN-E2012` is a startup check that
+  resolves the effective `state_dir`, not a load or schema error.
+  `check-config` and pin valid fixtures MAY omit `state_dir`.
+- Config loader accepts faux `device` objects. `fauxtun` belongs on
+  `tun`, `fauxtap` on `tap`. A faux device MUST NOT set `precreated`.
+  `fauxtun` MUST NOT set `mac`. Default faux `mtu` is 1500, floor 576.
+  A readable inject script whose `t_us` decreases is `OVPN-E2013`.
+  Pin fixtures: 21 valid examples load; 47 invalid examples fail with
+  the named catalog code. fauxtun and fauxtap devices themselves stay
+  later milestones.
 - M9 ping and path stats: after Up, `LivePath` sends Ping every 1 s and
   expects a Pong that echoes sequence and Timestamp. Pong timeout is 3 s.
   Three consecutive lost Pings go Closing then Down, then reconnect with
@@ -15,9 +45,7 @@ tag, and a fresh Unreleased section stays at the top.
   on Up, Hello, or Connecting paths, then goes straight to Down. Down
   and Closing send nothing. A peer that receives Close code 0 goes Down
   immediately; 3 lost Pings remain the fallback if the Close is lost.
-  Close code 0 on local shutdown, normative in draft.11
-  (octovpn-protocol PR #20); will verify against draft.11 vectors at
-  re-pin. RTT is RFC 6298
+  Close code 0 on local shutdown is normative in draft.11. RTT is RFC 6298
   SRTT/RTTVAR; RTO is recorded and the Pong timeout stays 3 s. Loss is
   an EWMA of ping hits and misses. One in-flight limiter per path covers
   Pings and Data (default 32, minimum 3). Hello and HelloAck take no
@@ -29,7 +57,8 @@ tag, and a fresh Unreleased section stays at the top.
   codec refuses Packet ID 0 on Data and Fragment; Path assigns the
   counter before encode. After `u64::MAX` the next Data send fails.
   Raw paths do not ping. `path_state` keeps Down=0,
-  Connecting=1, Hello=2, Up=3 and adds Closing=4. Stats are metrics plus
+  Connecting=1, Hello=2, Up=3 and adds Closing=4. Probing reports Up=3.
+  Stats are metrics plus
   `stats()` and `events()`. Latency events wait for M12. Tests:
   `cargo test -p octorsvpn-core --test liveness`. Notes are in
   `docs/LIVENESS.md`.

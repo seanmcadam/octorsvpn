@@ -31,7 +31,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.10`.
+annotated tag `v1.0.0-draft.12`.
 
 ## Build and test
 
@@ -48,7 +48,7 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (43 at `v1.0.0-draft.10`: decode, reject,
+runs every pin vector (45 at `v1.0.0-draft.12`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
@@ -145,7 +145,7 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(19 at this pin), rejects every `invalid-*.json` example (46 at this
+(21 at this pin), rejects every `invalid-*.json` example (47 at this
 pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and
@@ -161,8 +161,14 @@ other endpoint type. Top-level `compat.deny[]` rows of
 Those rows add to the compatibility table deny list and cannot remove
 table entries. Top-level `state_dir` holds `node.id`. Root or systemd
 defaults to `/var/lib/octovpn`. A non-root process outside systemd MUST
-set `state_dir` (`OVPN-E2012`). Empty `state_dir` is `OVPN-E2001`.
-`api.tls.state_dir` defaults to top-level `state_dir`.
+set `state_dir` (`OVPN-E2012`). Draft.12 `docs/CONFIG.md` records
+that `OVPN-E2012` is a startup check that resolves the effective
+`state_dir`, not a load or schema error, so `check-config` does not
+apply it and valid fixtures MAY omit `state_dir`. Empty `state_dir`
+is `OVPN-E2001`. `api.tls.state_dir` defaults to top-level `state_dir`. Endpoint
+`device` MAY be a faux object (`fauxtun` on `tun`, `fauxtap` on
+`tap`). A decreasing inject `t_us` is `OVPN-E2013`. The devices
+themselves are later milestones.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

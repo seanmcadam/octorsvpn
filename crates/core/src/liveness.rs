@@ -736,7 +736,11 @@ impl LivePath {
         frame: Frame,
         io: &mut LiveIo,
     ) -> Result<(), PathError> {
-        if let Payload::Close(_) = frame.payload {
+        if let Payload::Close(close) = frame.payload {
+            if close.catalog != 0 {
+                self.hs.path_mut().set_state(PathState::Closing);
+                self.sync_state();
+            }
             self.go_down(registry, clock, false);
             return Ok(());
         }

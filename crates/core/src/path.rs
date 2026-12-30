@@ -17,8 +17,9 @@ use crate::testkit::Family;
 
 /// Spec §8.1 path states.
 ///
-/// `path_state` keeps the M8 numbers and adds Closing=4. Probing is 5
-/// so the earlier values stay stable.
+/// Spec §8.1 path states. `path_state` encodes Down=0, Connecting=1,
+/// Hello=2, Up=3, Closing=4. Probing is an MTU-search phase of a path
+/// that is otherwise Up and has no separate gauge value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathState {
     Down,
@@ -36,9 +37,8 @@ impl PathState {
             Self::Down => 0.0,
             Self::Connecting => 1.0,
             Self::Hello => 2.0,
-            Self::Up => 3.0,
+            Self::Up | Self::Probing => 3.0,
             Self::Closing => 4.0,
-            Self::Probing => 5.0,
         }
     }
 }
