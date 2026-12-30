@@ -44,23 +44,44 @@ fn local_site_id_equals_remote_rejected() {
 }
 
 #[test]
-fn state_dir_extension_loads() {
-    let config = load_str(r#"{"site_id":100,"state_dir":"/tmp/octorsvpn-state"}"#)
-        .expect("state_dir extension");
+fn state_dir_loads_from_the_pin_schema() {
+    let config =
+        load_str(r#"{"site_id":100,"state_dir":"/tmp/octorsvpn-state"}"#).expect("state_dir");
     assert_eq!(config.state_dir.as_deref(), Some("/tmp/octorsvpn-state"));
+    assert_eq!(config.api.tls.state_dir, "/tmp/octorsvpn-state");
+}
+
+#[test]
+fn tls_state_dir_defaults_to_top_level_state_dir() {
+    let omitted_tls = load_str(
+        r#"{"site_id":100,"state_dir":"/var/lib/custom","api":{"tls":{"cert_file":"","key_file":""}}}"#,
+    )
+    .expect("tls omitted state_dir");
+    assert_eq!(omitted_tls.api.tls.state_dir, "/var/lib/custom");
+
+    let explicit = load_str(
+        r#"{"site_id":100,"state_dir":"/var/lib/custom","api":{"tls":{"state_dir":"/var/lib/tls"}}}"#,
+    )
+    .expect("tls explicit state_dir");
+    assert_eq!(explicit.api.tls.state_dir, "/var/lib/tls");
+}
+
+#[test]
+fn empty_tls_state_dir_is_e2001() {
+    let err = load_str(r#"{"site_id":100,"api":{"tls":{"state_dir":""}}}"#)
+        .expect_err("empty tls state_dir");
+    assert_eq!(err.code, "OVPN-E2001");
 }
 
 #[test]
 fn state_dir_root_default_and_non_root_required() {
-    use octorsvpn_config::{
-        PROVISIONAL_STATE_DIR_REQUIRED, SYSTEM_STATE_DIR, resolve_state_dir_for,
-    };
+    use octorsvpn_config::{SYSTEM_STATE_DIR, resolve_state_dir_for};
     assert_eq!(
         resolve_state_dir_for(None, true).expect("root default"),
         SYSTEM_STATE_DIR
     );
     let err = resolve_state_dir_for(None, false).expect_err("non-root missing");
-    assert_eq!(err.code, PROVISIONAL_STATE_DIR_REQUIRED);
+    assert_eq!(err.code, "OVPN-E2012");
     assert!(err.reason.contains("state_dir MUST be set"), "{err:?}");
     assert_eq!(
         resolve_state_dir_for(Some("/var/lib/custom"), false).expect("explicit"),
@@ -214,6 +235,8 @@ fn reserved_adaptive_keys_rejected() {
     let err =
         load_str(r#"{"site_id":100,"scheduler":{"adapt_hold":"30s"}}"#).expect_err("reserved key");
     assert_eq!(err.code, "OVPN-E2007");
+    let text = err.to_string();
+    assert!(text.contains("reserved config key"), "{text}");
 }
 
 #[test]
@@ -223,6 +246,8 @@ fn path_role_required() {
     )
     .expect_err("missing role");
     assert_eq!(err.code, "OVPN-E2008");
+    let text = err.to_string();
+    assert!(text.contains("invalid path role"), "{text}");
 }
 
 #[test]

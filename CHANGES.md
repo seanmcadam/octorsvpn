@@ -7,6 +7,30 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.9` (tag object
+  `da4ca8f72cb9a5ab30a62b2f6b3e539ba99e2473`, commit
+  `a09897d0e9bdd824be98e97ba0a841126ffb5bb6`) to annotated tag
+  `v1.0.0-draft.10` (tag object
+  `fab2aa46791e0f3ca7dd1b79dead84661c25707a`, commit
+  `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.10`. New wire vector
+  `data-packet-id-zero` is labelled `v1.0.0-draft.10`. The vector
+  harness claimed release is `v1.0.0-draft.10` and runs 43 vectors
+  (23 decode, 20 reject).
+- Align M8 handshake docs with draft.10: one early HelloAck slot for
+  the whole handshake attempt, kept across Hello retries, dropped on
+  `OVPN-E7004` or reconnect. Deny-list and implementation-row checks
+  cover both ends, peer first. A full tie needs no new catalog code.
+- Top-level `state_dir` is a pin schema key. Empty `state_dir` is
+  `OVPN-E2001`. A non-root process outside systemd MUST set
+  `state_dir` (`OVPN-E2012`). `api.tls.state_dir` defaults to
+  top-level `state_dir`. Catalog code `OVPN-E2012` loads (55 codes).
+  Config tests load 19 valid pin examples and reject 46 invalid pin
+  examples.
+- Codec rejects Packet ID 0 on Data and Fragment (`OVPN-W3001`) and
+  refuses to encode those frames. The 4096-ID dedup window stays M11.
 - Tests: coverage quick wins for underlay errors, log formats, config
   duration/address/pin/cert, wire codec rejects, path API, endpoint
   reject paths, metrics catalog load, capability helpers,

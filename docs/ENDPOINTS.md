@@ -23,8 +23,9 @@ typed config endpoint keys `packet_size`, `rate_pps`, `family`, and
 `count`. Defaults are 128, 100, `both`, and 0.
 
 These endpoints exchange inner packets. They do not assign Data Packet
-IDs. Draft.9 requires a per-Session Data Packet ID counter starting at
-1 for every endpoint type when Data frames are sent. That framing is a
+IDs. Draft.10 requires a per-Session Data Packet ID counter starting at
+1 for every endpoint type when Data frames are sent, and treats Packet
+ID 0 on Data or Fragment as malformed (`OVPN-W3001`). That framing is a
 later milestone.
 
 LoopProbe and LoopReply stay unsent on protocol `1.0.0` (OQ-20).

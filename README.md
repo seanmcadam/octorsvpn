@@ -28,7 +28,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.9`.
+annotated tag `v1.0.0-draft.10`.
 
 ## Build and test
 
@@ -45,13 +45,14 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (42 at `v1.0.0-draft.9`: decode, reject,
+runs every pin vector (43 at `v1.0.0-draft.10`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
 nonzero site id. Site id 0, an all-zero Node ID, a software version that
 contains `+`, and a header Version that disagrees with the payload Wire
-version are `OVPN-W3001`. Pin vector `helloack-site-id-loop` decodes at
+version are `OVPN-W3001`. Packet ID 0 on a Data or Fragment frame is
+`OVPN-W3001`. Pin vector `helloack-site-id-loop` decodes at
 the codec; the peer-site-id loop check (`OVPN-E7008`) runs in the M8
 handshake.
 
@@ -135,7 +136,7 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(18 at this pin), rejects every `invalid-*.json` example (45 at this
+(19 at this pin), rejects every `invalid-*.json` example (46 at this
 pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and
@@ -149,9 +150,10 @@ typed settings on a generator endpoint and are `OVPN-E2010` on any
 other endpoint type. Top-level `compat.deny[]` rows of
 `implementation` and `software_version` load as typed config for M8.
 Those rows add to the compatibility table deny list and cannot remove
-table entries. Top-level `state_dir` is accepted as a pre-draft.10
-extension for the Node ID directory. Root or systemd defaults to
-`/var/lib/octovpn`. A non-root user MUST set `state_dir`.
+table entries. Top-level `state_dir` holds `node.id`. Root or systemd
+defaults to `/var/lib/octovpn`. A non-root process outside systemd MUST
+set `state_dir` (`OVPN-E2012`). Empty `state_dir` is `OVPN-E2001`.
+`api.tls.state_dir` defaults to top-level `state_dir`.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

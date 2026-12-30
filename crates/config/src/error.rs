@@ -4,10 +4,6 @@
 
 use std::fmt;
 
-/// Provisional internal code for a missing non-root `state_dir`.
-/// TODO(draft.10): swap this one constant for the assigned catalog code.
-pub const PROVISIONAL_STATE_DIR_REQUIRED: &str = "octorsvpn-state-dir-required";
-
 /// One configuration failure. `code` is an `OVPN-` catalog string.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigError {
@@ -53,12 +49,10 @@ impl ConfigError {
         Self::new("OVPN-E2002", format!("unknown field {key}")).key(key)
     }
 
-    /// Provisional until draft.10 assigns a catalog code.
-    /// TODO(draft.10): replace [`PROVISIONAL_STATE_DIR_REQUIRED`] with the
-    /// assigned `OVPN-` code. This is not a catalog code.
+    /// Missing `state_dir` for a non-root process outside systemd.
     pub fn state_dir_required() -> Self {
         Self::new(
-            PROVISIONAL_STATE_DIR_REQUIRED,
+            "OVPN-E2012",
             "state_dir MUST be set when not running as root or under systemd",
         )
         .key("state_dir")
@@ -149,6 +143,7 @@ fn catalog_message(code: &str) -> &'static str {
         "OVPN-E2009" => "invalid route table",
         "OVPN-E2010" => "invalid generator config",
         "OVPN-E2011" => "local site id conflict",
+        "OVPN-E2012" => "state_dir required",
         _ => "invalid config",
     }
 }

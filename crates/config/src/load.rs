@@ -63,7 +63,6 @@ pub fn validate_str(text: &str) -> Result<(), ConfigError> {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     site_id: u32,
-    /// TODO(draft.10): pin schema key. Accepted now as a documented extension.
     state_dir: Option<String>,
     #[serde(default)]
     sites: Vec<RawSite>,
@@ -228,12 +227,8 @@ fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
     for (index, endpoint) in raw.endpoints.into_iter().enumerate() {
         endpoints.push(apply_endpoint(&format!("endpoints[{index}]"), endpoint)?);
     }
-    let state_dir = match raw.state_dir {
-        Some(dir) if dir.is_empty() => {
-            return Err(ConfigError::invalid("state_dir MUST be a non-empty path").key("state_dir"));
-        }
-        other => other,
-    };
+    let state_dir = raw.state_dir;
+    let api = apply_api(raw.api, state_dir.as_deref())?;
     Ok(Config {
         site_id: raw.site_id,
         state_dir,
@@ -243,7 +238,7 @@ fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
         mtu: apply_mtu(raw.mtu)?,
         frag: apply_frag(raw.frag)?,
         log: apply_log(raw.log),
-        api: apply_api(raw.api)?,
+        api,
         protect: apply_protect(raw.protect),
         compat: apply_compat(raw.compat)?,
     })
@@ -642,8 +637,9 @@ fn apply_log(raw: Option<RawLog>) -> Log {
     }
 }
 
-fn apply_api(raw: Option<RawApi>) -> Result<Api, ConfigError> {
-    let defaults = Api::default();
+fn apply_api(raw: Option<RawApi>, top_state_dir: Option<&str>) -> Result<Api, ConfigError> {
+    let mut defaults = Api::default();
+    defaults.tls.state_dir = tls_state_dir_default(top_state_dir);
     let Some(raw) = raw else {
         return Ok(defaults);
     };
@@ -676,22 +672,33 @@ fn apply_api(raw: Option<RawApi>) -> Result<Api, ConfigError> {
     Ok(Api {
         listeners,
         allow,
-        tls: apply_tls(raw.tls),
+        tls: apply_tls(raw.tls, top_state_dir)?,
         history: apply_history(raw.history)?,
     })
 }
 
-fn apply_tls(raw: Option<RawTls>) -> ApiTls {
+fn tls_state_dir_default(top_state_dir: Option<&str>) -> String {
+    top_state_dir
+        .unwrap_or(crate::statedir::SYSTEM_STATE_DIR)
+        .to_string()
+}
+
+fn apply_tls(raw: Option<RawTls>, top_state_dir: Option<&str>) -> Result<ApiTls, ConfigError> {
     let defaults = ApiTls::default();
+    let default_dir = tls_state_dir_default(top_state_dir);
     let Some(raw) = raw else {
-        return defaults;
+        return Ok(ApiTls {
+            state_dir: default_dir,
+            ..defaults
+        });
     };
-    ApiTls {
+    let state_dir = raw.state_dir.unwrap_or(default_dir);
+    Ok(ApiTls {
         cert_file: raw.cert_file.unwrap_or(defaults.cert_file),
         key_file: raw.key_file.unwrap_or(defaults.key_file),
-        state_dir: raw.state_dir.unwrap_or(defaults.state_dir),
+        state_dir,
         self_signed_hosts: raw.self_signed_hosts.unwrap_or(defaults.self_signed_hosts),
-    }
+    })
 }
 
 fn apply_history(raw: Option<RawHistory>) -> Result<ApiHistory, ConfigError> {

@@ -52,7 +52,7 @@ fn load_from_rejects_missing_invalid_protocol_and_append_only() {
 
     let not_append = temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": false,
           "error_codes_mapping": { "codes": [] },
           "entries": []
@@ -66,7 +66,7 @@ fn load_from_rejects_missing_invalid_protocol_and_append_only() {
 fn load_from_rejects_empty_name_unknown_severity_duplicates_and_empty() {
     let empty_name = temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": true,
           "error_codes_mapping": { "codes": [] },
           "entries": [{
@@ -87,7 +87,7 @@ fn load_from_rejects_empty_name_unknown_severity_duplicates_and_empty() {
 
     let severity = temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": true,
           "error_codes_mapping": { "codes": [] },
           "entries": [{
@@ -108,7 +108,7 @@ fn load_from_rejects_empty_name_unknown_severity_duplicates_and_empty() {
 
     let dup_name = temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": true,
           "error_codes_mapping": { "codes": [] },
           "entries": [
@@ -142,7 +142,7 @@ fn load_from_rejects_empty_name_unknown_severity_duplicates_and_empty() {
 
     let empty = temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": true,
           "error_codes_mapping": { "codes": [] },
           "entries": []
@@ -157,7 +157,7 @@ fn append_only_detects_removed_or_renamed_codes() {
     let current = Catalog::load_pinned().unwrap();
     let previous = Catalog::load_from(&temp_file(
         r#"{
-          "protocol": "v1.0.0-draft.9",
+          "protocol": "v1.0.0-draft.10",
           "append_only": true,
           "error_codes_mapping": { "codes": [] },
           "entries": [{

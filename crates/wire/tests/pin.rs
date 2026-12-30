@@ -24,7 +24,7 @@ fn pin_and_tags_match_the_submodule() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     assert!(workspace_root().join("Cargo.toml").is_file());
     let tags = protocol_tags(&protocol_root()).unwrap_or_else(|err| panic!("{err}"));
-    assert!(tags.contains("v1.0.0-draft.9"), "{tags:?}");
+    assert!(tags.contains("v1.0.0-draft.10"), "{tags:?}");
 }
 
 #[test]

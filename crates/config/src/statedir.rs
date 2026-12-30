@@ -2,9 +2,8 @@
 
 //! Resolve the Node ID state directory.
 //!
-//! TODO(draft.10): follow the pin once `state_dir` is in the schema.
 //! System level (root or systemd) defaults to `/var/lib/octovpn`.
-//! A non-root user MUST set `state_dir`.
+//! A non-root process outside systemd MUST set `state_dir` (`OVPN-E2012`).
 
 use std::fs;
 
