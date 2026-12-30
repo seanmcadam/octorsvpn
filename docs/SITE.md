@@ -15,7 +15,7 @@ local wire layout.
 | `SiteLoop` | Owns one remote site's paths and endpoints and moves inner packets. |
 | `RouteDecision` | `Send { path }` or `Drop(reason)`. |
 | `DropReason` | `no_path`, `send`, `endpoint`, `not_data`. Labels of `site_drops_total{site,reason}`. |
-| `SchedulerStub` | First path that is Up, in config order. Real ranking is M12. |
+| `SchedulerStub` | First path that is Up, in config order. M12 ranking lives in `Scheduler` and is not wired until M13. |
 | `SiteMetrics` | `site_packets_routed_total{site}` and the four drop series. |
 | Metrics snapshot | Pretty JSON written only when `--metrics FILE` is given. |
 

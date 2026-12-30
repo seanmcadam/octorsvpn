@@ -16,19 +16,6 @@ fn load_manifest(rel: &str) -> Value {
 }
 
 #[test]
-fn sched_manifest_is_present_at_this_pin() {
-    let manifest = load_manifest("testdata/sched/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.20");
-    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 12);
-}
-
-#[test]
-#[ignore = "pending M12: scheduler selection vectors in testdata/sched"]
-fn sched_vectors_pending_m12() {
-    panic!("pending M12");
-}
-
-#[test]
 fn dedup_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/dedup/manifest.json");
     assert_eq!(manifest["protocol"], "v1.0.0-draft.20");

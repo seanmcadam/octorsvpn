@@ -33,7 +33,11 @@ Notes are in [`docs/SITE.md`](docs/SITE.md). M11 adds the per-Session
 dedup window in `crates/core`: 4096 Packet IDs, Packet ID 0 invalid,
 Session reset, and a jump more than 4096 ahead that clears the window.
 The window is not wired into the site receive path until M13. Notes
-are in [`docs/DEDUP.md`](docs/DEDUP.md). The development plan is in
+are in [`docs/DEDUP.md`](docs/DEDUP.md). M12 adds the standalone
+scheduler in `crates/core`: `n` / `n+1` / `n+m` select `1+m_extra`
+paths ranked by SRTT, with the draft.15 hysteresis. The scheduler is
+not wired into the site loop until M13. Notes are in
+[`docs/SCHED.md`](docs/SCHED.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -107,6 +111,12 @@ are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
 FakeClock and the memory path. `cargo test -p octorsvpn` runs the
 in-process harness and the two-process gate on `127.0.0.1` and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
 0 lost and RTT under 50 ms. Notes are in [`docs/SITE.md`](docs/SITE.md).
+
+`cargo test -p octorsvpn-core --test sched` checks the M12 scheduler:
+redundancy mapping, SRTT rank, ties, unsampled paths, hysteresis,
+shortfall, Probing eligibility, and every pin `testdata/sched`
+vector. Ranking is family-independent; the vectors also run under
+`ipv4` and `ipv6` labels. Notes are in [`docs/SCHED.md`](docs/SCHED.md).
 
 `cargo test -p octorsvpn-core --test dedup` checks the M11 window:
 Packet ID 0, first packet, edges 4095/4096/4097, jumps, Session reset,

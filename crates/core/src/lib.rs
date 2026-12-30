@@ -8,7 +8,8 @@
 //! version handshake and Node ID persistence. M9 adds Ping/Pong, RTT,
 //! loss, path events, and the in-flight limiter. M10 adds the site loop
 //! and the scheduler stub. M11 adds the per-Session [`dedup::Window`].
-//! The crate has no sockets and no async runtime.
+//! M12 adds the standalone [`sched::Scheduler`]. The crate has no
+//! sockets and no async runtime.
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +20,7 @@ pub mod limiter;
 pub mod liveness;
 pub mod nodeid;
 pub mod path;
+pub mod sched;
 pub mod site;
 pub mod testkit;
 
@@ -44,6 +46,10 @@ pub use nodeid::{
     load_or_create_from, random_session, random_u64,
 };
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
+pub use sched::{
+    NAME_RESELECT, NAME_SELECTED, NAME_SHORTFALL, Redundancy, SchedError, SchedMetrics, SchedPath,
+    Scheduler, m_extra,
+};
 pub use site::{
     DropReason, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub, SiteEndpoint,
     SiteLoop, SiteMetrics,

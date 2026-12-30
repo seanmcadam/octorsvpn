@@ -993,15 +993,23 @@ Family-independent. Metrics: `dedup_accepted_total{site}`,
 
 ### M12 Scheduler
 
-Scope: rank usable paths by RTT, pick `m+1` paths, stable ties. Config
-`n` means `m = 0`, `n+1` means `m = 1`, `n+m` means `m >= 2`.
+Scope: rank usable paths by RTT, pick `1+m_extra` paths, stable ties.
+Config `n` means `m_extra = 0`, `n+1` means `m_extra = 1`, `n+m` means
+`m_extra = m` with `m >= 2`. Eligible paths are Up; Probing counts as
+Up. Unsampled paths rank last. Ties use the lower path id. A sampled
+challenger replaces a sampled incumbent only after winning by
+`max(10% of incumbent SRTT, 2 ms)` for 3 consecutive samples. Shortfall
+selects every eligible path. The scheduler is lock-free and owned by
+the site loop. It is not wired into the site loop until M13. Notes are
+in [`docs/SCHED.md`](SCHED.md).
 
 ```bash
 cargo test -p octorsvpn-core --test sched
+python3 third_party/octovpn-protocol/tools/check_sched.py
 ```
 
-Metrics: `sched_redundancy_level`, `sched_path_rank{path}`,
-`sched_copies_sent_total{path}`, `sched_shortfall_total`.
+Family-independent. Metrics: `sched_shortfall_total{site}`,
+`sched_reselect_total{site}`, `sched_selected_paths{site}`.
 
 ### fauxtun
 
@@ -1252,6 +1260,7 @@ Software version, protocol release, and wire version are independent.
   M9 is complete and tagged `v0.9.0`.
   M10 is complete and tagged `v0.10.0`.
   M11 is complete and tagged `v0.11.0`.
+  M12 is implemented on `dev` and is not tagged yet.
   Untagged builds report `v0.11.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
