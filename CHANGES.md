@@ -7,27 +7,43 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
-- M10 loopback end to end: `SiteLoop` joins configured endpoints to
-  paths. The scheduler stub picks the first path that is Up. Real
-  ranking stays M12. Dedup stays M11. `octorsvpn run PATH` opens every
-  configured UDP path and every loop, sink, and generator. `run` with
-  no config starts with no paths. Top-level endpoints join the first
-  site that has paths and no site endpoints of its own. Data Packet ID
-  is the per-Session counter starting at 1. Drop reasons are `no_path`,
-  `send`, `endpoint`, and `not_data`. Metrics:
+## v0.10.0 (M10) — 2026-12-29
+
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.13` (tag object
+  `ff50a69ccc33b1d9e80b14329ec9419859ed2cd0`, commit
+  `21405e2eb95620864c55635ba038071c5fbb1193`) to annotated tag
+  `v1.0.0-draft.14` (tag object
+  `a26ba8a316992f37c0bc8760399d3dfc6c914c59`, commit
+  `7b4ce4919604d3aa64a91ef8ca3ba5aab0791c77`). Draft.14 adds
+  informative `docs/OPERATIONS.md` for `run --metrics FILE`, signals,
+  `sd_notify`, and `state_dir`. Hello still declares protocol release
+  `1.0.0`. Wire format and the compatibility table are unchanged.
+  Manifest `protocol` is `v1.0.0-draft.14`. The vector harness claimed
+  release is `v1.0.0-draft.14` and runs 45 vectors (25 decode, 20
+  reject).
+- M10 loopback end to end (PR #34): `SiteLoop` joins configured
+  endpoints to paths. The scheduler stub picks the first path that is
+  Up. Real ranking stays M12. Dedup stays M11. `octorsvpn run PATH`
+  opens every configured UDP path and every loop, sink, and generator.
+  `run` with no config starts with no paths. Top-level endpoints join
+  the first site that has paths and no site endpoints of its own. Data
+  Packet ID is the per-Session counter starting at 1. Drop reasons are
+  `no_path`, `send`, `endpoint`, and `not_data`. Metrics:
   `site_packets_routed_total{site}`, `site_drops_total{site,reason}`.
-  `octorsvpn run --metrics FILE` writes an atomic mode-0644 snapshot
-  at READY, on SIGUSR1, and at shutdown. Without `--metrics` no
-  snapshot is written. SIGTERM and SIGINT send `STOPPING=1`, Close
-  catalog 0 once per Up, Hello, or Connecting path, drain up to 5 s,
-  then write the snapshot. `sd_notify` sends `READY=1` after paths
-  and endpoints open. SIGHUP reloads log settings live and logs
-  restart-required for other changes. This matches octovpn; spec
-  status pending draft.14.
+  Accept tests cover all paths and endpoints and send 10,000 packets
+  at `rate_pps` 2000 on `127.0.0.1` and `::1` with IPv4 and IPv6
+  inner packets: 0 lost of 10,000 in all 8 combos, worst p99
+  38.765 ms. `octorsvpn run --metrics FILE` writes an atomic mode-0644
+  snapshot at READY, on SIGUSR1, and at shutdown. Without `--metrics`
+  no snapshot is written. SIGHUP reloads log settings live and logs
+  restart-required for other changes. SIGTERM and SIGINT send
+  `STOPPING=1`, Close catalog 0 once per Up, Hello, or Connecting
+  path, drain up to 5 s, write the snapshot, and exit 0. `sd_notify`
+  sends `READY=1` after paths and endpoints open. Notes are in
+  `docs/SITE.md` and pin `docs/OPERATIONS.md`.
   `octorsvpn-peer` accepts `--listen`, `--remote`, `--site-id`,
-  `--peer-site-id`, `--path`, and `--path-role`. Accept tests send
-  10,000 packets at `rate_pps` 2000 on `127.0.0.1` and `::1` with IPv4
-  and IPv6 inner packets. Notes are in `docs/SITE.md`.
+  `--peer-site-id`, `--path`, and `--path-role`.
 
 ## v0.9.0 (M9) — 2026-12-29
 

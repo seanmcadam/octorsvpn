@@ -2,8 +2,11 @@
 
 Normative rules are the pinned protocol
 [`spec/octovpn-wire-v1.md`](../third_party/octovpn-protocol/spec/octovpn-wire-v1.md)
-and `registry/metrics.json`. This file records how octorsvpn implements
-M10. It does not define a local wire layout.
+and `registry/metrics.json`. Operator behaviour for `run --metrics FILE`,
+signals, `sd_notify`, and `state_dir` follows the informative pin
+[`docs/OPERATIONS.md`](../third_party/octovpn-protocol/docs/OPERATIONS.md).
+This file records how octorsvpn implements M10. It does not define a
+local wire layout.
 
 ## Data shapes
 
@@ -21,7 +24,9 @@ M10. It does not define a local wire layout.
 Writes are atomic (temp file in the same directory, then rename) with
 mode 0644. The JSON includes `version`. Without `--metrics`, no file is
 written and `SIGUSR1` is a no-op. `state_dir` is not used for the
-snapshot. This matches octovpn; spec status pending draft.14. There is
+snapshot. See pin
+[`docs/OPERATIONS.md`](../third_party/octovpn-protocol/docs/OPERATIONS.md)
+for `--metrics FILE`, signals, `sd_notify`, and `state_dir`. There is
 no CLI status command. The HTTP metrics API is O2.
 
 ## Implementation

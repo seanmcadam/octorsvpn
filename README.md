@@ -3,7 +3,7 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-M9 is complete and tagged `v0.9.0`: JSON config load, schema
+M10 is complete and tagged `v0.10.0`: JSON config load, schema
 validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, a
 `decode_frame` fuzz target, the `crates/core` test kit:
@@ -23,11 +23,12 @@ path, the pin compatibility table, Node ID persistence, and the
 HelloAck-before-Hello hold. Implementation notes are in
 [`docs/HANDSHAKE.md`](docs/HANDSHAKE.md), and Ping/Pong, RFC 6298
 RTT, ping-loss EWMA, path events, and a shared in-flight limiter.
-Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md). Unreleased M10
-adds the site loop: `octorsvpn run` opens every configured path and
+Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md), and the site
+loop: `octorsvpn run` opens every configured path and
 endpoint, routes inner packets on the first Up path, and writes a
 metrics snapshot only when `--metrics FILE` is given (READY, `SIGUSR1`,
-and shutdown). This matches octovpn; spec status pending draft.14.
+and shutdown). Operator flags, signals, `sd_notify`, and `state_dir`
+follow the pin [`docs/OPERATIONS.md`](third_party/octovpn-protocol/docs/OPERATIONS.md).
 Notes are in [`docs/SITE.md`](docs/SITE.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
@@ -35,7 +36,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.13`.
+annotated tag `v1.0.0-draft.14`.
 
 ## Build and test
 
@@ -52,7 +53,7 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (45 at `v1.0.0-draft.13`: decode, reject,
+runs every pin vector (45 at `v1.0.0-draft.14`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
@@ -196,7 +197,7 @@ cargo run -p octorsvpn-peer -- --mode loop
 cargo run -p octorsvpn-peer -- --mode loop --listen 127.0.0.1:4500 --site-id 200 --peer-site-id 100
 ```
 
-`octorsvpn version` prints `git describe --tags --dirty`, or `v0.9.0-dev`
+`octorsvpn version` prints `git describe --tags --dirty`, or `v0.10.0-dev`
 when no software tag is available. `check-config` loads and validates a
 config file. `check-privileges [PATH]` reports whether the process holds
 the capabilities the config needs and prints a `setcap` fix on failure.
