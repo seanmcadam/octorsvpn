@@ -3,9 +3,10 @@
 //! Single path: Path ID, session, encode, decode, and M7 metrics.
 //!
 //! The crate has no sockets. A caller supplies datagram bytes from the
-//! underlay after the plain protector opens them. Handshake, ping, and
-//! MTU probe land in later milestones. M7 delivers decoded frames as soon
-//! as decode succeeds. Data before Hello is an M8 drop (`OVPN-W3003`).
+//! underlay after the plain protector opens them. Handshake lives in
+//! [`crate::handshake`]. Ping and MTU probe land in later milestones.
+//! `Path` itself still encodes and decodes frames. The handshake gate
+//! drops non-Hello frames before accept (`OVPN-W3003`).
 
 use std::time::Duration;
 
@@ -184,9 +185,24 @@ impl Path {
         self.peer_session
     }
 
-    /// Handshake verdict. `None` until M8.
+    /// Handshake verdict. `None` until the handshake accepts.
     pub fn agreed(&self) -> Option<Agreed> {
         self.agreed
+    }
+
+    /// Record the spec §8.1 state. Handshake and later milestones call this.
+    pub fn set_state(&mut self, state: PathState) {
+        self.state = state;
+    }
+
+    /// Record the agreed protocol release and features after HelloAck accept.
+    pub fn set_agreed(&mut self, agreed: Agreed) {
+        self.agreed = Some(agreed);
+    }
+
+    /// Record the peer Session from a decoded frame.
+    pub fn set_peer_session(&mut self, session: u32) {
+        self.peer_session = Some(session);
     }
 
     /// Send-direction MTU. Probe fills this in M16.

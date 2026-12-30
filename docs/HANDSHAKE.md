@@ -1,0 +1,42 @@
+# Version handshake
+
+Normative rules are the pinned protocol
+[`spec/octovpn-wire-v1.md`](../third_party/octovpn-protocol/spec/octovpn-wire-v1.md)
+§7 and §8.2, [`docs/VERSIONING.md`](../third_party/octovpn-protocol/docs/VERSIONING.md),
+and [`docs/COMPATIBILITY.md`](../third_party/octovpn-protocol/docs/COMPATIBILITY.md).
+This file records how octorsvpn implements M8. It does not define a local
+wire layout.
+
+## Implementation
+
+| Piece | Behaviour |
+| --- | --- |
+| `crates/compat` | Embeds `registry/compatibility.json` and `registry/feature-bits.json` at build time. `decide` runs spec §7.3 in order: wire version, site-id loop (`OVPN-E7008`), deny list (table plus local `compat.deny[]`), implementation row, protocol releases, required features, agreed release and features. Higher protocol release decides. Equal release: larger Hello nonce, then larger Node ID. |
+| `HandshakeState` | Explicit enum: `Idle`, `AwaitHello`, `AwaitHelloAck`, `Accepted`, `Rejected`, `TimedOut`. Distinct from spec §8.1 `PathState`. |
+| `crates/core` handshake | First frames on a path are Hello and HelloAck. Data and other non-Hello, non-HelloAck frames before accept are dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello is held (at most one; a later one replaces it) and applied when the Hello arrives within the Hello timeout. |
+| Node ID | 16 random bytes in `state_dir/node.id`, stable across restarts. All-zero is invalid. |
+| Local site id | Hello offset 12 and HelloAck offset 20 carry the local site id. After the draft.9 re-pin this value is the required top-level config `site_id`. |
+| Timers | Hello timeout 1 s, 5 retries, then `OVPN-E7004` and Down. Connect backoff starts at 1 s and doubles to 30 s. |
+| Limiter | Hello and HelloAck do not take an in-flight limiter slot. The limiter itself is M9. |
+| `path_state` | Spec numbering stays as-is. M9 adds Closing. |
+
+M8 does not start ping, stats, or the daemon loopback. Those are M9 and M10.
+
+## Tests
+
+```bash
+cargo test -p octorsvpn-compat
+cargo test -p octorsvpn-core --test handshake
+```
+
+Handshake tests use FakeClock, the memory path, and impairment (loss,
+reorder, duplicate), including HelloAck delivered before Hello. UDP
+loopback runs on `127.0.0.1` and `::1`. Handshake-related pin vectors are
+decoded and, for `helloack-site-id-loop`, applied at the handshake level.
+
+## Metrics
+
+`hello_sent_total{path}`, `hello_received_total{path}`,
+`hello_accepted_total{path}`, `hello_rejected_total{reason}`,
+`hello_timeouts_total{path}`, `path_peer_info{path,version,wire}`,
+`path_data_before_hello_total{path}`.

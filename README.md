@@ -17,7 +17,11 @@ and a single path in `crates/core`: IPv4 and IPv6 sockets, Don't
 Fragment, link MTU, message-too-big as an error, one frame per
 datagram, and a plain protector that copies bytes and checks length
 and version. Implementation notes are in
-[`docs/UNDERLAY.md`](docs/UNDERLAY.md). The development plan is in
+[`docs/UNDERLAY.md`](docs/UNDERLAY.md). M8 adds the version handshake
+in `crates/compat` and `crates/core`: Hello and HelloAck first on each
+path, the pin compatibility table, Node ID persistence, and the
+HelloAck-before-Hello hold. Implementation notes are in
+[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -48,7 +52,8 @@ types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
 nonzero site id. Site id 0, an all-zero Node ID, a software version that
 contains `+`, and a header Version that disagrees with the payload Wire
 version are `OVPN-W3001`. Pin vector `helloack-site-id-loop` decodes at
-the codec; the peer-site-id loop check (`OVPN-E7008`) is M8.
+the codec; the peer-site-id loop check (`OVPN-E7008`) runs in the M8
+handshake.
 
 `cargo test -p octorsvpn-core --test testkit` checks the fake clock,
 in-memory path pair (including per-direction MTU drops), impairment
@@ -70,6 +75,14 @@ locally. `cargo test -p octorsvpn-core --test path_udp` sends one frame
 each way on a single path, counts too-big and live wire decode errors,
 and asserts the M7 series from the metrics snapshot. Implementation
 notes are in [`docs/UNDERLAY.md`](docs/UNDERLAY.md).
+
+`cargo test -p octorsvpn-compat` checks the embedded table and the
+spec §7.3 verdict, including site-id loop, deny list, missing release,
+and unadvertised features. `cargo test -p octorsvpn-core --test handshake`
+runs Hello/HelloAck on the fake clock and memory path, impairment
+(loss, reorder, duplicate), the HelloAck-before-Hello hold, handshake
+vectors, and UDP loopback on `127.0.0.1` and `::1`. Notes are in
+[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md).
 
 Fuzzing needs nightly and stays out of required CI:
 
