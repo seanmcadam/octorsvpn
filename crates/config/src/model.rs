@@ -13,7 +13,7 @@ pub struct Config {
     /// Local site id sent in Hello offset 12 and HelloAck offset 20.
     /// Unsigned 32-bit integer in `1..=4294967295`. `0` is reserved.
     pub site_id: u32,
-    /// Pre-draft.10 Node ID directory. `None` means the key was omitted.
+    /// Node ID directory. `None` means the key was omitted.
     pub state_dir: Option<String>,
     pub sites: Vec<Site>,
     pub endpoints: Vec<Endpoint>,

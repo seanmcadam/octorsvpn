@@ -35,18 +35,6 @@ fn compile_validator() -> Result<Validator, String> {
         .map_err(|err| err.to_string())
 }
 
-/// Copy used for draft.9 schema validation.
-///
-/// TODO(draft.10): return `instance` unchanged once the pin schema names
-/// top-level `state_dir`.
-fn schema_instance_without_state_dir(instance: &Value) -> Value {
-    let mut cloned = instance.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.remove("state_dir");
-    }
-    cloned
-}
-
 /// Reject unknown fields, then validate `instance` against the pinned schema.
 pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
     reject_reserved_keys(instance)?;
@@ -61,17 +49,13 @@ pub fn validate_schema(instance: &Value) -> Result<(), ConfigError> {
     reject_invalid_addresses(instance)?;
 
     let validator = validator()?;
-    // TODO(draft.10): validate `state_dir` with the pin schema once it
-    // names the key. Until then the draft.9 schema rejects it as an
-    // unknown property, so schema validation sees a copy without it.
-    let schema_instance = schema_instance_without_state_dir(instance);
-    if validator.is_valid(&schema_instance) {
+    if validator.is_valid(instance) {
         return Ok(());
     }
 
     let mut reasons = Vec::new();
     let mut key = None;
-    for error in validator.iter_errors(&schema_instance) {
+    for error in validator.iter_errors(instance) {
         if key.is_none() {
             let path = error.instance_path().to_string();
             if !path.is_empty() {

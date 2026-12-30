@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.9");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.10");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "a09897d0e9bdd824be98e97ba0a841126ffb5bb6"
+        "7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1"
     );
 }
 
@@ -32,11 +32,11 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.9");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.9");
+    assert_eq!(report.claim, "v1.0.0-draft.10");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.10");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.selected, 42);
+    assert_eq!(report.selected, 43);
     for name in REQUIRED_VECTORS {
         assert!(
             report
@@ -56,41 +56,48 @@ fn claim_draft1_selects_original_vectors() {
         report.claim, report.selected, report.skipped
     );
     assert_eq!(report.selected, 4);
-    assert_eq!(report.skipped, 38);
+    assert_eq!(report.skipped, 39);
 }
 
 #[test]
 fn claim_draft5_skips_later_vectors() {
     let report = run_harness("v1.0.0-draft.5").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 4);
-    assert_eq!(report.skipped, 38);
+    assert_eq!(report.skipped, 39);
 }
 
 #[test]
 fn claim_draft6_skips_draft7_and_draft8_vectors() {
     let report = run_harness("v1.0.0-draft.6").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 20);
-    assert_eq!(report.skipped, 22);
+    assert_eq!(report.skipped, 23);
 }
 
 #[test]
 fn claim_draft7_skips_draft8_vectors() {
     let report = run_harness("v1.0.0-draft.7").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 23);
-    assert_eq!(report.skipped, 19);
+    assert_eq!(report.skipped, 20);
 }
 
 #[test]
-fn claim_draft8_selects_current_corpus() {
+fn claim_draft8_skips_draft10_vectors() {
     let report = run_harness("v1.0.0-draft.8").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 42);
-    assert_eq!(report.skipped, 0);
+    assert_eq!(report.skipped, 1);
+}
+
+#[test]
+fn claim_draft9_skips_draft10_vectors() {
+    let report = run_harness("v1.0.0-draft.9").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 42);
+    assert_eq!(report.skipped, 1);
 }
 
 #[test]
 fn claim_stable_v1_selects_current_corpus() {
     let report = run_harness("v1.0.0").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.selected, 42);
+    assert_eq!(report.selected, 43);
 }
 
 #[test]
@@ -101,9 +108,9 @@ fn pin_vectors_decode_reject_and_round_trip() {
         report.claim, report.decoded, report.rejected, report.skipped, report.passed
     );
     assert_eq!(report.decoded, 23);
-    assert_eq!(report.rejected, 19);
+    assert_eq!(report.rejected, 20);
     assert_eq!(report.skipped, 0);
-    assert_eq!(report.passed.len(), 42);
+    assert_eq!(report.passed.len(), 43);
     for name in REQUIRED_VECTORS {
         assert!(
             report.passed.iter().any(|passed| passed == name),
@@ -116,7 +123,19 @@ fn pin_vectors_decode_reject_and_round_trip() {
 fn family_independent_codec() {
     // Pure codec tests have no address family (`docs/TESTING.md`).
     let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(report.passed.len(), 42);
+    assert_eq!(report.passed.len(), 43);
+}
+
+#[test]
+fn data_packet_id_zero_is_w3001() {
+    let report = run_decode_harness(CLAIMED_RELEASE).unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        report
+            .passed
+            .iter()
+            .any(|name| name == "data-packet-id-zero"),
+        "data-packet-id-zero must reject at the codec"
+    );
 }
 
 #[test]
