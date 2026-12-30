@@ -3,8 +3,9 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-M8 is complete and tagged `v0.8.0`: JSON config load, schema
-validation, the `octorsvpncfg` tool, Linux capability
+M8 is complete and tagged `v0.8.0`. Unreleased M9 adds ping, RTT,
+loss, path events, and the in-flight limiter. The tree includes JSON
+config load, schema validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, a
 `decode_frame` fuzz target, the `crates/core` test kit:
 injected fake clock, in-memory path pair, impairment shim, metrics
@@ -21,7 +22,9 @@ and version. Implementation notes are in
 in `crates/compat` and `crates/core`: Hello and HelloAck first on each
 path, the pin compatibility table, Node ID persistence, and the
 HelloAck-before-Hello hold. Implementation notes are in
-[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md). The development plan is in
+[`docs/HANDSHAKE.md`](docs/HANDSHAKE.md). M9 adds Ping/Pong, RFC 6298
+RTT, ping-loss EWMA, path events, and a shared in-flight limiter.
+Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -83,6 +86,12 @@ runs Hello/HelloAck on the fake clock and memory path, impairment
 (loss, reorder, duplicate), the HelloAck-before-Hello hold, handshake
 vectors, and UDP loopback on `127.0.0.1` and `::1`. Notes are in
 [`docs/HANDSHAKE.md`](docs/HANDSHAKE.md).
+
+`cargo test -p octorsvpn-core --test liveness` runs Ping/Pong on the
+fake clock and memory path, limiter min/default/full, three-loss Down,
+reconnect backoff, late and duplicate Pong drops, Data Packet ID, and
+UDP loopback on `127.0.0.1` and `::1`. Raw paths do not ping. Notes
+are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
 
 ## Coverage
 

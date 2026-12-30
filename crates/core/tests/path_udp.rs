@@ -173,7 +173,7 @@ fn open_pair(registry: &Registry, family: Family) -> Pair {
     }
 }
 
-fn send_frame(path: &Path, udp: &UdpUnderlay, frame: &Frame) {
+fn send_frame(path: &mut Path, udp: &UdpUnderlay, frame: &Frame) {
     let encoded = path.encode_frame(frame).expect("encode");
     let sealed = PlainProtector.seal(&encoded).expect("seal");
     udp.send(&sealed).unwrap_or_else(|err| panic!("{err}"));
@@ -198,13 +198,21 @@ fn path_udp_delivers_one_frame_each_family() {
     coverage.run_dual_stack("path_udp", |family| {
         let registry = registry();
         let mut pair = open_pair(&registry, family);
-        send_frame(&pair.client_path, &pair.client_udp, &data_frame(b"hello"));
+        send_frame(
+            &mut pair.client_path,
+            &pair.client_udp,
+            &data_frame(b"hello"),
+        );
         let got = recv_frame(&mut pair.server_path, &pair.server_udp, &registry);
         assert_eq!(got.payload, Payload::Data(b"hello".to_vec()));
         assert_eq!(got.header.path_id, pair.client_path.id());
         assert_eq!(got.header.session, pair.client_path.session());
 
-        send_frame(&pair.server_path, &pair.server_udp, &data_frame(b"world"));
+        send_frame(
+            &mut pair.server_path,
+            &pair.server_udp,
+            &data_frame(b"world"),
+        );
         let reply = recv_frame(&mut pair.client_path, &pair.client_udp, &registry);
         assert_eq!(reply.payload, Payload::Data(b"world".to_vec()));
 
@@ -349,7 +357,7 @@ fn path_udp_hello_carries_site_id_each_family() {
     coverage.run_dual_stack("path_udp_hello", |family| {
         let registry = registry();
         let mut pair = open_pair(&registry, family);
-        send_frame(&pair.client_path, &pair.client_udp, &hello_frame(1));
+        send_frame(&mut pair.client_path, &pair.client_udp, &hello_frame(1));
         let got = recv_frame(&mut pair.server_path, &pair.server_udp, &registry);
         match got.payload {
             Payload::Hello(hello) => {

@@ -75,7 +75,11 @@ fn open_mem(registry: &Registry, clock: FakeClock, impair: Option<ImpairmentConf
     Pair { a, b, a_end, b_end }
 }
 
-fn send_actions(path: &HandshakePath, end: &octorsvpn_core::MemEnd, actions: &[HandshakeAction]) {
+fn send_actions(
+    path: &mut HandshakePath,
+    end: &octorsvpn_core::MemEnd,
+    actions: &[HandshakeAction],
+) {
     for action in actions {
         if let HandshakeAction::Send(frame) = action {
             let bytes = path.encode_send(frame).expect("encode");
@@ -93,7 +97,7 @@ fn pump(pair: &mut Pair, registry: &Registry, clock: &FakeClock) {
                 .a
                 .on_datagram(registry, clock, &datagram)
                 .unwrap_or_else(|err| panic!("{err:?}"));
-            send_actions(&pair.a, &pair.a_end, &actions);
+            send_actions(&mut pair.a, &pair.a_end, &actions);
         }
         for datagram in pair.b_end.recv_ready() {
             moved = true;
@@ -101,7 +105,7 @@ fn pump(pair: &mut Pair, registry: &Registry, clock: &FakeClock) {
                 .b
                 .on_datagram(registry, clock, &datagram)
                 .unwrap_or_else(|err| panic!("{err:?}"));
-            send_actions(&pair.b, &pair.b_end, &actions);
+            send_actions(&mut pair.b, &pair.b_end, &actions);
         }
         if !moved {
             break;
@@ -111,9 +115,9 @@ fn pump(pair: &mut Pair, registry: &Registry, clock: &FakeClock) {
 
 fn start_pair(pair: &mut Pair, clock: &FakeClock) {
     let a = pair.a.start(clock);
-    send_actions(&pair.a, &pair.a_end, &a);
+    send_actions(&mut pair.a, &pair.a_end, &a);
     let b = pair.b.start(clock);
-    send_actions(&pair.b, &pair.b_end, &b);
+    send_actions(&mut pair.b, &pair.b_end, &b);
 }
 
 #[test]
@@ -170,7 +174,7 @@ fn handshake_data_before_hello_is_w3003() {
     let clock = FakeClock::new();
     let mut pair = open_mem(&registry, clock.clone(), None);
     let start = pair.a.start(&clock);
-    send_actions(&pair.a, &pair.a_end, &start);
+    send_actions(&mut pair.a, &pair.a_end, &start);
     let data = Frame {
         header: Header {
             version: WIRE_VERSION,
@@ -190,7 +194,7 @@ fn handshake_data_before_hello_is_w3003() {
         reserved_payload_nonzero: false,
         reserved_fields: Vec::new(),
     };
-    let bytes = pair.b.path().encode_frame(&data).expect("encode data");
+    let bytes = pair.b.path_mut().encode_frame(&data).expect("encode data");
     pair.b_end.send(&bytes).expect("send data");
     let datagram = pair.a_end.try_recv().expect("data");
     let actions = pair
@@ -215,9 +219,9 @@ fn handshake_helloack_before_hello_is_held() {
     let clock = FakeClock::new();
     let mut pair = open_mem(&registry, clock.clone(), None);
     let a_start = pair.a.start(&clock);
-    send_actions(&pair.a, &pair.a_end, &a_start);
+    send_actions(&mut pair.a, &pair.a_end, &a_start);
     let b_start = pair.b.start(&clock);
-    send_actions(&pair.b, &pair.b_end, &b_start);
+    send_actions(&mut pair.b, &pair.b_end, &b_start);
 
     // B receives A's Hello and emits HelloAck (and B's Hello is already queued).
     let a_hello = pair.b_end.try_recv().expect("A Hello");
@@ -225,7 +229,7 @@ fn handshake_helloack_before_hello_is_held() {
         .b
         .on_datagram(&registry, &clock, &a_hello)
         .expect("B hello");
-    send_actions(&pair.b, &pair.b_end, &b_actions);
+    send_actions(&mut pair.b, &pair.b_end, &b_actions);
 
     // Deliver B's HelloAck to A before B's Hello.
     let queued = pair.a_end.recv_ready();
@@ -252,7 +256,7 @@ fn handshake_helloack_before_hello_is_held() {
         .a
         .on_datagram(&registry, &clock, &hello)
         .expect("hello");
-    send_actions(&pair.a, &pair.a_end, &after_hello);
+    send_actions(&mut pair.a, &pair.a_end, &after_hello);
     pump(&mut pair, &registry, &clock);
     assert_eq!(pair.a.handshake().state(), HandshakeState::Accepted);
     assert_eq!(pair.b.handshake().state(), HandshakeState::Accepted);
@@ -392,11 +396,11 @@ fn handshake_timeout_retries_then_down_on_fake_clock() {
     let mut path =
         HandshakePath::new(&registry, path(&registry, "a", 1, Family::Ipv4), hs).expect("path");
     let start = path.start(&clock);
-    send_actions(&path, &a_end, &start);
+    send_actions(&mut path, &a_end, &start);
     for _ in 0..=HELLO_RETRIES {
         clock.advance(HELLO_TIMEOUT);
         let actions = path.poll_timeout(&registry, &clock);
-        send_actions(&path, &a_end, &actions);
+        send_actions(&mut path, &a_end, &actions);
     }
     assert_eq!(path.handshake().state(), HandshakeState::TimedOut);
     assert_eq!(path.path().state(), PathState::Down);
@@ -428,9 +432,9 @@ fn handshake_impairment_loss_retries_on_fake_clock() {
         }
         clock.advance(HELLO_TIMEOUT);
         let a = pair.a.poll_timeout(&registry, &clock);
-        send_actions(&pair.a, &pair.a_end, &a);
+        send_actions(&mut pair.a, &pair.a_end, &a);
         let b = pair.b.poll_timeout(&registry, &clock);
-        send_actions(&pair.b, &pair.b_end, &b);
+        send_actions(&mut pair.b, &pair.b_end, &b);
         pump(&mut pair, &registry, &clock);
     }
     assert_eq!(pair.a.handshake().state(), HandshakeState::Accepted);
@@ -456,9 +460,9 @@ fn handshake_impairment_loss_reorder_dup_on_fake_clock() {
     if pair.a.handshake().state() != HandshakeState::Accepted {
         clock.advance(HELLO_TIMEOUT);
         let a = pair.a.poll_timeout(&registry, &clock);
-        send_actions(&pair.a, &pair.a_end, &a);
+        send_actions(&mut pair.a, &pair.a_end, &a);
         let b = pair.b.poll_timeout(&registry, &clock);
-        send_actions(&pair.b, &pair.b_end, &b);
+        send_actions(&mut pair.b, &pair.b_end, &b);
         clock.advance(Duration::from_millis(5));
         pump(&mut pair, &registry, &clock);
     }
@@ -760,15 +764,15 @@ fn handshake_udp_loopback_each_family() {
         .expect("client hs");
 
         let c = client.start(&clock);
-        udp_send(&client, &client_udp, &c);
+        udp_send(&mut client, &client_udp, &c);
         let first = server_udp.recv().unwrap_or_else(|err| panic!("{err}"));
         let opened = PlainProtector.open(&first).expect("open first");
         let s = server.start(&clock);
-        udp_send(&server, &server_udp, &s);
+        udp_send(&mut server, &server_udp, &s);
         let hello_actions = server
             .on_datagram(&registry, &clock, &opened)
             .unwrap_or_else(|err| panic!("{err:?}"));
-        udp_send(&server, &server_udp, &hello_actions);
+        udp_send(&mut server, &server_udp, &hello_actions);
 
         for _ in 0..8 {
             if server.handshake().state() == HandshakeState::Accepted
@@ -781,14 +785,14 @@ fn handshake_udp_loopback_each_family() {
                 let actions = client
                     .on_datagram(&registry, &clock, &opened)
                     .unwrap_or_else(|err| panic!("{err:?}"));
-                udp_send(&client, &client_udp, &actions);
+                udp_send(&mut client, &client_udp, &actions);
             }
             if let Ok(datagram) = server_udp.recv() {
                 let opened = PlainProtector.open(&datagram).expect("open");
                 let actions = server
                     .on_datagram(&registry, &clock, &opened)
                     .unwrap_or_else(|err| panic!("{err:?}"));
-                udp_send(&server, &server_udp, &actions);
+                udp_send(&mut server, &server_udp, &actions);
             }
         }
         assert_eq!(server.handshake().state(), HandshakeState::Accepted);
@@ -820,7 +824,7 @@ fn go_interop_skipped_until_binary_present() {
     }
 }
 
-fn udp_send(path: &HandshakePath, udp: &UdpUnderlay, actions: &[HandshakeAction]) {
+fn udp_send(path: &mut HandshakePath, udp: &UdpUnderlay, actions: &[HandshakeAction]) {
     for action in actions {
         if let HandshakeAction::Send(frame) = action {
             let encoded = path.encode_send(frame).expect("encode");

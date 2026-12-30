@@ -4,9 +4,9 @@
 //!
 //! The crate has no sockets. A caller supplies datagram bytes from the
 //! underlay after the plain protector opens them. Handshake lives in
-//! [`crate::handshake`]. Ping and MTU probe land in later milestones.
-//! `Path` itself still encodes and decodes frames. The handshake gate
-//! drops non-Hello frames before accept (`OVPN-W3003`).
+//! [`crate::handshake`]. Ping, stats, and the limiter live in
+//! [`crate::liveness`]. A raw `Path` encodes and decodes frames and
+//! does not ping. MTU probe lands in a later milestone.
 
 use std::time::Duration;
 
@@ -16,6 +16,9 @@ use octorsvpn_wire::{DecodeError, Frame, decode, encode};
 use crate::testkit::Family;
 
 /// Spec §8.1 path states.
+///
+/// `path_state` keeps the M8 numbers and adds Closing=4. Probing is 5
+/// so the earlier values stay stable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathState {
     Down,
@@ -24,6 +27,20 @@ pub enum PathState {
     Up,
     Probing,
     Closing,
+}
+
+impl PathState {
+    /// Numeric `path_state` gauge value.
+    pub fn as_metric(self) -> f64 {
+        match self {
+            Self::Down => 0.0,
+            Self::Connecting => 1.0,
+            Self::Hello => 2.0,
+            Self::Up => 3.0,
+            Self::Closing => 4.0,
+            Self::Probing => 5.0,
+        }
+    }
 }
 
 /// Underlay kind stored on the path. TCP waits for M17.
@@ -58,6 +75,21 @@ pub enum PathError {
     Encode(&'static str),
     /// Datagram failed decode. The path stays up (spec §4).
     Decode(DecodeError),
+    /// In-flight limiter is full. Catalog `OVPN-W4004`.
+    Saturated,
+    /// Path is Down or Closing.
+    Closed,
+    /// Handshake has not accepted yet.
+    NotReady,
+    /// Per-Session Data Packet ID space is exhausted.
+    PacketIdExhausted,
+}
+
+impl PathError {
+    /// True when this error is [`PathError::Saturated`].
+    pub fn is_saturated(&self) -> bool {
+        matches!(self, Self::Saturated)
+    }
 }
 
 /// Local Path ID assignment. Config names the path; the wire carries this
@@ -106,8 +138,15 @@ pub struct Path {
     srtt: Duration,
     loss: f64,
     family: Family,
+    next_packet_id: u64,
+    tx_frames: u64,
+    rx_frames: u64,
+    tx_bytes: u64,
+    rx_bytes: u64,
     tx: Counter,
     rx: Counter,
+    tx_bytes_metric: Counter,
+    rx_bytes_metric: Counter,
     too_big: Counter,
     link_mtu: Gauge,
 }
@@ -132,6 +171,8 @@ impl Path {
         let labels = path_family_labels(&name, family);
         let tx = registry.counter("path_tx_frames_total", labels.clone())?;
         let rx = registry.counter("path_rx_frames_total", labels.clone())?;
+        let tx_bytes_metric = registry.counter("path_tx_bytes_total", labels.clone())?;
+        let rx_bytes_metric = registry.counter("path_rx_bytes_total", labels.clone())?;
         let too_big = registry.counter("underlay_msg_too_big_total", labels.clone())?;
         let link_mtu_gauge = registry.gauge("path_link_mtu_bytes", labels)?;
         link_mtu_gauge.set(f64::from(link_mtu));
@@ -148,8 +189,15 @@ impl Path {
             srtt: Duration::ZERO,
             loss: 0.0,
             family,
+            next_packet_id: 1,
+            tx_frames: 0,
+            rx_frames: 0,
+            tx_bytes: 0,
+            rx_bytes: 0,
             tx,
             rx,
+            tx_bytes_metric,
+            rx_bytes_metric,
             too_big,
             link_mtu: link_mtu_gauge,
         })
@@ -200,6 +248,12 @@ impl Path {
         self.agreed = Some(agreed);
     }
 
+    /// Clear the handshake verdict on reconnect.
+    pub fn clear_agreed(&mut self) {
+        self.agreed = None;
+        self.peer_session = None;
+    }
+
     /// Record the peer Session from a decoded frame.
     pub fn set_peer_session(&mut self, session: u32) {
         self.peer_session = Some(session);
@@ -225,6 +279,57 @@ impl Path {
         self.loss
     }
 
+    /// Record smoothed RTT from Ping/Pong.
+    pub fn set_srtt(&mut self, srtt: Duration) {
+        self.srtt = srtt;
+    }
+
+    /// Record the ping-loss EWMA.
+    pub fn set_loss(&mut self, loss: f64) {
+        self.loss = loss.clamp(0.0, 1.0);
+    }
+
+    /// Frames encoded on this path.
+    pub fn tx_frames(&self) -> u64 {
+        self.tx_frames
+    }
+
+    /// Frames decoded on this path.
+    pub fn rx_frames(&self) -> u64 {
+        self.rx_frames
+    }
+
+    /// Frame bytes encoded on this path.
+    pub fn tx_bytes(&self) -> u64 {
+        self.tx_bytes
+    }
+
+    /// Frame bytes decoded on this path.
+    pub fn rx_bytes(&self) -> u64 {
+        self.rx_bytes
+    }
+
+    /// Next Data Packet ID. Starts at 1.
+    pub fn next_data_packet_id(&self) -> u64 {
+        self.next_packet_id
+    }
+
+    /// Assign the next Data Packet ID. Never reused within a Session.
+    /// After `u64::MAX` is assigned, further Data sends fail.
+    pub fn assign_data_packet_id(&mut self) -> Result<u64, PathError> {
+        if self.next_packet_id == 0 {
+            return Err(PathError::PacketIdExhausted);
+        }
+        let id = self.next_packet_id;
+        self.next_packet_id = if id == u64::MAX { 0 } else { id + 1 };
+        Ok(id)
+    }
+
+    /// Test helper: set the next Data Packet ID.
+    pub fn set_next_data_packet_id(&mut self, id: u64) {
+        self.next_packet_id = id;
+    }
+
     /// Underlay family.
     pub fn family(&self) -> Family {
         self.family
@@ -241,8 +346,9 @@ impl Path {
     }
 
     /// Encode `frame` for the underlay. Session and Path ID are filled when
-    /// the caller left them zero.
-    pub fn encode_frame(&self, frame: &Frame) -> Result<Vec<u8>, PathError> {
+    /// the caller left them zero. Data Packet ID 0 takes the next
+    /// per-Session counter value.
+    pub fn encode_frame(&mut self, frame: &Frame) -> Result<Vec<u8>, PathError> {
         let mut prepared = frame.clone();
         if prepared.header.session == 0 {
             prepared.header.session = self.session;
@@ -253,10 +359,18 @@ impl Path {
         if prepared.header.version == 0 {
             prepared.header.version = octorsvpn_wire::WIRE_VERSION;
         }
+        if matches!(prepared.payload, octorsvpn_wire::Payload::Data(_))
+            && prepared.header.packet_id == 0
+        {
+            prepared.header.packet_id = self.assign_data_packet_id()?;
+        }
         let bytes = encode(&prepared).map_err(|err| match err {
             octorsvpn_wire::EncodeError::Invalid { reason } => PathError::Encode(reason),
         })?;
         self.tx.inc();
+        self.tx_frames = self.tx_frames.saturating_add(1);
+        self.tx_bytes = self.tx_bytes.saturating_add(bytes.len() as u64);
+        self.tx_bytes_metric.add(bytes.len() as u64);
         Ok(bytes)
     }
 
@@ -280,6 +394,9 @@ impl Path {
                     self.peer_session = Some(frame.header.session);
                 }
                 self.rx.inc();
+                self.rx_frames = self.rx_frames.saturating_add(1);
+                self.rx_bytes = self.rx_bytes.saturating_add(datagram.len() as u64);
+                self.rx_bytes_metric.add(datagram.len() as u64);
                 Ok(frame)
             }
             Err(err) => {

@@ -7,6 +7,23 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M9 ping and path stats: after Up, `LivePath` sends Ping every 1 s and
+  expects a Pong that echoes sequence and Timestamp. Pong timeout is 3 s.
+  Three consecutive lost Pings go Closing then Down, then reconnect with
+  the M8 backoff. Close goes straight to Down. RTT is RFC 6298
+  SRTT/RTTVAR; RTO is recorded and the Pong timeout stays 3 s. Loss is
+  an EWMA of ping hits and misses. One in-flight limiter per path covers
+  Pings and Data (default 32, minimum 3). Hello and HelloAck take no
+  slots. A Ping holds a slot until Pong or timeout. Data releases its
+  slot after the write. A full limiter returns `PathError::Saturated`
+  and emits Saturated (`OVPN-W4004`). Bandwidth is a 1 s rate. Late or
+  unknown Pongs are dropped. Data Packet ID is a per-Session counter
+  starting at 1. Raw paths do not ping. `path_state` keeps Down=0,
+  Connecting=1, Hello=2, Up=3 and adds Closing=4. Stats are metrics plus
+  `stats()` and `events()`. Latency events wait for M12. Tests:
+  `cargo test -p octorsvpn-core --test liveness`. Notes are in
+  `docs/LIVENESS.md`.
+
 ## v0.8.0 (M8) — 2026-12-29
 
 - M8 version handshake: `crates/compat` embeds the pin compatibility
