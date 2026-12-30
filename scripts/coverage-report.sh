@@ -8,6 +8,7 @@
 #
 # Default exclusions from cargo-llvm-cov stay in force (tests/, examples/,
 # benches/, target/, registry). No extra crate or binary exclusions.
+# Per-crate rows come from `cargo metadata --no-deps` workspace members.
 
 set -eu
 
@@ -47,6 +48,10 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "coverage-report: jq is required" >&2
     exit 2
 fi
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "coverage-report: cargo is required" >&2
+    exit 2
+fi
 
 # Round a percentage to two decimal places (half away from zero via awk).
 round2() {
@@ -70,41 +75,72 @@ totals() {
     ' "$1"
 }
 
-# Per-crate line counts. Maps source paths onto workspace members.
+# Workspace members as "name<TAB>relative-dir". Relative paths let a base
+# coverage JSON from another worktree still map onto the same crates.
+workspace_members() {
+    cargo metadata --no-deps --format-version 1 | jq -r '
+      .workspace_root as $root
+      | .packages[]
+      | (.manifest_path | sub("/Cargo.toml$"; "") | sub("^" + $root + "/"; "")) as $rel
+      | [.name, $rel]
+      | @tsv
+    '
+}
+
+MEMBERS_RAW=$(workspace_members)
+if [ -z "$MEMBERS_RAW" ]; then
+    echo "coverage-report: cargo metadata listed no workspace members" >&2
+    exit 2
+fi
+
+# Table order follows cargo metadata. Matching uses longest relative dir first
+# so bins/octorsvpn does not steal bins/octorsvpn-peer.
+CRATES=$(printf "%s\n" "$MEMBERS_RAW" | awk -F '\t' 'NF { print $1 }')
+MEMBERS=$(printf "%s\n" "$MEMBERS_RAW" | awk -F '\t' '{ print length($2) "\t" $0 }' | sort -nr | cut -f2-)
+
+# Per-crate line counts. Maps source paths onto discovered workspace members.
 # Output: crate<TAB>covered<TAB>count
 crate_lines() {
-    jq -r '
-      def crate_of(path):
-        if path | test("(^|/)crates/wire/") then "octorsvpn-wire"
-        elif path | test("(^|/)crates/core/") then "octorsvpn-core"
-        elif path | test("(^|/)crates/metrics/") then "octorsvpn-metrics"
-        elif path | test("(^|/)crates/log/") then "octorsvpn-log"
-        elif path | test("(^|/)crates/config/") then "octorsvpn-config"
-        elif path | test("(^|/)crates/priv/") then "octorsvpn-priv"
-        elif path | test("(^|/)crates/endpoint/") then "octorsvpn-endpoint"
-        elif path | test("(^|/)crates/underlay/") then "octorsvpn-underlay"
-        elif path | test("(^|/)bins/octorsvpn-peer/") then "octorsvpn-peer"
-        elif path | test("(^|/)bins/octorsvpncfg/") then "octorsvpncfg"
-        elif path | test("(^|/)bins/octorsvpn/") then "octorsvpn"
-        else empty
-        end;
-
-      [
-        .data[0].files[]?
-        | crate_of(.filename) as $c
-        | select($c != null)
-        | { crate: $c, covered: .summary.lines.covered, count: .summary.lines.count }
-      ]
-      | group_by(.crate)
-      | map({
-          crate: .[0].crate,
-          covered: (map(.covered) | add),
-          count: (map(.count) | add)
-        })
-      | .[]
-      | [.crate, .covered, .count]
-      | @tsv
-    ' "$1"
+    json=$1
+    jq -r '.data[0].files[]? | [.filename, .summary.lines.covered, .summary.lines.count] | @tsv' "$json" \
+      | awk -F '\t' -v members="$MEMBERS" '
+          BEGIN {
+            n = split(members, rows, "\n")
+            for (i = 1; i <= n; i++) {
+              if (rows[i] == "") continue
+              split(rows[i], parts, "\t")
+              names[i] = parts[1]
+              dirs[i] = parts[2]
+            }
+          }
+          {
+            path = $1
+            covered[path] = $2
+            count[path] = $3
+            crate = ""
+            for (i = 1; i <= n; i++) {
+              dir = dirs[i]
+              if (dir == "") continue
+              prefix = "/" dir "/"
+              if (path == dir || index(path, prefix) != 0) {
+                crate = names[i]
+                break
+              }
+              if (index(path, dir "/") == 1) {
+                crate = names[i]
+                break
+              }
+            }
+            if (crate == "") next
+            crate_covered[crate] += $2
+            crate_count[crate] += $3
+          }
+          END {
+            for (crate in crate_count) {
+              print crate "\t" crate_covered[crate] "\t" crate_count[crate]
+            }
+          }
+        '
 }
 
 pct_of() {
@@ -121,18 +157,6 @@ lookup_crate() {
     # $1 = crate name, remaining lines on stdin from crate_lines
     awk -F '\t' -v c="$1" '$1 == c { print $2 "\t" $3; found=1 } END { if (!found) print "0\t0" }'
 }
-
-CRATES="octorsvpn-wire
-octorsvpn-core
-octorsvpn-metrics
-octorsvpn-log
-octorsvpn-config
-octorsvpn-priv
-octorsvpn-endpoint
-octorsvpn-underlay
-octorsvpn
-octorsvpncfg
-octorsvpn-peer"
 
 HEAD_TOTALS=$(totals "$HEAD_JSON")
 # shellcheck disable=SC2086

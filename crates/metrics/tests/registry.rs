@@ -365,3 +365,39 @@ fn config_load_and_reload_metrics_record() {
         1_700_000_100.0
     );
 }
+
+#[test]
+fn counter_and_gauge_getters_and_type_mismatch() {
+    let registry = registry();
+    let mut labels = Labels::new();
+    labels.insert("reason".to_string(), "truncated_frame".to_string());
+    let counter = registry
+        .counter("wire_decode_errors_total", labels.clone())
+        .unwrap();
+    counter.add(4);
+    assert_eq!(counter.get(), 4);
+
+    let gauge = registry.gauge("path_link_mtu_bytes", {
+        let mut labels = Labels::new();
+        labels.insert("path".to_string(), "wan".to_string());
+        labels.insert("family".to_string(), "ipv4".to_string());
+        labels
+    });
+    let gauge = gauge.unwrap();
+    gauge.set(1500.0);
+    gauge.add(-20.0);
+    assert_eq!(gauge.get(), 1480.0);
+
+    let mismatch = registry
+        .gauge("wire_decode_errors_total", labels)
+        .unwrap_err();
+    assert!(
+        mismatch.contains("registered in the catalog as counter"),
+        "{mismatch}"
+    );
+
+    let unknown = registry
+        .counter("not_in_catalog_total", Labels::new())
+        .unwrap_err();
+    assert!(unknown.contains("not_in_catalog_total"), "{unknown}");
+}

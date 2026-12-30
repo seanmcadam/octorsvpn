@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Handshake config validation, timers, Node ID helpers, and backoff.
+
+use std::fs;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use octorsvpn_core::{
+    Clock, FakeClock, HELLO_TIMEOUT, Handshake, HandshakeConfig, HandshakeEvent, HandshakeState,
+    load_or_create, next_backoff, random_session, random_u64,
+};
+use octorsvpn_metrics::Registry;
+
+fn temp_dir() -> std::path::PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("octorsvpn-nodeid-{stamp}"));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn handshake_config_rejects_reserved_ids_and_strips_build_metadata() {
+    let site = HandshakeConfig::new(0, [1; 16], 1, 1, 1, "v0.7.0-dev").unwrap_err();
+    assert!(site.contains("site id 0"), "{site}");
+    let node = HandshakeConfig::new(1, [0; 16], 1, 1, 1, "v0.7.0-dev").unwrap_err();
+    assert!(node.contains("Node ID"), "{node}");
+    let empty = HandshakeConfig::new(1, [1; 16], 1, 1, 1, "+meta").unwrap_err();
+    assert!(empty.contains("software version"), "{empty}");
+    let long = HandshakeConfig::new(1, [1; 16], 1, 1, 1, "v".repeat(65)).unwrap_err();
+    assert!(long.contains("software version"), "{long}");
+
+    let cfg = HandshakeConfig::new(9, [2; 16], 3, 4, 5, "v0.7.0-dev+build").expect("config");
+    assert_eq!(cfg.software_version, "v0.7.0-dev");
+    assert_eq!(cfg.hello_timeout, HELLO_TIMEOUT);
+}
+
+#[test]
+fn handshake_getters_and_idle_events() {
+    let clock = FakeClock::new();
+    let mut hs = Handshake::with_embedded_table(
+        HandshakeConfig::new(1, [1; 16], 10, 7, 3, "v0.7.0-dev").unwrap(),
+    )
+    .expect("hs");
+    assert_eq!(hs.state(), HandshakeState::Idle);
+    assert_eq!(hs.local().site_id, 1);
+    assert!(hs.peer().is_none());
+    assert!(hs.agreed().is_none());
+    assert_eq!(hs.timeout(), HELLO_TIMEOUT);
+    assert!(hs.deadline_us().is_none());
+    assert!(!hs.timed_out(clock.now_us()));
+    assert!(!hs.has_held_helloack());
+
+    let ignored = hs.step(HandshakeEvent::Timeout, clock.now_us());
+    assert!(ignored.is_empty());
+    let started = hs.step(HandshakeEvent::Start, clock.now_us());
+    assert_eq!(started.len(), 1);
+    assert_eq!(hs.state(), HandshakeState::AwaitHello);
+    assert!(hs.deadline_us().is_some());
+    assert!(!hs.timed_out(clock.now_us()));
+    clock.advance(HELLO_TIMEOUT);
+    assert!(hs.timed_out(clock.now_us()));
+
+    let again = hs.step(HandshakeEvent::Start, clock.now_us());
+    assert!(again.is_empty(), "Start while awaiting Hello is a no-op");
+}
+
+#[test]
+fn node_id_rejects_empty_state_dir_and_random_helpers_are_nonzero() {
+    let err = load_or_create("").unwrap_err();
+    assert!(err.contains("empty"), "{err}");
+    let session = random_session().expect("session");
+    assert_ne!(session, 0);
+    let _nonce = random_u64().expect("nonce");
+
+    let dir = temp_dir();
+    let nested = dir.join("nested");
+    let id = load_or_create(&nested).expect("create nested");
+    assert_ne!(id, [0; 16]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn connect_backoff_starts_at_one_second() {
+    assert_eq!(
+        next_backoff(Duration::from_millis(100)),
+        Duration::from_secs(1)
+    );
+}
+
+#[test]
+fn handshake_path_poll_timeout_before_deadline_is_idle() {
+    let registry = Registry::from_pinned_catalog().expect("catalog");
+    let clock = FakeClock::new();
+    let path =
+        octorsvpn_core::Path::new(&registry, 1, "wan", 7, octorsvpn_core::Family::Ipv4, 1500)
+            .expect("path");
+    let hs = Handshake::with_embedded_table(
+        HandshakeConfig::new(1, [1; 16], 10, 7, 1, "v0.7.0-dev").unwrap(),
+    )
+    .expect("hs");
+    let mut gated = octorsvpn_core::HandshakePath::new(&registry, path, hs).expect("gate");
+    assert!(gated.poll_timeout(&registry, &clock).is_empty());
+    let _ = gated.start(&clock);
+    assert!(gated.poll_timeout(&registry, &clock).is_empty());
+    clock.advance(HELLO_TIMEOUT);
+    let retry = gated.poll_timeout(&registry, &clock);
+    assert!(!retry.is_empty());
+}
