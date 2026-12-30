@@ -740,6 +740,149 @@ fn received_close_goes_down() {
 }
 
 #[test]
+fn received_nonzero_close_after_hello_goes_down() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = bring_up(&registry, &clock, 32);
+    let close = pair
+        .b
+        .handshake_path_mut()
+        .path_mut()
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::Close.code(),
+                flags: 0,
+                path_id: 2,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1,
+                session: 0x2222_2222,
+                payload_len: 4,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::Close(octorsvpn_wire::Close {
+                catalog: 7001,
+                reserved: 0,
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("nonzero close");
+    pair.a
+        .on_datagram(&registry, &clock, &close)
+        .expect("nonzero close");
+    assert_eq!(pair.a.state(), PathState::Down);
+}
+
+#[test]
+fn received_close_code_0_during_connecting_goes_down() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    assert_eq!(pair.a.state(), PathState::Connecting);
+    let close = pair
+        .b
+        .handshake_path_mut()
+        .path_mut()
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::Close.code(),
+                flags: 0,
+                path_id: 2,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1_000_000,
+                session: 0x2222_2222,
+                payload_len: 4,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::Close(octorsvpn_wire::Close {
+                catalog: 0,
+                reserved: 0,
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("close");
+    pair.a
+        .on_datagram(&registry, &clock, &close)
+        .expect("close during connecting");
+    assert_eq!(pair.a.state(), PathState::Down);
+}
+
+#[test]
+fn received_close_code_0_during_hello_goes_down() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    let start = pair.a.start(&clock).expect("start");
+    send_all(&pair.a_end, &start);
+    assert_eq!(pair.a.state(), PathState::Hello);
+    let close = pair
+        .b
+        .handshake_path_mut()
+        .path_mut()
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::Close.code(),
+                flags: 0,
+                path_id: 2,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1_000_000,
+                session: 0x2222_2222,
+                payload_len: 4,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::Close(octorsvpn_wire::Close {
+                catalog: 0,
+                reserved: 0,
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("close");
+    let io = pair
+        .a
+        .on_datagram(&registry, &clock, &close)
+        .expect("close during hello");
+    assert!(io.deliver.is_empty());
+    assert_eq!(pair.a.state(), PathState::Down);
+    MetricsAsserter::new(&registry).assert_eq(
+        "path_data_before_hello_total",
+        &[("path", "a")],
+        0.0,
+    );
+}
+
+#[test]
+fn pin_close_during_hello_vector_takes_path_down() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    let start = pair.a.start(&clock).expect("start");
+    send_all(&pair.a_end, &start);
+    let hex = std::fs::read_to_string(
+        octorsvpn_metrics::protocol_root().join("testdata/wire/close-during-hello.hex"),
+    )
+    .expect("vector");
+    let bytes = decode_hex(hex.trim());
+    pair.a
+        .on_datagram(&registry, &clock, &bytes)
+        .expect("vector close");
+    assert_eq!(pair.a.state(), PathState::Down);
+}
+
+#[test]
 fn local_close_emits_close_code_zero_once_for_active_states() {
     let registry = pinned_registry();
     let clock = FakeClock::new();
@@ -1228,6 +1371,13 @@ fn go_interop_skipped_until_binary_present() {
     }
 }
 
+fn decode_hex(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
 fn udp_send(udp: &UdpUnderlay, datagrams: &[Vec<u8>]) {
     for datagram in datagrams {
         let sealed = PlainProtector.seal(datagram).expect("seal");
@@ -1242,7 +1392,7 @@ fn path_state_numbers_keep_m8_and_closing() {
     assert_eq!(PathState::Hello.as_metric(), 2.0);
     assert_eq!(PathState::Up.as_metric(), 3.0);
     assert_eq!(PathState::Closing.as_metric(), 4.0);
-    assert_eq!(PathState::Probing.as_metric(), 5.0);
+    assert_eq!(PathState::Probing.as_metric(), 3.0);
 }
 
 #[test]

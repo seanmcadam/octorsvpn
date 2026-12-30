@@ -15,7 +15,8 @@ use octorsvpn_compat::{
 };
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
 use octorsvpn_wire::{
-    Frame, FrameType, HEADER_LEN, Header, Hello, HelloAck, Payload, ProtocolRelease, WIRE_VERSION,
+    Close, Frame, FrameType, HEADER_LEN, Header, Hello, HelloAck, Payload, ProtocolRelease,
+    WIRE_VERSION,
 };
 
 use crate::clock::Clock;
@@ -337,16 +338,27 @@ impl Handshake {
     fn on_frame(&mut self, frame: Frame, now_us: u64) -> Vec<HandshakeAction> {
         match self.state {
             HandshakeState::Accepted => vec![HandshakeAction::Deliver(Box::new(frame))],
-            HandshakeState::Rejected | HandshakeState::TimedOut | HandshakeState::Idle => {
-                Vec::new()
+            HandshakeState::Rejected | HandshakeState::TimedOut => Vec::new(),
+            HandshakeState::Idle => {
+                if is_graceful_close(&frame) {
+                    vec![HandshakeAction::Deliver(Box::new(frame))]
+                } else {
+                    Vec::new()
+                }
             }
-            HandshakeState::AwaitHello | HandshakeState::AwaitHelloAck => match frame.payload {
-                Payload::Hello(hello) => self.on_hello(hello, now_us),
-                Payload::HelloAck(ack) => self.on_ack(ack, now_us),
-                _ => vec![HandshakeAction::DropBeforeHello {
-                    frame_type: frame.header.frame_type,
-                }],
-            },
+            HandshakeState::AwaitHello | HandshakeState::AwaitHelloAck => {
+                if is_graceful_close(&frame) {
+                    // Spec §5.6 and §7.1: Close catalog 0 is not W3003.
+                    return vec![HandshakeAction::Deliver(Box::new(frame))];
+                }
+                match frame.payload {
+                    Payload::Hello(hello) => self.on_hello(hello, now_us),
+                    Payload::HelloAck(ack) => self.on_ack(ack, now_us),
+                    _ => vec![HandshakeAction::DropBeforeHello {
+                        frame_type: frame.header.frame_type,
+                    }],
+                }
+            }
         }
     }
 
@@ -762,10 +774,17 @@ impl HandshakePath {
                         counter.inc();
                     }
                 }
+                HandshakeAction::Deliver(frame) if is_graceful_close(frame) => {
+                    self.path.set_state(PathState::Down);
+                }
                 _ => {}
             }
         }
     }
+}
+
+fn is_graceful_close(frame: &Frame) -> bool {
+    matches!(frame.payload, Payload::Close(Close { catalog: 0, .. }))
 }
 
 fn reject_code(code: Option<&'static str>, number: u16) -> &'static str {

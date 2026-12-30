@@ -14,9 +14,11 @@ use crate::duration::parse_duration;
 use crate::error::ConfigError;
 use crate::model::{
     Api, ApiHistory, ApiListener, ApiTls, Compat, CompatDeny, Config, Endpoint, EndpointKind,
-    Fallback, Frag, GeneratorFamily, GeneratorSettings, Log, Mtu, PathConfig, PathRole,
-    PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site, UnderlayKind,
+    Fallback, FauxDevice, FauxKind, FauxMatch, Frag, GeneratorFamily, GeneratorSettings, Log, Mtu,
+    PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site,
+    UnderlayKind,
 };
+use crate::pin::protocol_root;
 use crate::schema::validate_schema;
 
 /// Load, default, and validate a config file.
@@ -26,7 +28,9 @@ pub fn load_path(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
         ConfigError::invalid(format!("read {}: {err}", path.display()))
             .key(path.display().to_string())
     })?;
-    load_str(&text)
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|err| ConfigError::invalid(format!("JSON parse failed: {err}")))?;
+    load_value_with_base(&value, path.parent())
 }
 
 /// Load, default, and validate a config document.
@@ -38,6 +42,10 @@ pub fn load_str(text: &str) -> Result<Config, ConfigError> {
 
 /// Load, default, and validate a parsed JSON value.
 pub fn load_value(value: &Value) -> Result<Config, ConfigError> {
+    load_value_with_base(value, None)
+}
+
+fn load_value_with_base(value: &Value, base: Option<&Path>) -> Result<Config, ConfigError> {
     if !value.is_object() {
         return Err(ConfigError::invalid("config root MUST be a JSON object"));
     }
@@ -45,7 +53,7 @@ pub fn load_value(value: &Value) -> Result<Config, ConfigError> {
     let raw: RawConfig = serde_json::from_value(value.clone())
         .map_err(|err| ConfigError::invalid(format!("config decode failed: {err}")))?;
     let config = apply_defaults(raw)?;
-    semantic_checks(&config)?;
+    semantic_checks(&config, base)?;
     Ok(config)
 }
 
@@ -123,7 +131,7 @@ struct RawEndpoint {
     kind: String,
     #[serde(default)]
     addresses: Vec<String>,
-    device: Option<String>,
+    device: Option<RawDevice>,
     precreated: Option<bool>,
     listen: Option<String>,
     route_table: Option<serde_json::Value>,
@@ -131,6 +139,27 @@ struct RawEndpoint {
     rate_pps: Option<u64>,
     family: Option<String>,
     count: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawDevice {
+    Name(String),
+    Faux(RawFauxDevice),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFauxDevice {
+    #[serde(rename = "type")]
+    kind: String,
+    inject: String,
+    capture: String,
+    expect: Option<String>,
+    #[serde(rename = "match")]
+    match_mode: Option<String>,
+    mtu: Option<u32>,
+    mac: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -408,16 +437,77 @@ fn apply_endpoint(key: &str, raw: RawEndpoint) -> Result<Endpoint, ConfigError> 
         None => None,
     };
     let route_table = apply_route_table(key, kind, raw.route_table)?;
+    let (device, faux) = apply_device(key, kind, raw.device)?;
     Ok(Endpoint {
         name: raw.name,
         kind,
         addresses,
-        device: raw.device.unwrap_or_default(),
+        device,
+        faux,
         precreated: raw.precreated.unwrap_or(false),
         listen,
         route_table,
         generator,
     })
+}
+
+fn apply_device(
+    key: &str,
+    kind: EndpointKind,
+    raw: Option<RawDevice>,
+) -> Result<(String, Option<FauxDevice>), ConfigError> {
+    match raw {
+        None => Ok((String::new(), None)),
+        Some(RawDevice::Name(name)) => Ok((name, None)),
+        Some(RawDevice::Faux(faux)) => {
+            let faux_kind = match faux.kind.as_str() {
+                "fauxtun" => FauxKind::Tun,
+                "fauxtap" => FauxKind::Tap,
+                other => {
+                    return Err(ConfigError::invalid(format!(
+                        "faux device type {other:?} is not allowed"
+                    ))
+                    .key(format!("{key}.device.type")));
+                }
+            };
+            if faux_kind == FauxKind::Tun && kind != EndpointKind::Tun {
+                return Err(ConfigError::invalid("fauxtun requires endpoint type tun")
+                    .key(format!("{key}.device")));
+            }
+            if faux_kind == FauxKind::Tap && kind != EndpointKind::Tap {
+                return Err(ConfigError::invalid("fauxtap requires endpoint type tap")
+                    .key(format!("{key}.device")));
+            }
+            let match_mode = match faux.match_mode.as_deref() {
+                None | Some("ordered") => FauxMatch::Ordered,
+                Some("set") => FauxMatch::Set,
+                Some(other) => {
+                    return Err(ConfigError::invalid(format!(
+                        "faux match {other:?} is not ordered or set"
+                    ))
+                    .key(format!("{key}.device.match")));
+                }
+            };
+            let mtu = faux.mtu.unwrap_or(1500);
+            if mtu < 576 {
+                return Err(ConfigError::invalid("faux mtu is below the 576 floor")
+                    .key(format!("{key}.device.mtu"))
+                    .value(mtu.to_string()));
+            }
+            Ok((
+                String::new(),
+                Some(FauxDevice {
+                    kind: faux_kind,
+                    inject: faux.inject,
+                    capture: faux.capture,
+                    expect: faux.expect,
+                    match_mode,
+                    mtu,
+                    mac: faux.mac,
+                }),
+            ))
+        }
+    }
 }
 
 fn apply_generator(
@@ -765,7 +855,7 @@ fn parse_optional_duration(
     }
 }
 
-fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
+fn semantic_checks(config: &Config, base: Option<&Path>) -> Result<(), ConfigError> {
     unique_names("sites", config.sites.iter().map(|site| site.name.as_str()))?;
     unique_site_ids(config)?;
     local_site_id_conflicts(config)?;
@@ -802,11 +892,15 @@ fn semantic_checks(config: &Config) -> Result<(), ConfigError> {
             }
         }
         for (eindex, endpoint) in site.endpoints.iter().enumerate() {
-            check_precreated_device(&format!("sites[{index}].endpoints[{eindex}]"), endpoint)?;
+            let key = format!("sites[{index}].endpoints[{eindex}]");
+            check_precreated_device(&key, endpoint)?;
+            check_faux_device(&key, endpoint, base)?;
         }
     }
     for (index, endpoint) in config.endpoints.iter().enumerate() {
-        check_precreated_device(&format!("endpoints[{index}]"), endpoint)?;
+        let key = format!("endpoints[{index}]");
+        check_precreated_device(&key, endpoint)?;
+        check_faux_device(&key, endpoint, base)?;
     }
     check_scheduler("scheduler", Some(&config.scheduler))?;
     check_history(&config.api.history)?;
@@ -823,6 +917,10 @@ fn check_precreated_device(key: &str, endpoint: &Endpoint) -> Result<(), ConfigE
     if !endpoint.precreated {
         return Ok(());
     }
+    if endpoint.faux.is_some() {
+        return Err(ConfigError::invalid("faux device must not set precreated")
+            .key(format!("{key}.device")));
+    }
     if !matches!(endpoint.kind, EndpointKind::Tun | EndpointKind::Tap) {
         return Ok(());
     }
@@ -833,6 +931,86 @@ fn check_precreated_device(key: &str, endpoint: &Endpoint) -> Result<(), ConfigE
         );
     }
     Ok(())
+}
+
+fn check_faux_device(
+    key: &str,
+    endpoint: &Endpoint,
+    base: Option<&Path>,
+) -> Result<(), ConfigError> {
+    let Some(faux) = &endpoint.faux else {
+        return Ok(());
+    };
+    check_faux_inject(
+        &format!("{key}.device.inject"),
+        &faux.inject,
+        base,
+        faux.kind,
+        faux.match_mode,
+    )
+}
+
+fn check_faux_inject(
+    key: &str,
+    inject: &str,
+    base: Option<&Path>,
+    kind: FauxKind,
+    match_mode: FauxMatch,
+) -> Result<(), ConfigError> {
+    let Some(path) = resolve_inject_path(inject, base) else {
+        return Ok(());
+    };
+    let text = fs::read_to_string(&path).map_err(|err| {
+        ConfigError::invalid(format!(
+            "read {} inject {}: {err}",
+            kind.as_str(),
+            path.display()
+        ))
+        .key(key)
+    })?;
+    let mut last = None;
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let row: Value = serde_json::from_str(line).map_err(|err| {
+            ConfigError::invalid(format!(
+                "{} inject line {} ({}): {err}",
+                kind.as_str(),
+                index + 1,
+                match_mode.as_str()
+            ))
+            .key(key)
+        })?;
+        let Some(t_us) = row.get("t_us").and_then(Value::as_u64) else {
+            return Err(
+                ConfigError::invalid("faux inject t_us MUST be a non-negative integer").key(key),
+            );
+        };
+        if last.is_some_and(|prev| t_us < prev) {
+            return Err(ConfigError::faux_script_order(key, index));
+        }
+        last = Some(t_us);
+    }
+    Ok(())
+}
+
+fn resolve_inject_path(inject: &str, base: Option<&Path>) -> Option<std::path::PathBuf> {
+    let given = Path::new(inject);
+    if given.is_file() {
+        return Some(given.to_path_buf());
+    }
+    if let Some(base) = base {
+        let joined = base.join(inject);
+        if joined.is_file() {
+            return Some(joined);
+        }
+    }
+    let pinned = protocol_root().join(inject);
+    if pinned.is_file() {
+        return Some(pinned);
+    }
+    None
 }
 
 fn check_history(history: &ApiHistory) -> Result<(), ConfigError> {

@@ -10,10 +10,10 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.10` |
-| Commit | `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1` |
-| Tag object | `fab2aa46791e0f3ca7dd1b79dead84661c25707a` |
-| Previous pin | `v1.0.0-draft.9` at `a09897d0e9bdd824be98e97ba0a841126ffb5bb6` |
+| Pin | annotated tag `v1.0.0-draft.13` |
+| Commit | `21405e2eb95620864c55635ba038071c5fbb1193` |
+| Tag object | `ff50a69ccc33b1d9e80b14329ec9419859ed2cd0` |
+| Previous pin | `v1.0.0-draft.10` at `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -279,7 +279,7 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.10` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.13` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
@@ -360,7 +360,7 @@ replaces the global block as a whole.
 
 ### 2.8 Metrics, messages, API
 
-- Metrics: every series in `registry/metrics.json` (131 entries at this
+- Metrics: every series in `registry/metrics.json` (140 entries at this
   pin) once the corresponding function exists. Names, types, units, and
   labels are append-only. Config load and reload series are
   `config_loads_total{result}`, `config_validation_errors_total{code}`,
@@ -370,10 +370,12 @@ replaces the global block as a whole.
   `wire_decode_errors_total{reason}`. Unknown or reserved types use
   `wire_unknown_type_total{type}`. `octovpn_wire_decode_errors_total` is
   deprecated in `v1.0.0-draft.7` and stays in the registry.
-- Messages: every code in `registry/messages.json` (55 entries). Wire
+- Messages: every code in `registry/messages.json` (58 entries). Wire
   codes in `registry/error-codes.json` keep the same code and name.
   `OVPN-E7008` is the site-id-loop HelloAck reject. `OVPN-E2011` is
-  local-site-id-conflict. `OVPN-E2012` is state-dir-required.
+  local-site-id-conflict. `OVPN-E2012` is state-dir-required. Draft.12
+  records that `OVPN-E2012` is a startup check, not a load or schema
+  error.
   Four-digit numbers are unique for codes introduced after draft.7.
   Collisions published through draft.7 stay, including `E`/`W4001`
   and `E`/`W8002`.
@@ -494,7 +496,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.10`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. A claim of `v1.0.0-draft.10` runs the whole corpus of 43 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 39 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 23. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 20 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the draft.10 vector. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0-draft.11` < `v1.0.0-draft.12` < `v1.0.0-draft.13` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.13`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. Draft.11 adds `close-code-0` and `close-during-hello`, labelled `v1.0.0-draft.11`. Draft.12 and draft.13 did not add wire vectors. A claim of `v1.0.0-draft.11`, `v1.0.0-draft.12`, or `v1.0.0-draft.13` runs the whole corpus of 45 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 41 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 25. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 22 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the 3 later vectors. A claim of `v1.0.0-draft.10` selects 43 vectors and skips the 2 draft.11 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -546,6 +548,8 @@ Pin vectors:
 | `hello-node-id-zero` | reject `OVPN-W3001` |
 | `helloack-site-id-loop` | decode HelloAck reject code 7008; loop check is M8 |
 | `data-packet-id-zero` | reject `OVPN-W3001` |
+| `close-code-0` | decode Close catalog 0 |
+| `close-during-hello` | decode Close catalog 0 during Hello |
 
 Inner packet vectors in `testdata/inner/` (`generator-ipv4`,
 `generator-ipv6`, `loop-bounce-ipv4`, `loop-bounce-ipv6`) belong to M6.
@@ -599,7 +603,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.10`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.13`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order: wire version,
   site-id loop, deny list (table plus `compat.deny`), implementation
   row, protocol releases, required features, agreed release and
@@ -686,11 +690,13 @@ M4, matching Go.
 | M10 | Loopback end to end | M2, M6, M8, M9 | v0.10.x |
 | M11 | Dedup window | M4 | v0.11.x |
 | M12 | Scheduler N / N+1 / N+m | M9 | v0.12.x |
+| fauxtun | Unprivileged in-process TUN stand-in | M12 | between M12 and M13 |
 | M13 | Multi-path in process | M10, M11, M12 | v0.13.x |
 | M14 | Loss adaptation | M13 | v0.14.x |
 | M15 | Remote netns harness | M10 | v0.15.x |
 | M16 | Per-path MTU discovery | M9 | v0.16.x |
 | M17 | TCP underlay and fallback | M7, M15 | v0.17.x |
+| fauxtap | Unprivileged in-process TAP stand-in | M17 | before M18 |
 | M18 | Site and route table | M13 | v0.18.x |
 | M19 | Site MTU and interface MTU | M13, M16 | v0.19.x |
 | M20 | Fragmentation and reassembly | M4, M11, M19 | v0.20.x |
@@ -727,10 +733,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.10`, commit `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1`.
+  `v1.0.0-draft.13`, commit `21405e2eb95620864c55635ba038071c5fbb1193`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.10`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.13`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -906,8 +912,12 @@ discard it, and the slot is dropped on `OVPN-E7004` or reconnect
 (draft.10). Deny-list and implementation-row checks cover both ends,
 peer first. A full tie needs no new catalog code. Frames that are
 neither Hello nor HelloAck before a completed Hello are dropped and
-counted (`OVPN-W3003`). Pin vector `helloack-site-id-loop` is a codec
-decode; the loop check itself is this milestone.
+counted (`OVPN-W3003`), except a valid Close with catalog code 0.
+That Close takes the path Down immediately, including during
+Connecting or Hello (draft.11). Pin vector `helloack-site-id-loop` is a codec
+decode; the loop check itself is this milestone. Pin vectors
+`close-code-0` and `close-during-hello` decode at the codec; the
+receive rule is M9.
 
 ```bash
 cargo test -p octorsvpn-compat
@@ -922,7 +932,10 @@ Metrics: `hello_sent_total`, `hello_received_total`,
 ### M9 Ping, stats, limiter
 
 Scope: Ping/Pong on the fake clock, RTT and loss, path events, in-flight
-cap. Loss comes from missed Pongs, not from Packet ID gaps.
+cap. Loss comes from missed Pongs, not from Packet ID gaps. Local
+graceful shutdown sends Close catalog 0 once on Up, Hello, or
+Connecting paths. A received Close catalog 0 takes the path Down
+immediately, including during the handshake.
 
 ```bash
 cargo test -p octorsvpn-core --test liveness
@@ -955,7 +968,11 @@ values come from the sender's per-Session counter starting at 1.
 Packet ID 0 on a Data or Fragment frame is dropped and counted in
 `dedup_invalid_total`. A jump more than 4096 ahead slides and clears
 the window. A Session change resets the window. Dedup keys on Session
-plus Packet ID. Metrics stay unlabeled until M13.
+plus Packet ID. Draft.12 registers the unlabeled counters
+`dedup_accepted_total`, `dedup_duplicates_total`,
+`dedup_too_old_total`, `dedup_session_resets_total`, and
+`dedup_invalid_total`. Metrics stay unlabeled until M13. The window
+itself is not implemented in this re-pin.
 
 ```bash
 cargo test -p octorsvpn-core --test dedup
@@ -976,6 +993,23 @@ cargo test -p octorsvpn-core --test sched
 
 Metrics: `sched_redundancy_level`, `sched_path_rank{path}`,
 `sched_copies_sent_total{path}`, `sched_shortfall_total`.
+
+### fauxtun
+
+Scope: unprivileged in-process TUN stand-in from spec §14. Config
+`device` object `type` `fauxtun` on a `tun` endpoint. Inject, capture,
+optional expect, default `mtu` 1500. Invalid injected frames are
+counted and dropped (`OVPN-W9004`). Replay every `vectors/faux/`
+script for `fauxtun` byte for byte. `tools/check_faux.py` checks those
+scripts. Do not implement this device before M12 lands.
+
+```bash
+cargo test -p octorsvpn-endpoint --test fauxtun
+python3 third_party/octovpn-protocol/tools/check_faux.py
+```
+
+Metrics: `fauxtun_injected_total`, `fauxtun_captured_total`,
+`fauxtun_mismatch_total`, `fauxtun_invalid_total{reason}`.
 
 ### M13 Multi-path in process
 
@@ -1040,6 +1074,23 @@ cargo test -p octorsvpn-underlay --test tcp
 ```
 
 Metrics: `path_underlay_info{path,kind}`, `path_fallbacks_total`.
+
+### fauxtap
+
+Scope: unprivileged in-process TAP stand-in from spec §14. Config
+`device` object `type` `fauxtap` on a `tap` endpoint. Optional `mac`.
+Invalid injected frames are counted and dropped (`OVPN-W9005`). Replay
+every `vectors/faux/` script for `fauxtap` byte for byte.
+`tools/check_faux.py` checks those scripts. Land this immediately
+before M18.
+
+```bash
+cargo test -p octorsvpn-endpoint --test fauxtap
+python3 third_party/octovpn-protocol/tools/check_faux.py
+```
+
+Metrics: `fauxtap_injected_total`, `fauxtap_captured_total`,
+`fauxtap_mismatch_total`, `fauxtap_invalid_total{reason}`.
 
 ### M18 Site and route table
 
@@ -1127,7 +1178,13 @@ details are OQ-16. Not started in v0.x.
   `/api/v1/metrics` are still marked for confirmation in that document.
   Implement the pin paths. Empty allowlist means loopback only
   (`127.0.0.0/8` and `::1`). Denied client: HTTP 403, `OVPN-E8001`.
+  The JSON API MUST NOT serve, embed, or reference the branding art
+  in the pin `art/` directory (`docs/WEB.md`, `docs/API.md`).
 - O3: web UI reading the same JSON. Not required for wire interop.
+  HTML statistics pages use pin `art/` per `docs/WEB.md` (favicon,
+  logo, wordmark). Implementations MAY ship size-optimized derivatives
+  generated from those masters. The JSON API never serves or
+  references that art.
 - O4: listener on the tunnel IP after TUN exists.
 - O5: history window or memory cap, not both (`OVPN-E2003`).
 
@@ -1151,6 +1208,10 @@ IPv4 and IPv6.
   `sites[].id` equal to local `site_id` is `OVPN-E2011`. Top-level
   `state_dir` holds `node.id`. Empty `state_dir` is `OVPN-E2001`. A
   non-root process outside systemd MUST set `state_dir` (`OVPN-E2012`).
+  Draft.12 records that `OVPN-E2012` is a startup check that resolves
+  the effective `state_dir` from privilege and systemd context. It is
+  not a load or schema validation error. `check-config` does not apply
+  it. Valid fixtures MAY omit `state_dir`.
   `api.tls.state_dir` defaults to top-level `state_dir`. Path `role` is
   `server` or `client`. Reserved adaptive keys are rejected. TUN
   `route_table` defaults to `main`. A `route_table` name matches
@@ -1205,7 +1266,7 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.10` has no stability guarantee. Expect
+- Draft pin. `v1.0.0-draft.13` has no stability guarantee. Expect
   later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
   stay easy to change.
 - Handshake decision rules closed in draft.8 are normative. Keep them
@@ -1224,7 +1285,7 @@ Branch model, decided by Sean:
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.10` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.13` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
 files. This plan was re-pinned from `v1.0.0-draft.1` to
 `v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
@@ -1299,7 +1360,28 @@ optional `init --site-id`, and the 4096-ID dedup window normative.
 Manifest `protocol` is `v1.0.0-draft.10`. New vector
 `data-packet-id-zero` is labelled `v1.0.0-draft.10`. The codec
 rejects Packet ID 0 on Data and Fragment. The dedup window itself
-belongs to M11. The compatibility table is unchanged.
+belongs to M11. The compatibility table is unchanged. The workspace
+was then re-pinned from `v1.0.0-draft.10` to `v1.0.0-draft.11`. That
+re-pin made Close catalog 0 a graceful close that takes the path Down
+immediately, including during the handshake; filled the `path_state`
+mapping; recorded informative §8.3 liveness notes; and specified
+fauxtun and fauxtap. Manifest `protocol` is `v1.0.0-draft.11`. New
+vectors `close-code-0` and `close-during-hello` are labelled
+`v1.0.0-draft.11`. Catalog codes `OVPN-E2013`, `OVPN-W9004`, and
+`OVPN-W9005` load. Faux config keys validate. The devices themselves
+belong between M12 and M13 (`fauxtun`) and immediately before M18
+(`fauxtap`). The compatibility table is unchanged. The workspace
+was then re-pinned from `v1.0.0-draft.11` to `v1.0.0-draft.12`. That
+re-pin added unlabeled `dedup_invalid_total` and recorded that
+`OVPN-E2012` is a startup check, not a load or schema error. Manifest
+`protocol` is `v1.0.0-draft.12`. Wire vector bytes and labels are
+unchanged from draft.11. The compatibility table is unchanged. The
+workspace was then re-pinned from `v1.0.0-draft.12` to
+`v1.0.0-draft.13`. That re-pin added canonical web branding art in
+`art/` and `docs/WEB.md`. Wire and registry content are unchanged
+from draft.12 except the `protocol` field. Manifest `protocol` is
+`v1.0.0-draft.13`. O3 uses `art/` per `docs/WEB.md` and never via
+the JSON API. The compatibility table is unchanged.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1388,7 +1470,7 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.10`. Closed questions are listed
+Wire spec section 13, tag `v1.0.0-draft.13`. Closed questions are listed
 with the pin's closed text. Remaining open questions stay open.
 
 - OQ-1 (spec §5.11, §6.2): Closed. The fragment extension is a TLV, type 1, critical flag set, 8-byte value. A Fragment frame has Header length at least 44.
@@ -1428,6 +1510,9 @@ with the pin's closed text. Remaining open questions stay open.
 - OQ-36 (spec §7.2): Closed. When both ends implement the same protocol release, a reject from either side stands.
 - OQ-37 (spec §7.3): Closed. An unknown peer protocol release missing from the deciding end's table is rejected (`OVPN-E7006`).
 - OQ-38 (spec §13): Closed. Hello offset 12 and HelloAck offset 20 carry the site id as a `u32`. Site id 0 is malformed (`OVPN-W3001`). If the peer site id equals the local site id, the decision maker rejects with `OVPN-E7008`.
+- OQ-39 (spec §14.2): Proposed. Faux device default `mtu` is 1500. The floors remain 1280 when IPv6 is carried and 576 for IPv4. The schema default is 1500.
+- OQ-40 (spec §14.1): Proposed. Faux capture `t_us` is the inject script offset for a loopback replay. A live capture uses microseconds from device start.
+- OQ-41 (spec §5.6): Closed. On a local graceful shutdown, an implementation MUST send Close with catalog code 0 on every path that is Up or in Hello or Connecting, best-effort and once per path, before closing the transport. Catalog code 0 means graceful close, no error. The receiver MUST treat that Close as an immediate path Down, including during the handshake, with no Pong timeout wait, and the scheduler MUST fail over at once. A Close lost on an unreliable underlay leaves the Pong timeout as the fallback. A Close with a nonzero catalog code keeps the existing semantics.
 
 `docs/CONFIG.md` open questions: none. The four earlier questions closed
 in `v1.0.0-draft.5`.
@@ -1521,3 +1606,15 @@ handshake attempt; deny-list and implementation-row checks on both
 ends, peer first; top-level `state_dir` and `OVPN-E2012`;
 `api.tls.state_dir` defaults to top-level `state_dir`; optional
 `init --site-id` with a random non-zero `u32`; OQ-22 closed.
+
+Resolved in `v1.0.0-draft.11`: Close catalog 0 is graceful close and
+takes the path Down immediately, including during the handshake;
+`path_state` mapping Down=0, Connecting=1, Hello=2, Up=3, Closing=4;
+OQ-41 closed. OQ-39 and OQ-40 stay proposed.
+
+Resolved in `v1.0.0-draft.12`: unlabeled `dedup_invalid_total`;
+`OVPN-E2012` is a startup check, not a load or schema error.
+
+Resolved in `v1.0.0-draft.13`: canonical web branding art in `art/`
+for HTML statistics pages only. The JSON API MUST NOT serve or
+reference it.

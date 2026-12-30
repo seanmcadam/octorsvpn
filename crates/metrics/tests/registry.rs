@@ -57,7 +57,32 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 131);
+    assert_eq!(catalog.len(), 140);
+    assert!(catalog.get("path_state").is_some());
+    assert!(catalog.get("fauxtun_injected_total").is_some());
+    assert!(catalog.get("fauxtap_invalid_total").is_some());
+    let invalid = catalog
+        .get("dedup_invalid_total")
+        .expect("dedup_invalid_total");
+    assert!(invalid.labels.is_empty());
+    assert!(catalog.get("dedup_accepted_total").is_some());
+    assert!(catalog.get("dedup_duplicates_total").is_some());
+    assert!(catalog.get("dedup_too_old_total").is_some());
+    assert!(catalog.get("dedup_session_resets_total").is_some());
+    let metrics_text =
+        std::fs::read_to_string(octorsvpn_metrics::protocol_root().join("registry/metrics.json"))
+            .expect("metrics.json");
+    let metrics: Value = serde_json::from_str(&metrics_text).expect("metrics JSON");
+    let path_state = metrics["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["name"] == "path_state")
+        .expect("path_state");
+    assert_eq!(
+        path_state["description"],
+        "Path state encoded as a number. Down=0, Connecting=1, Hello=2, Up=3, Closing=4."
+    );
     let reserved = catalog
         .get("wire_reserved_nonzero_total")
         .expect("wire_reserved_nonzero_total");
@@ -103,7 +128,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.10",
+  "protocol": "v1.0.0-draft.13",
   "entries": [
     {
       "name": "octovpn_build_info",

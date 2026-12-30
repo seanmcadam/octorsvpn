@@ -18,8 +18,8 @@ use octorsvpn_core::{
 use octorsvpn_metrics::Registry;
 use octorsvpn_underlay::{Family as UnderlayFamily, PlainProtector, UdpUnderlay};
 use octorsvpn_wire::{
-    Frame, FrameType, HEADER_LEN, Header, Hello, HelloAck, Payload, ProtocolRelease, WIRE_VERSION,
-    decode,
+    Close, Frame, FrameType, HEADER_LEN, Header, Hello, HelloAck, Payload, ProtocolRelease,
+    WIRE_VERSION, decode,
 };
 
 fn registry() -> Registry {
@@ -206,6 +206,100 @@ fn handshake_data_before_hello_is_w3003() {
             .iter()
             .any(|action| matches!(action, HandshakeAction::DropBeforeHello { .. }))
     );
+    MetricsAsserter::new(&registry).assert_eq(
+        "path_data_before_hello_total",
+        &[("path", "a")],
+        1.0,
+    );
+}
+
+fn close_frame(path_id: u16, session: u32, catalog: u16) -> Frame {
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: FrameType::Close.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us: 1_000_000,
+            session,
+            payload_len: 4,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Close(Close {
+            catalog,
+            reserved: 0,
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+#[test]
+fn handshake_close_code_0_during_hello_is_not_w3003() {
+    let registry = registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None);
+    let start = pair.a.start(&clock);
+    send_actions(&mut pair.a, &pair.a_end, &start);
+    assert_eq!(pair.a.path().state(), PathState::Hello);
+    let bytes = pair
+        .b
+        .path_mut()
+        .encode_frame(&close_frame(2, 0x2222_2222, 0))
+        .expect("encode close");
+    pair.b_end.send(&bytes).expect("send close");
+    let datagram = pair.a_end.try_recv().expect("close");
+    let actions = pair
+        .a
+        .on_datagram(&registry, &clock, &datagram)
+        .expect("decode");
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, HandshakeAction::Deliver(_))),
+        "{actions:?}"
+    );
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, HandshakeAction::DropBeforeHello { .. }))
+    );
+    assert_eq!(pair.a.path().state(), PathState::Down);
+    MetricsAsserter::new(&registry).assert_eq(
+        "path_data_before_hello_total",
+        &[("path", "a")],
+        0.0,
+    );
+}
+
+#[test]
+fn handshake_nonzero_close_during_hello_is_w3003() {
+    let registry = registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None);
+    let start = pair.a.start(&clock);
+    send_actions(&mut pair.a, &pair.a_end, &start);
+    let bytes = pair
+        .b
+        .path_mut()
+        .encode_frame(&close_frame(2, 0x2222_2222, 7001))
+        .expect("encode close");
+    pair.b_end.send(&bytes).expect("send close");
+    let datagram = pair.a_end.try_recv().expect("close");
+    let actions = pair
+        .a
+        .on_datagram(&registry, &clock, &datagram)
+        .expect("decode");
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, HandshakeAction::DropBeforeHello { .. }))
+    );
+    assert_eq!(pair.a.path().state(), PathState::Hello);
     MetricsAsserter::new(&registry).assert_eq(
         "path_data_before_hello_total",
         &[("path", "a")],

@@ -36,6 +36,7 @@ const ENDPOINT: &[&str] = &[
     "family",
     "count",
 ];
+const FAUX_DEVICE: &[&str] = &["type", "inject", "capture", "expect", "match", "mtu", "mac"];
 const SCHEDULER: &[&str] = &["redundancy", "m", "adaptive"];
 const RESERVED_SCHEDULER: &[&str] = &[
     "demote_loss_ratio",
@@ -167,7 +168,13 @@ fn walk_site(key: &str, value: &Value) -> Result<(), ConfigError> {
 }
 
 fn walk_endpoint(key: &str, value: &Value) -> Result<(), ConfigError> {
-    walk_object(key, value, ENDPOINT)
+    walk_object(key, value, ENDPOINT)?;
+    if let Some(device) = value.get("device")
+        && device.is_object()
+    {
+        walk_object(&format!("{key}.device"), device, FAUX_DEVICE)?;
+    }
+    Ok(())
 }
 
 fn walk_log(value: &Value) -> Result<(), ConfigError> {

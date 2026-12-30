@@ -49,6 +49,14 @@ fn check_config_accepts_valid_minimal() {
         .output()
         .expect("run check-config");
     assert!(output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(
+        "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+    )
+    .expect("valid-minimal");
+    assert!(
+        !text.contains("state_dir"),
+        "draft.12 valid fixtures MAY omit state_dir"
+    );
 }
 
 #[test]

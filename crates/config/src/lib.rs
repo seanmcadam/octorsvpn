@@ -30,8 +30,9 @@ pub use fmt::{
 pub use load::{load_path, load_str, load_value, validate_path, validate_str};
 pub use model::{
     Api, ApiHistory, ApiListener, ApiTls, Compat, CompatDeny, Config, Endpoint, EndpointKind,
-    Fallback, Frag, GeneratorFamily, GeneratorSettings, HangupReload, Log, Mtu, PathConfig,
-    PathRole, PluginPlaceholder, Protect, Redundancy, RouteTable, Scheduler, Site, UnderlayKind,
+    Fallback, FauxDevice, FauxKind, FauxMatch, Frag, GeneratorFamily, GeneratorSettings,
+    HangupReload, Log, Mtu, PathConfig, PathRole, PluginPlaceholder, Protect, Redundancy,
+    RouteTable, Scheduler, Site, UnderlayKind,
 };
 pub use pin::{
     PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG, check_protocol_pin, check_protocol_pin_at,

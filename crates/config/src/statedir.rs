@@ -4,6 +4,8 @@
 //!
 //! System level (root or systemd) defaults to `/var/lib/octovpn`.
 //! A non-root process outside systemd MUST set `state_dir` (`OVPN-E2012`).
+//! Draft.12 `docs/CONFIG.md`: `OVPN-E2012` is a startup check that
+//! resolves the effective `state_dir`, not a load or schema error.
 
 use std::fs;
 

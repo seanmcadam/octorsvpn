@@ -119,13 +119,63 @@ pub struct Endpoint {
     pub name: String,
     pub kind: EndpointKind,
     pub addresses: Vec<IpPrefix>,
+    /// OS device name. Empty when the implementation chooses or a faux
+    /// device object is set.
     pub device: String,
+    /// Unprivileged in-process TUN or TAP stand-in. Spec §14.
+    pub faux: Option<FauxDevice>,
     pub precreated: bool,
     pub listen: Option<ListenAddr>,
     /// TUN routing table. Default `main`. TAP and other types leave this unset.
     pub route_table: Option<RouteTable>,
     /// Generator settings. Present only when `kind` is `generator`.
     pub generator: Option<GeneratorSettings>,
+}
+
+/// Faux device kind from spec §14.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FauxKind {
+    Tun,
+    Tap,
+}
+
+impl FauxKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tun => "fauxtun",
+            Self::Tap => "fauxtap",
+        }
+    }
+}
+
+/// How a faux expect file is compared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FauxMatch {
+    Ordered,
+    Set,
+}
+
+impl FauxMatch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ordered => "ordered",
+            Self::Set => "set",
+        }
+    }
+}
+
+/// Endpoint `device` object for `fauxtun` or `fauxtap`. Spec §14.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FauxDevice {
+    pub kind: FauxKind,
+    pub inject: String,
+    pub capture: String,
+    pub expect: Option<String>,
+    pub match_mode: FauxMatch,
+    /// Default 1500. Schema floor 576.
+    pub mtu: u32,
+    /// fauxtap MAC. Absent means generate and persist later.
+    pub mac: Option<String>,
 }
 
 /// Generator inner-packet family from `docs/CONFIG.md`.

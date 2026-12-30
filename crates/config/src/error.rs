@@ -49,6 +49,13 @@ impl ConfigError {
         Self::new("OVPN-E2002", format!("unknown field {key}")).key(key)
     }
 
+    /// Decreasing `t_us` in a faux inject script.
+    pub fn faux_script_order(path: impl Into<String>, index: usize) -> Self {
+        Self::new("OVPN-E2013", "faux script order")
+            .key(path)
+            .value(index.to_string())
+    }
+
     /// Missing `state_dir` for a non-root process outside systemd.
     pub fn state_dir_required() -> Self {
         Self::new(
