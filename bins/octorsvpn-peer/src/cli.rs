@@ -347,6 +347,7 @@ async fn run_path(
         Some(state_dir.to_string_lossy().into_owned()),
     )?;
     runtime.start_clients()?;
+    mark_ready();
 
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -368,9 +369,14 @@ async fn run_path(
 async fn wait_for_stop() -> Result<(), String> {
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
+    mark_ready();
     tokio::select! {
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
     }
     Ok(())
+}
+
+fn mark_ready() {
+    eprintln!("octorsvpn-peer ready");
 }

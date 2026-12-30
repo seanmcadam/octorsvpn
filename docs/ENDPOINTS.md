@@ -39,6 +39,8 @@ joins endpoints to the site loop (`docs/SITE.md`).
 `octorsvpn-peer --mode loop|sink|generator [--config PATH]` starts the
 same endpoint types. Path flags `--listen`, `--remote`, `--site-id`,
 `--peer-site-id`, and `--path` join a UDP path for loopback tests.
+After the stop handlers are installed, the peer writes
+`octorsvpn-peer ready` on stderr. SIGINT or SIGTERM then exits 0.
 
 ## Metrics
 

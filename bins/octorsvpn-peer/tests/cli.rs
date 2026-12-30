@@ -1,12 +1,112 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_octorsvpn-peer"))
+}
+
+struct PeerProc {
+    child: Child,
+    reader: Option<thread::JoinHandle<String>>,
+    lines: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+impl PeerProc {
+    fn start(args: &[&str]) -> Self {
+        let mut child = bin()
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn peer");
+        let stderr = child.stderr.take().expect("stderr");
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let lines_clone = std::sync::Arc::clone(&lines);
+        let reader = thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut collected = String::new();
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        collected.push_str(&line);
+                        *lines_clone.lock().expect("stderr lock") = collected.clone();
+                    }
+                    Err(_) => break,
+                }
+            }
+            collected
+        });
+        let mut proc = Self {
+            child,
+            reader: Some(reader),
+            lines,
+        };
+        proc.wait_ready();
+        proc
+    }
+
+    fn wait_ready(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let seen = self.lines.lock().expect("stderr lock").clone();
+            if seen.contains("octorsvpn-peer ready") {
+                return;
+            }
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                panic!("peer exited before ready ({status}):\n{seen}");
+            }
+            if Instant::now() > deadline {
+                let seen = self.lines.lock().expect("stderr lock").clone();
+                let _ = self.child.kill();
+                panic!("peer did not become ready:\n{seen}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn signal(&self, sig: &str) {
+        let pid = self.child.id();
+        let _ = Command::new("kill").args([sig, &pid.to_string()]).status();
+    }
+
+    fn stop(mut self, sig: &str) -> String {
+        self.signal(sig);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = self.child.kill();
+                let seen = self.lines.lock().expect("stderr lock").clone();
+                panic!("peer did not exit after {sig}:\n{seen}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let lines = self
+            .reader
+            .take()
+            .expect("reader")
+            .join()
+            .expect("stderr reader");
+        assert!(status.success(), "peer exited {status}:\n{lines}");
+        lines
+    }
+}
+
+impl Drop for PeerProc {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
 }
 
 #[test]
@@ -30,39 +130,7 @@ fn help_lists_mode() {
 
 #[test]
 fn loop_mode_starts_and_logs_endpoint() {
-    let mut child = bin()
-        .args(["--mode", "loop"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn peer");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let found = line.contains("OVPN-N9001");
-                    lines.push_str(&line);
-                    if found {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines = PeerProc::start(&["--mode", "loop"]).stop("-TERM");
     assert!(
         lines.contains("OVPN-N9001"),
         "peer did not start the loop endpoint:\n{lines}"
@@ -112,55 +180,24 @@ fn parse_errors_exit_two() {
     }
 }
 
-fn start_and_stop(mode: &str, needle: &str) {
-    let mut child = bin()
-        .args(["--mode", mode])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn peer");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let found = line.contains("OVPN-N9001");
-                    lines.push_str(&line);
-                    if found {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
-    assert!(
-        lines.contains("OVPN-N9001"),
-        "peer did not start the {mode} endpoint:\n{lines}"
-    );
-    assert!(lines.contains(needle), "{lines}");
-}
-
 #[test]
 fn sink_mode_starts_and_logs_endpoint() {
-    start_and_stop("sink", "sink0");
+    let lines = PeerProc::start(&["--mode", "sink"]).stop("-TERM");
+    assert!(
+        lines.contains("OVPN-N9001"),
+        "peer did not start the sink endpoint:\n{lines}"
+    );
+    assert!(lines.contains("sink0"), "{lines}");
 }
 
 #[test]
 fn generator_mode_starts_and_logs_endpoint() {
-    start_and_stop("generator", "gen0");
+    let lines = PeerProc::start(&["--mode", "generator"]).stop("-TERM");
+    assert!(
+        lines.contains("OVPN-N9001"),
+        "peer did not start the generator endpoint:\n{lines}"
+    );
+    assert!(lines.contains("gen0"), "{lines}");
 }
 
 #[test]
@@ -173,39 +210,8 @@ fn config_without_matching_endpoint_falls_back_to_defaults() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("peer.json");
     std::fs::write(&path, r#"{"site_id":100}"#).unwrap();
-    let mut child = bin()
-        .args(["--mode", "loop", "--config", path.to_str().unwrap()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn peer");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let found = line.contains("OVPN-N9001");
-                    lines.push_str(&line);
-                    if found {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines =
+        PeerProc::start(&["--mode", "loop", "--config", path.to_str().unwrap()]).stop("-TERM");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(lines.contains("loop0"), "{lines}");
 }
@@ -283,63 +289,21 @@ fn path_mode_server_starts_and_stops() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    let mut child = bin()
-        .args([
-            "--mode",
-            "loop",
-            "--listen",
-            &listen,
-            "--site-id",
-            "200",
-            "--peer-site-id",
-            "100",
-            "--path",
-            "wan",
-            "--path-role",
-            "server",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn peer path");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    lines.push_str(&line);
-                    if lines.contains("OVPN-N9001") {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    thread::sleep(Duration::from_millis(100));
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-INT", &pid.to_string()])
-        .status();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait") {
-            break status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("peer path mode did not exit after SIGINT: {lines}");
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    assert!(status.success(), "{status} {lines}");
+    let lines = PeerProc::start(&[
+        "--mode",
+        "loop",
+        "--listen",
+        &listen,
+        "--site-id",
+        "200",
+        "--peer-site-id",
+        "100",
+        "--path",
+        "wan",
+        "--path-role",
+        "server",
+    ])
+    .stop("-INT");
     assert!(lines.contains("OVPN-N9001"), "{lines}");
 }
 
@@ -357,38 +321,8 @@ fn config_with_matching_loop_endpoint_uses_that_name() {
         r#"{"site_id":100,"endpoints":[{"name":"loopA","type":"loop"}]}"#,
     )
     .unwrap();
-    let mut child = bin()
-        .args(["--mode", "loop", "--config", path.to_str().unwrap()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn peer");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    lines.push_str(&line);
-                    if lines.contains("OVPN-N9001") {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-INT", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines =
+        PeerProc::start(&["--mode", "loop", "--config", path.to_str().unwrap()]).stop("-INT");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(lines.contains("loopA"), "{lines}");
 }
@@ -434,56 +368,23 @@ fn path_mode_client_and_parse_edges() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let remote = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    let mut child = bin()
-        .args([
-            "--mode",
-            "sink",
-            "--remote",
-            &remote,
-            "--site-id",
-            "100",
-            "--peer-site-id",
-            "200",
-            "--path-role",
-            "client",
-            "--path",
-            "wan",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn client peer");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    lines.push_str(&line);
-                    if lines.contains("OVPN-N9001") {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    thread::sleep(Duration::from_millis(80));
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-USR1", &pid.to_string()])
-        .status();
+    let proc = PeerProc::start(&[
+        "--mode",
+        "sink",
+        "--remote",
+        &remote,
+        "--site-id",
+        "100",
+        "--peer-site-id",
+        "200",
+        "--path-role",
+        "client",
+        "--path",
+        "wan",
+    ]);
+    proc.signal("-USR1");
     thread::sleep(Duration::from_millis(40));
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines = proc.stop("-TERM");
     assert!(lines.contains("sink0"), "{lines}");
 }
 
@@ -505,47 +406,17 @@ fn path_mode_generator_and_missing_peer_site() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    let mut child = bin()
-        .args([
-            "--mode",
-            "generator",
-            "--listen",
-            &listen,
-            "--site-id",
-            "200",
-            "--peer-site-id",
-            "100",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn generator path");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    lines.push_str(&line);
-                    if lines.contains("OVPN-N9001") {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines = PeerProc::start(&[
+        "--mode",
+        "generator",
+        "--listen",
+        &listen,
+        "--site-id",
+        "200",
+        "--peer-site-id",
+        "100",
+    ])
+    .stop("-TERM");
     assert!(lines.contains("gen0"), "{lines}");
 }
 
@@ -607,46 +478,16 @@ fn path_mode_sink_starts_and_stops() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    let mut child = bin()
-        .args([
-            "--mode",
-            "sink",
-            "--listen",
-            &listen,
-            "--site-id",
-            "200",
-            "--peer-site-id",
-            "100",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn sink path");
-    let stderr = child.stderr.take().expect("stderr");
-    let reader_thread = thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut lines = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    lines.push_str(&line);
-                    if lines.contains("OVPN-N9001") {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        lines
-    });
-    let lines = reader_thread.join().expect("stderr reader");
-    let pid = child.id();
-    let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status();
-    let _ = child.wait();
+    let lines = PeerProc::start(&[
+        "--mode",
+        "sink",
+        "--listen",
+        &listen,
+        "--site-id",
+        "200",
+        "--peer-site-id",
+        "100",
+    ])
+    .stop("-TERM");
     assert!(lines.contains("sink0"), "{lines}");
 }

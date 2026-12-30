@@ -50,6 +50,9 @@ tag, and a fresh Unreleased section stays at the top.
   `OVPN-E2001`. Every `testdata/sched` vector passes. The scheduler
   is not wired into the site loop (M13). Notes are in `docs/SCHED.md`.
   No version bump.
+- `octorsvpn-peer` writes `octorsvpn-peer ready` on stderr after its
+  stop signal handlers are installed. Peer tests wait for that line
+  before SIGINT/SIGTERM so shutdown and coverage stay deterministic.
 
 ## v0.11.0 (M11) — 2026-12-30
 
