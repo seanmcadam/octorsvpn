@@ -7,6 +7,8 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.8.0 (M8) — 2026-12-29
+
 - M8 version handshake: `crates/compat` embeds the pin compatibility
   table and feature-bit registry. `decide` runs spec §7.3 in order:
   wire version, site-id loop (`OVPN-E7008`) after the wire check and
