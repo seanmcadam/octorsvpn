@@ -11,14 +11,17 @@ tag, and a fresh Unreleased section stays at the top.
   `v1.0.0-draft.10` (tag object
   `fab2aa46791e0f3ca7dd1b79dead84661c25707a`, commit
   `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1`) to annotated tag
-  `v1.0.0-draft.12` (tag object
-  `2fba17e5913e8c5e7b8690c6e40b8783b3b5d195`, commit
-  `a28ca174a0e61633043935ebdce636059eff4598`). Hello still declares
+  `v1.0.0-draft.13` (tag object
+  `ff50a69ccc33b1d9e80b14329ec9419859ed2cd0`, commit
+  `21405e2eb95620864c55635ba038071c5fbb1193`). Hello still declares
   protocol release `1.0.0`. The compatibility table is unchanged.
-  Manifest `protocol` is `v1.0.0-draft.12`. New wire vectors
+  Manifest `protocol` is `v1.0.0-draft.13`. New wire vectors
   `close-code-0` and `close-during-hello` are labelled
   `v1.0.0-draft.11`. The vector harness claimed release is
-  `v1.0.0-draft.12` and runs 45 vectors (25 decode, 20 reject).
+  `v1.0.0-draft.13` and runs 45 vectors (25 decode, 20 reject).
+  Draft.13 adds pin `art/` branding masters and `docs/WEB.md`.
+  HTML statistics pages use that art. The JSON API MUST NOT serve
+  or reference it. This PR does not build a web UI.
 - Close catalog 0 is graceful close. A receiver takes the path Down
   immediately, including during Connecting or Hello. `OVPN-W3003` does
   not apply to that Close. M9 already sends Close code 0 once on local
