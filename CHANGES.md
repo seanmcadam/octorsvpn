@@ -7,6 +7,17 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M11 dedup window: one standalone `Window` per origin Session, 4096
+  Packet IDs, 64-bit Packet ID starting at 1. Packet ID 0 is invalid
+  and counts `dedup_invalid_total`. A Session change resets the window.
+  A jump more than 4096 ahead clears the window. Duplicates and too-old
+  IDs are dropped. The window has no `Mutex` and is owned by the site
+  loop. It is not wired into the site receive path (M13). Metrics stay
+  unlabeled: `dedup_accepted_total`, `dedup_duplicates_total`,
+  `dedup_too_old_total`, `dedup_session_resets_total`,
+  `dedup_invalid_total`. Family-independent. Notes are in
+  `docs/DEDUP.md`. Workspace version stays `0.10.0`.
+
 ## v0.10.0 (M10) — 2026-12-29
 
 - Re-pin `third_party/octovpn-protocol` from annotated tag

@@ -7,11 +7,13 @@
 //! the single [`Path`] that encodes and decodes frames. M8 adds the
 //! version handshake and Node ID persistence. M9 adds Ping/Pong, RTT,
 //! loss, path events, and the in-flight limiter. M10 adds the site loop
-//! and the scheduler stub. The crate has no sockets and no async runtime.
+//! and the scheduler stub. M11 adds the per-Session [`dedup::Window`].
+//! The crate has no sockets and no async runtime.
 
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod dedup;
 pub mod handshake;
 pub mod limiter;
 pub mod liveness;
@@ -21,6 +23,10 @@ pub mod site;
 pub mod testkit;
 
 pub use clock::{Clock, SystemClock};
+pub use dedup::{
+    DedupMetrics, NAME_ACCEPTED, NAME_DUPLICATES, NAME_INVALID, NAME_SESSION_RESETS, NAME_TOO_OLD,
+    Verdict, WINDOW_SIZE, Window,
+};
 pub use handshake::{
     CODE_E7004, CODE_W3003, CONNECT_BACKOFF_CAP, CONNECT_BACKOFF_START, HELLO_RETRIES,
     HELLO_TIMEOUT, Handshake, HandshakeAction, HandshakeConfig, HandshakeEvent, HandshakePath,
