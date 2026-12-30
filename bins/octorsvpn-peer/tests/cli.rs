@@ -601,3 +601,52 @@ fn path_mode_rejects_bad_addresses() {
         assert!(!output.status.success(), "{args:?} {output:?}");
     }
 }
+
+#[test]
+fn path_mode_sink_starts_and_stops() {
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let listen = sock.local_addr().expect("addr").to_string();
+    drop(sock);
+    let mut child = bin()
+        .args([
+            "--mode",
+            "sink",
+            "--listen",
+            &listen,
+            "--site-id",
+            "200",
+            "--peer-site-id",
+            "100",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sink path");
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    lines.push_str(&line);
+                    if lines.contains("OVPN-N9001") {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+    let lines = reader_thread.join().expect("stderr reader");
+    let pid = child.id();
+    let _ = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+    let _ = child.wait();
+    assert!(lines.contains("sink0"), "{lines}");
+}

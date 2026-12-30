@@ -88,6 +88,17 @@ fn node_id_rejects_empty_state_dir_and_random_helpers_are_nonzero() {
     fs::create_dir_all(as_dir.join("node.id")).unwrap();
     let err = load_or_create(&as_dir).expect_err("node.id is a directory");
     assert!(err.contains("nodeid"), "{err}");
+
+    let locked = dir.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let err = load_or_create(&locked).expect_err("unwritable state dir");
+        assert!(err.contains("nodeid"), "{err}");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -69,6 +69,18 @@ fn text_format_writes_required_fields_and_quotes_spaces() {
 }
 
 #[test]
+fn text_format_writes_an_error_stack() {
+    let logger = logger(Format::Text);
+    logger
+        .emit_catalog(Level::Err, "OVPN-E1001", Fields::new().reason("boom"))
+        .unwrap();
+    let text = String::from_utf8(logger.captured()).expect("utf-8");
+    assert!(text.starts_with("ERR OVPN-E1001"), "{text}");
+    assert!(text.contains("reason=boom"), "{text}");
+    assert!(text.lines().count() > 1, "{text}");
+}
+
+#[test]
 fn journal_format_prefixes_syslog_priority() {
     let logger = logger(Format::Journal);
     logger
