@@ -40,8 +40,10 @@ tag, and a fresh Unreleased section stays at the top.
   restart-required for other changes. SIGTERM and SIGINT send
   `STOPPING=1`, Close catalog 0 once per Up, Hello, or Connecting
   path, drain up to 5 s, write the snapshot, and exit 0. `sd_notify`
-  sends `READY=1` after paths and endpoints open. Notes are in
-  `docs/SITE.md` and pin `docs/OPERATIONS.md`.
+  sends `READY=1` after paths and endpoints open. A SIGUSR1 snapshot
+  write no longer waits on the packet tick task, so a metrics sample
+  during loopback cannot stall forwarding and trip the 50 ms RTT bar.
+  Notes are in `docs/SITE.md` and pin `docs/OPERATIONS.md`.
   `octorsvpn-peer` accepts `--listen`, `--remote`, `--site-id`,
   `--peer-site-id`, `--path`, and `--path-role`.
 

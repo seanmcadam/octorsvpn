@@ -37,7 +37,7 @@ no CLI status command. The HTTP metrics API is O2.
 | `octorsvpn run` | No config: starts with no paths. |
 | `sd_notify` | If `NOTIFY_SOCKET` is set, send `READY=1` after paths and endpoints open and `STOPPING=1` on shutdown. Abstract `@` sockets are supported. |
 | `SIGHUP` | Reload config. Log settings apply live. TLS and allowlist changes are logged only. Any other change logs that a restart is required. A bad config logs the error and keeps the old config. |
-| `SIGUSR1` | Write the snapshot when `--metrics` is set. |
+| `SIGUSR1` | Write the snapshot when `--metrics` is set. The write runs beside the site loop so packet forwarding keeps going. A second `SIGUSR1` while a write is in flight is coalesced until that write finishes. |
 | `SIGTERM` / `SIGINT` | `STOPPING=1`, Close catalog 0, drain up to 5 s, snapshot if `--metrics`, exit 0. |
 | `SIGUSR2` | Not handled. |
 | Top-level endpoints | Join the first site that has paths and no site endpoints of its own. Otherwise they stay loose, as in M6. |
