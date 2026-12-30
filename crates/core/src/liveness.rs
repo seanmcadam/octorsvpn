@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
-use octorsvpn_wire::{Close, Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
+use octorsvpn_wire::{Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
 
 use crate::clock::Clock;
 use crate::handshake::{
@@ -92,12 +92,10 @@ impl PingTracker {
         }
     }
 
-    /// Next sequence. Wraps through the `u32` space and skips 0.
+    /// Next sequence. Counter starts at 0 so the first Ping is 1.
+    /// Wraps as `u32`; 0 after `u32::MAX` is a normal sequence.
     pub fn next_sequence(&mut self) -> u32 {
         self.next_seq = self.next_seq.wrapping_add(1);
-        if self.next_seq == 0 {
-            self.next_seq = 1;
-        }
         self.next_seq
     }
 
@@ -579,23 +577,14 @@ impl LivePath {
         encoded
     }
 
-    /// Local Close. Goes straight to Down and releases Ping slots.
-    pub fn close(
-        &mut self,
-        registry: &Registry,
-        clock: &dyn Clock,
-    ) -> Result<Option<Vec<u8>>, PathError> {
+    /// Local shutdown. Sends no Close frame. Goes straight to Down and
+    /// releases Ping slots.
+    pub fn close(&mut self, registry: &Registry, clock: &dyn Clock) -> Result<(), PathError> {
         if matches!(self.hs.path().state(), PathState::Down) {
-            return Ok(None);
+            return Ok(());
         }
-        let frame = close_frame(
-            self.hs.path().id(),
-            self.hs.path().session(),
-            clock.now_us(),
-        );
-        let encoded = self.hs.path_mut().encode_frame(&frame).ok();
         self.go_down(registry, clock, false);
-        Ok(encoded)
+        Ok(())
     }
 
     /// Reconnect after a ping-triggered Down once the backoff has elapsed.
@@ -913,31 +902,6 @@ fn pong_frame(path_id: u16, session: u32, timestamp_us: u64, sequence: u32) -> F
     }
 }
 
-fn close_frame(path_id: u16, session: u32, timestamp_us: u64) -> Frame {
-    Frame {
-        header: Header {
-            version: WIRE_VERSION,
-            frame_type: FrameType::Close.code(),
-            flags: 0,
-            path_id,
-            header_len: HEADER_LEN,
-            packet_id: 0,
-            timestamp_us,
-            session,
-            payload_len: 4,
-            auth_ext: 0,
-        },
-        extensions: Vec::new(),
-        extension_bytes: Vec::new(),
-        payload: Payload::Close(Close {
-            catalog: 0,
-            reserved: 0,
-        }),
-        reserved_payload_nonzero: false,
-        reserved_fields: Vec::new(),
-    }
-}
-
 fn data_frame(path_id: u16, session: u32, timestamp_us: u64, payload: &[u8]) -> Frame {
     Frame {
         header: Header {
@@ -1043,11 +1007,12 @@ mod tests {
     }
 
     #[test]
-    fn sequence_wraps_and_skips_zero() {
+    fn sequence_starts_at_one_and_wraps_to_zero() {
         let mut tracker = PingTracker::new();
-        tracker.set_next_seq(u32::MAX);
         assert_eq!(tracker.next_sequence(), 1);
-        assert_eq!(tracker.next_sequence(), 2);
+        tracker.set_next_seq(u32::MAX);
+        assert_eq!(tracker.next_sequence(), 0);
+        assert_eq!(tracker.next_sequence(), 1);
     }
 
     #[test]

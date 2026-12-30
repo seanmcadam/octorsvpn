@@ -10,7 +10,9 @@ tag, and a fresh Unreleased section stays at the top.
 - M9 ping and path stats: after Up, `LivePath` sends Ping every 1 s and
   expects a Pong that echoes sequence and Timestamp. Pong timeout is 3 s.
   Three consecutive lost Pings go Closing then Down, then reconnect with
-  the M8 backoff. Close goes straight to Down. RTT is RFC 6298
+  the M8 backoff. Ping sequence starts at 1 and wraps as `u32`, including
+  0. Local shutdown sends no Close frame and goes straight to Down. A
+  received peer Close also goes straight to Down. RTT is RFC 6298
   SRTT/RTTVAR; RTO is recorded and the Pong timeout stays 3 s. Loss is
   an EWMA of ping hits and misses. One in-flight limiter per path covers
   Pings and Data (default 32, minimum 3). Hello and HelloAck take no

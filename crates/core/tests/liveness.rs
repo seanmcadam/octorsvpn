@@ -503,7 +503,7 @@ fn slot_release_on_timeout_and_close() {
         assert!(!sent.is_empty());
     }
     assert!(pair.a.limiter().inflight() >= 1);
-    let _ = pair.a.close(&registry, &clock).expect("close");
+    pair.a.close(&registry, &clock).expect("close");
     assert_eq!(pair.a.state(), PathState::Down);
     assert_eq!(pair.a.limiter().inflight(), 0);
 }
@@ -717,13 +717,51 @@ fn received_close_goes_down() {
     let mut pair = bring_up(&registry, &clock, 32);
     let close = pair
         .b
-        .close(&registry, &clock)
-        .expect("close")
-        .expect("frame");
+        .handshake_path_mut()
+        .path_mut()
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::Close.code(),
+                flags: 0,
+                path_id: 2,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1,
+                session: 0x2222_2222,
+                payload_len: 4,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::Close(octorsvpn_wire::Close {
+                catalog: 0,
+                reserved: 0,
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("close");
     pair.b_end.send(&close).expect("send close");
     pump(&mut pair, &registry, &clock);
     assert_eq!(pair.a.state(), PathState::Down);
-    assert_eq!(pair.b.state(), PathState::Down);
+}
+
+#[test]
+fn local_close_emits_no_close_frame() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = bring_up(&registry, &clock, 32);
+    pair.a.close(&registry, &clock).expect("close");
+    assert_eq!(pair.a.state(), PathState::Down);
+    let captured = pair.b_end.recv_ready();
+    assert!(
+        captured
+            .iter()
+            .all(|datagram| datagram[1] != FrameType::Close.code()),
+        "local close must not emit a Close frame"
+    );
+    assert_eq!(pair.b.state(), PathState::Up);
 }
 
 #[test]
@@ -896,29 +934,42 @@ fn send_before_up_is_not_ready_and_after_close_is_closed() {
         .expect_err("not ready");
     assert_eq!(err, PathError::NotReady);
     handshake_up(&mut pair, &registry, &clock);
-    let _ = pair.a.close(&registry, &clock).expect("close");
+    pair.a.close(&registry, &clock).expect("close");
     let err = pair
         .a
         .send_data(&registry, &clock, b"x")
         .expect_err("closed");
     assert_eq!(err, PathError::Closed);
-    let again = pair.a.close(&registry, &clock).expect("already down");
-    assert!(again.is_none());
+    pair.a.close(&registry, &clock).expect("already down");
+    assert_eq!(pair.a.state(), PathState::Down);
 }
 
 #[test]
-fn ping_sequence_wrap_on_live_path() {
+fn ping_sequence_starts_at_one_and_wraps_to_zero() {
     let registry = pinned_registry();
     let clock = FakeClock::new();
     let mut pair = open_mem(&registry, clock.clone(), None, 32);
     handshake_up(&mut pair, &registry, &clock);
-    pair.a.tracker_mut().set_next_seq(u32::MAX);
-    let sent = pair.a.poll(&registry, &clock).expect("ping");
-    let frame = decode(&sent[0]).expect("decode");
-    match frame.payload {
+    let first = pair.a.poll(&registry, &clock).expect("first ping");
+    match decode(&first[0]).expect("decode first").payload {
         octorsvpn_wire::Payload::Ping(ping) => assert_eq!(ping.sequence, 1),
         other => panic!("{other:?}"),
     }
+    send_all(&pair.a_end, &first);
+    pump(&mut pair, &registry, &clock);
+
+    pair.a.tracker_mut().set_next_seq(u32::MAX);
+    clock.advance(PING_INTERVAL);
+    let wrapped = pair.a.poll(&registry, &clock).expect("wrap ping");
+    let frame = decode(&wrapped[0]).expect("decode wrap");
+    match frame.payload {
+        octorsvpn_wire::Payload::Ping(ping) => assert_eq!(ping.sequence, 0),
+        other => panic!("{other:?}"),
+    }
+    send_all(&pair.a_end, &wrapped);
+    pump(&mut pair, &registry, &clock);
+    assert_eq!(pair.a.tracker().pending_len(), 0);
+    assert_eq!(pair.a.state(), PathState::Up);
 }
 
 #[test]

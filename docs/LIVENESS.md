@@ -11,10 +11,10 @@ octorsvpn implements M9. It does not define a local wire layout.
 | --- | --- |
 | Raw `Path` | M7 framing only. Does not ping. |
 | `LivePath` | Handshake path plus ping, stats, events, and one shared limiter. |
-| Ping / Pong | After Up, Ping every 1 s. Pong echoes sequence and Timestamp. Packet ID is 0. |
+| Ping / Pong | After Up, Ping every 1 s. Sequence counter starts at 0 so the first Ping is 1. The counter wraps as `u32` and 0 after wrap is sent and accepted. Pong echoes sequence and Timestamp. Packet ID is 0. |
 | Pong timeout | 3 s. A miss counts `path_pings_lost_total` and emits Loss. |
 | Down | Three consecutive lost Pings: Closing, then Down. Reconnect uses the M8 backoff (1 s doubling to 30 s). |
-| Close | Local or received Close goes straight to Down. |
+| Close | Local shutdown sends no Close frame and goes straight to Down. A received peer Close also goes straight to Down. |
 | RTT | RFC 6298 SRTT and RTTVAR. First sample: SRTT=`R`, RTTVAR=`R/2`. Later samples use α=1/8 and β=1/4. RTO is recorded; the Pong timeout stays the spec 3 s default. |
 | Loss | EWMA of ping hits (0) and misses (1) with α=1/8, clamped to `0..=1`. Loss comes from missed Pongs, not Packet ID gaps. |
 | Limiter | One cap per path for Pings and Data. Default 32, minimum 3. `0` selects the default. Hello and HelloAck take no slots. A Ping holds a slot until Pong or timeout. Data releases its slot after the write. A full limiter returns `PathError::Saturated` (`OVPN-W4004`) and emits Saturated. Saturation does not take the path Down. |
