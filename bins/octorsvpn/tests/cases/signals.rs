@@ -111,6 +111,7 @@ fn write_cfg(path: &Path, body: &str) {
 
 #[test]
 fn metrics_absent_writes_nothing_and_sigusr1_is_noop() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("nometrics");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
@@ -129,6 +130,7 @@ fn metrics_absent_writes_nothing_and_sigusr1_is_noop() {
 
 #[test]
 fn metrics_written_at_ready_sigusr1_and_shutdown() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("metrics");
     let cfg = dir.join("cfg.json");
     let metrics = dir.join("out.json");
@@ -150,8 +152,18 @@ fn metrics_written_at_ready_sigusr1_and_shutdown() {
     assert_eq!(mode, 0o644);
     assert!(!dir.join("out.json.tmp").exists());
     child.signal("-USR1");
-    thread::sleep(Duration::from_millis(80));
-    let usr1 = fs::read_to_string(&metrics).expect("usr1 snapshot");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let usr1 = loop {
+        if let Ok(body) = fs::read_to_string(&metrics)
+            && body.contains("\"version\"")
+        {
+            break body;
+        }
+        if Instant::now() > deadline {
+            panic!("usr1 snapshot missing");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
     assert!(usr1.contains("\"version\""), "{usr1}");
     child.stop();
     let shutdown = fs::read_to_string(&metrics).expect("shutdown snapshot");
@@ -160,6 +172,7 @@ fn metrics_written_at_ready_sigusr1_and_shutdown() {
 
 #[test]
 fn sighup_log_level_applies_live() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("hup-log");
     let cfg = dir.join("cfg.json");
     write_cfg(
@@ -183,6 +196,7 @@ fn sighup_log_level_applies_live() {
 
 #[test]
 fn sighup_other_change_logs_restart_required() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("hup-restart");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
@@ -200,6 +214,7 @@ fn sighup_other_change_logs_restart_required() {
 
 #[test]
 fn sighup_invalid_config_keeps_running() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("hup-bad");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
@@ -214,6 +229,7 @@ fn sighup_invalid_config_keeps_running() {
 
 #[test]
 fn sigterm_notifies_stopping_writes_snapshot_and_exits_zero() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("term");
     let cfg = dir.join("cfg.json");
     let metrics = dir.join("out.json");
@@ -275,6 +291,7 @@ fn sd_notify_noop_when_unset_and_abstract_socket_works() {
 
 #[test]
 fn sighup_without_config_and_subsystem_reload() {
+    let _guard = super::loopback::loopback_guard();
     let mut bare = Proc::start(&["run"], &[]);
     bare.wait_ready();
     bare.signal("-HUP");
@@ -313,6 +330,7 @@ fn sighup_without_config_and_subsystem_reload() {
 
 #[test]
 fn run_tun_without_admin_fails_preflight() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("tun-fail");
     let cfg = dir.join("tun.json");
     write_cfg(
@@ -333,6 +351,7 @@ fn run_tun_without_admin_fails_preflight() {
 
 #[test]
 fn run_precreated_tun_warns_and_starts() {
+    let _guard = super::loopback::loopback_guard();
     let dir = temp_dir("tun-pre");
     let cfg = dir.join("pre.json");
     write_cfg(
@@ -350,6 +369,7 @@ fn run_precreated_tun_warns_and_starts() {
 
 #[test]
 fn empty_notify_socket_is_a_noop_for_run() {
+    let _guard = super::loopback::loopback_guard();
     let mut child = Proc::start(&["run"], &[("NOTIFY_SOCKET", "")]);
     child.wait_ready();
     child.stop();

@@ -154,11 +154,20 @@ async fn run_async(
     write_snapshot(&registry, metrics_path.as_deref())?;
     logger.emit_catalog(Level::Notice, "OVPN-N1001", Fields::new())?;
 
+    // octovpn writes the SIGUSR1 snapshot beside a site loop that keeps
+    // running. Do the same so a snapshot write does not stall packet RTT.
+    let mut snapshot_task: Option<tokio::task::JoinHandle<Result<(), String>>> = None;
+
     loop {
         tokio::select! {
             _ = usr1.recv() => {
                 if metrics_path.is_some() {
-                    write_snapshot(&registry, metrics_path.as_deref())?;
+                    finish_snapshot(&mut snapshot_task).await?;
+                    let registry = Arc::clone(&registry);
+                    let path = metrics_path.clone().expect("metrics path");
+                    snapshot_task = Some(tokio::task::spawn_blocking(move || {
+                        crate::runtime::write_metrics_file(&registry, VERSION, &path)
+                    }));
                 } else {
                     let _ = logger.emit(
                         Level::Debug,
@@ -206,9 +215,21 @@ async fn run_async(
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    finish_snapshot(&mut snapshot_task).await?;
     write_snapshot(&registry, metrics_path.as_deref())?;
     drop(hangup_state);
     Ok(())
+}
+
+async fn finish_snapshot(
+    task: &mut Option<tokio::task::JoinHandle<Result<(), String>>>,
+) -> Result<(), String> {
+    let Some(handle) = task.take() else {
+        return Ok(());
+    };
+    handle
+        .await
+        .map_err(|err| format!("metrics snapshot task: {err}"))?
 }
 
 fn write_snapshot(registry: &Registry, metrics_path: Option<&str>) -> Result<(), String> {

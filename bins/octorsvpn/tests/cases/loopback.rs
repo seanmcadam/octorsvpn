@@ -24,7 +24,7 @@ const RTT_LIMIT: f64 = 0.050;
 const WAIT: Duration = Duration::from_secs(45);
 static LOOPBACK_LOCK: Mutex<()> = Mutex::new(());
 
-fn loopback_guard() -> MutexGuard<'static, ()> {
+pub(super) fn loopback_guard() -> MutexGuard<'static, ()> {
     LOOPBACK_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -236,8 +236,8 @@ fn wait_received(metrics: &Path, proc: &Proc, want: f64) -> Snap {
     let deadline = Instant::now() + WAIT;
     let mut last = None;
     while Instant::now() < deadline {
-        proc.signal("-USR1");
-        thread::sleep(Duration::from_millis(50));
+        let mut sample = Vec::new();
+        sample_rtts(metrics, proc, &mut sample);
         if let Ok(snap) = Snap::load(metrics) {
             if snap.sum("gen_received_total", "endpoint", "gen0") >= want {
                 return snap;
@@ -274,9 +274,34 @@ fn assert_pass_bar(snap: &Snap) {
     assert!(routed >= COUNT as f64, "routed {routed}");
 }
 
+fn wait_snapshot(metrics: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Ok(body) = fs::read_to_string(metrics)
+            && body.contains("\"version\"")
+        {
+            return body;
+        }
+        if Instant::now() > deadline {
+            panic!("snapshot missing at {}", metrics.display());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn sample_rtts(metrics: &Path, proc: &Proc, samples: &mut Vec<f64>) {
+    let before = fs::read_to_string(metrics).unwrap_or_default();
     proc.signal("-USR1");
-    thread::sleep(Duration::from_millis(40));
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        if let Ok(body) = fs::read_to_string(metrics)
+            && body != before
+            && body.contains("\"version\"")
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
     if let Ok(snap) = Snap::load(metrics) {
         let rtt = snap.value("gen_rtt_seconds", "gen0");
         if rtt > 0.0 {
@@ -641,12 +666,10 @@ fn sigusr1_twice_rewrites_metrics() {
     let ready = fs::read_to_string(&metrics).expect("READY dump");
     assert!(ready.contains("\"version\""), "{ready}");
     child.signal("-USR1");
-    thread::sleep(Duration::from_millis(80));
-    let first = fs::read_to_string(&metrics).expect("first dump");
+    let first = wait_snapshot(&metrics);
     thread::sleep(Duration::from_millis(50));
     child.signal("-USR1");
-    thread::sleep(Duration::from_millis(80));
-    let second = fs::read_to_string(&metrics).expect("second dump");
+    let second = wait_snapshot(&metrics);
     assert!(first.contains("octovpn_build_info"), "{first}");
     assert!(second.contains("octovpn_build_info"), "{second}");
     child.stop();
