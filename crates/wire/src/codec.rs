@@ -90,6 +90,11 @@ pub fn decode(buf: &[u8]) -> Result<Frame, DecodeError> {
         check_fragment_extension(header.header_len, &extensions)?;
     }
 
+    // Spec §8.6 (draft.10): Packet ID 0 is invalid on Data and Fragment.
+    if matches!(frame_type, FrameType::Data | FrameType::Fragment) && header.packet_id == 0 {
+        return Err(DecodeError::malformed("packet_id_zero"));
+    }
+
     let (payload, mut reserved_fields) = decode_payload(frame_type, payload_bytes, &extensions)?;
     check_hello_header_version(header.version, &payload)?;
     if header.reserved_flags_nonzero() {
@@ -137,6 +142,8 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, EncodeError> {
     if is_control_frame(frame_type) {
         header.packet_id = 0;
         header.flags &= !FLAG_REDUNDANT;
+    } else if header.packet_id == 0 {
+        return Err(EncodeError::invalid("packet_id_zero"));
     }
     if header_len_u16 > HEADER_LEN {
         header.flags |= FLAG_EXTENSION;

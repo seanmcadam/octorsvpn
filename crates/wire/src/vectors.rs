@@ -17,7 +17,7 @@ use crate::pin::{check_protocol_pin_at, protocol_root, protocol_tags};
 use crate::semver::{check_release_label, compare_labels, has_bare_prerelease, parse};
 
 /// Protocol release this build claims for vector selection.
-pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.9";
+pub const CLAIMED_RELEASE: &str = "v1.0.0-draft.10";
 
 /// Vector names the pin requires.
 pub const REQUIRED_VECTORS: &[&str] = &[

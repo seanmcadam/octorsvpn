@@ -25,11 +25,38 @@ tag, and a fresh Unreleased section stays at the top.
   slot after the write. A full limiter returns `PathError::Saturated`
   and emits Saturated (`OVPN-W4004`). Bandwidth is a 1 s rate. Late or
   unknown Pongs are dropped. Data Packet ID is a per-Session counter
-  starting at 1 and Data sends never emit Packet ID 0. Raw paths do not ping. `path_state` keeps Down=0,
+  starting at 1 and Data sends never emit Packet ID 0. The draft.10
+  codec refuses Packet ID 0 on Data and Fragment; Path assigns the
+  counter before encode. After `u64::MAX` the next Data send fails.
+  Raw paths do not ping. `path_state` keeps Down=0,
   Connecting=1, Hello=2, Up=3 and adds Closing=4. Stats are metrics plus
   `stats()` and `events()`. Latency events wait for M12. Tests:
   `cargo test -p octorsvpn-core --test liveness`. Notes are in
   `docs/LIVENESS.md`.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.9` (tag object
+  `da4ca8f72cb9a5ab30a62b2f6b3e539ba99e2473`, commit
+  `a09897d0e9bdd824be98e97ba0a841126ffb5bb6`) to annotated tag
+  `v1.0.0-draft.10` (tag object
+  `fab2aa46791e0f3ca7dd1b79dead84661c25707a`, commit
+  `7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1`). Hello still declares
+  protocol release `1.0.0`. The compatibility table is unchanged.
+  Manifest `protocol` is `v1.0.0-draft.10`. New wire vector
+  `data-packet-id-zero` is labelled `v1.0.0-draft.10`. The vector
+  harness claimed release is `v1.0.0-draft.10` and runs 43 vectors
+  (23 decode, 20 reject).
+- Align M8 handshake docs with draft.10: one early HelloAck slot for
+  the whole handshake attempt, kept across Hello retries, dropped on
+  `OVPN-E7004` or reconnect. Deny-list and implementation-row checks
+  cover both ends, peer first. A full tie needs no new catalog code.
+- Top-level `state_dir` is a pin schema key. Empty `state_dir` is
+  `OVPN-E2001`. A non-root process outside systemd MUST set
+  `state_dir` (`OVPN-E2012`). `api.tls.state_dir` defaults to
+  top-level `state_dir`. Catalog code `OVPN-E2012` loads (55 codes).
+  Config tests load 19 valid pin examples and reject 46 invalid pin
+  examples.
+- Codec rejects Packet ID 0 on Data and Fragment (`OVPN-W3001`) and
+  refuses to encode those frames. The 4096-ID dedup window stays M11.
 - Tests: coverage quick wins for underlay errors, log formats, config
   duration/address/pin/cert, wire codec rejects, path API, endpoint
   reject paths, metrics catalog load, capability helpers,

@@ -22,7 +22,7 @@ mod unknown;
 pub use addr::{Family, IpPrefix, ListenAddr, parse_ip};
 pub use cert::generate_self_signed;
 pub use duration::parse_duration;
-pub use error::{ConfigError, PROVISIONAL_STATE_DIR_REQUIRED};
+pub use error::ConfigError;
 pub use fmt::{
     format_json, format_value, init_document, init_document_with_site_id, parse_site_id_arg,
     random_site_id, random_site_id_with,

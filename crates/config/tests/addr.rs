@@ -14,6 +14,9 @@ fn family_labels() {
 fn prefix_requires_slash_and_valid_length() {
     let missing = IpPrefix::parse("sites.prefixes", "10.77.1.0").unwrap_err();
     assert_eq!(missing.code, "OVPN-E2004");
+    let text = missing.to_string();
+    assert!(text.contains("invalid address or prefix"), "{text}");
+    assert!(text.contains("family="), "{text}");
     assert!(missing.reason.contains("missing /length"), "{missing}");
     assert_eq!(missing.family.as_deref(), Some("ipv4"));
 

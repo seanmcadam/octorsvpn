@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.9");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.10");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "a09897d0e9bdd824be98e97ba0a841126ffb5bb6"
+        "7a06a9f50c5fa4a6888da8f3a22acc03c4b71ed1"
     );
 }
 
@@ -44,8 +44,8 @@ fn every_valid_pin_example_loads() {
     }
     names.sort();
     assert_eq!(
-        loaded, 18,
-        "expected eighteen valid pin examples: {names:?}"
+        loaded, 19,
+        "expected nineteen valid pin examples: {names:?}"
     );
 }
 
@@ -80,12 +80,12 @@ fn every_invalid_pin_example_fails_with_named_code() {
     }
     names.sort();
     assert_eq!(
-        rejected, 45,
-        "expected forty-five invalid pin examples: {names:?}"
+        rejected, 46,
+        "expected forty-six invalid pin examples: {names:?}"
     );
     assert_eq!(
         codes.len(),
-        45,
+        46,
         "config-invalid-codes.json MUST name every invalid fixture"
     );
 }
@@ -136,6 +136,8 @@ fn minimal_site_id_loads_with_defaults() {
 fn unknown_field_uses_e2002() {
     let err = load_str(r#"{"site_id":100,"not_a_config_key": true}"#).expect_err("unknown field");
     assert_eq!(err.code, "OVPN-E2002");
+    let text = err.to_string();
+    assert!(text.contains("unknown config field"), "{text}");
 }
 
 #[test]
@@ -143,6 +145,12 @@ fn history_window_and_cap_uses_e2003() {
     let err = load_str(r#"{"site_id":100,"api":{"history":{"window":"1h","max_bytes":16777216}}}"#)
         .expect_err("window and cap");
     assert_eq!(err.code, "OVPN-E2003");
+    let text = err.to_string();
+    assert!(
+        text.contains("history window and memory cap both set"),
+        "{text}"
+    );
+    assert!(text.contains("value="), "{text}");
 }
 
 #[test]
@@ -152,6 +160,11 @@ fn tls_cert_without_key_uses_e2005() {
     )
     .expect_err("cert without key");
     assert_eq!(err.code, "OVPN-E2005");
+    let text = err.to_string();
+    assert!(
+        text.contains("TLS cert and key must both be set or both empty"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -15,7 +15,11 @@ fn header(frame_type: FrameType, payload_len: u16) -> Header {
         flags: 0,
         path_id: 1,
         header_len: HEADER_LEN,
-        packet_id: 0,
+        packet_id: if matches!(frame_type, FrameType::Data | FrameType::Fragment) {
+            1
+        } else {
+            0
+        },
         timestamp_us: 1_000_000,
         session: 0xa1b2_c3d4,
         payload_len,
@@ -459,4 +463,66 @@ fn hello_header_version_mismatch_is_malformed() {
     let err = decode(&bytes).unwrap_err();
     assert_eq!(err.code(), Some("OVPN-W3001"));
     assert_eq!(err.reason(), "hello_version_mismatch");
+}
+
+#[test]
+fn data_and_fragment_packet_id_zero_are_rejected() {
+    let mut data = frame(FrameType::Data, Payload::Data(b"inner".to_vec()));
+    data.header.packet_id = 0;
+    let err = encode(&data).unwrap_err();
+    assert_eq!(
+        err,
+        EncodeError::Invalid {
+            reason: "packet_id_zero"
+        }
+    );
+
+    data.header.packet_id = 1;
+    let mut bytes = encode(&data).unwrap();
+    bytes[8..16].fill(0);
+    let err = decode(&bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "packet_id_zero");
+
+    let fragment = Frame {
+        header: Header {
+            packet_id: 0,
+            header_len: 44,
+            ..header(FrameType::Fragment, 1)
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: Payload::Fragment(octorsvpn_wire::Fragment {
+            offset: 0,
+            original_length: 1,
+            flags: 0,
+            reserved: 0,
+            reserved2: 0,
+            bytes: vec![1],
+        }),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    };
+    let err = encode(&fragment).unwrap_err();
+    assert_eq!(
+        err,
+        EncodeError::Invalid {
+            reason: "packet_id_zero"
+        }
+    );
+
+    let mut frag_bytes = hex_to_bytes(
+        "010b00010001002c000000000000000100000000000f4240a1b2c3d4000800000101000800000008000000000102030405060708",
+    );
+    frag_bytes[8..16].fill(0);
+    let err = decode(&frag_bytes).unwrap_err();
+    assert_eq!(err.code(), Some("OVPN-W3001"));
+    assert_eq!(err.reason(), "packet_id_zero");
+}
+
+fn hex_to_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
 }
