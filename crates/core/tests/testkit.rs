@@ -259,6 +259,16 @@ fn metrics_asserter_reads_snapshot_and_json() {
         &[("reason", "truncated")],
         3.0,
     );
+    registry
+        .counter("config_reload_restart_required_total", Labels::new())
+        .expect("unlabeled counter")
+        .inc();
+    asserter.assert_json_eq(
+        "v0.4.0-dev",
+        "config_reload_restart_required_total",
+        &[],
+        1.0,
+    );
 
     let missing = asserter.value("wire_decode_errors_total", &[("reason", "other")]);
     assert!(missing.is_err(), "{missing:?}");

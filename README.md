@@ -40,7 +40,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.14`.
+annotated tag `v1.0.0-draft.20`.
 
 ## Build and test
 
@@ -57,7 +57,7 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (45 at `v1.0.0-draft.14`: decode, reject,
+runs every pin vector (45 at `v1.0.0-draft.20`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
@@ -187,8 +187,10 @@ that `OVPN-E2012` is a startup check that resolves the effective
 apply it and valid fixtures MAY omit `state_dir`. Empty `state_dir`
 is `OVPN-E2001`. `api.tls.state_dir` defaults to top-level `state_dir`. Endpoint
 `device` MAY be a faux object (`fauxtun` on `tun`, `fauxtap` on
-`tap`). A decreasing inject `t_us` is `OVPN-E2013`. The devices
-themselves are later milestones.
+`tap`). Relative `inject`, `capture`, and `expect` paths resolve
+against the directory that contains the config file. A missing
+inject file is `OVPN-E2001`. A decreasing inject `t_us` is
+`OVPN-E2013`. The devices themselves are later milestones.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

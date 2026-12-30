@@ -43,6 +43,9 @@ fn missing_unit_unknown_unit_and_overflow_are_invalid() {
     assert!(overflow.reason.contains("out of range"), "{overflow}");
 
     let minutes = parse_duration("k", &format!("{}m", u64::MAX)).unwrap_err();
+    assert_eq!(minutes.code, "OVPN-E2001");
+    let hours = parse_duration("k", &format!("{}h", u64::MAX)).unwrap_err();
+    assert_eq!(hours.code, "OVPN-E2001");
     assert!(minutes.reason.contains("out of range"), "{minutes}");
 }
 

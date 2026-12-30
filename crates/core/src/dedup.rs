@@ -4,8 +4,8 @@
 //!
 //! One [`Window`] tracks one origin Session. The site loop owns the
 //! window: [`Window::check`] takes `&mut self` and uses no lock. The
-//! per-peer table keyed by Node ID and Session lands in M13. This module
-//! is not wired into the site receive path.
+//! per-remote-site table lands in M13. This module is not wired into
+//! the site receive path.
 
 use octorsvpn_metrics::{Counter, Labels, Registry};
 
@@ -53,7 +53,8 @@ impl Verdict {
     }
 }
 
-/// Unlabeled dedup counters from `registry/metrics.json`.
+/// Dedup counters from `registry/metrics.json`. Draft.18 requires the
+/// `site` label on every `dedup_*` series.
 #[derive(Clone, Debug)]
 pub struct DedupMetrics {
     accepted: Counter,
@@ -64,14 +65,15 @@ pub struct DedupMetrics {
 }
 
 impl DedupMetrics {
-    /// Register the five unlabeled series. Labels stay empty until M13.
-    pub fn register(registry: &Registry) -> Result<Self, String> {
+    /// Register the five `dedup_*` series for one remote site name.
+    pub fn register(registry: &Registry, site: &str) -> Result<Self, String> {
+        let labels = site_labels(site);
         Ok(Self {
-            accepted: registry.counter(NAME_ACCEPTED, Labels::new())?,
-            duplicates: registry.counter(NAME_DUPLICATES, Labels::new())?,
-            too_old: registry.counter(NAME_TOO_OLD, Labels::new())?,
-            resets: registry.counter(NAME_SESSION_RESETS, Labels::new())?,
-            invalid: registry.counter(NAME_INVALID, Labels::new())?,
+            accepted: registry.counter(NAME_ACCEPTED, labels.clone())?,
+            duplicates: registry.counter(NAME_DUPLICATES, labels.clone())?,
+            too_old: registry.counter(NAME_TOO_OLD, labels.clone())?,
+            resets: registry.counter(NAME_SESSION_RESETS, labels.clone())?,
+            invalid: registry.counter(NAME_INVALID, labels)?,
         })
     }
 
@@ -120,10 +122,10 @@ impl Window {
         }
     }
 
-    /// Empty window that counts the unlabeled dedup series.
-    pub fn with_metrics(registry: &Registry) -> Result<Self, String> {
+    /// Empty window that counts the `dedup_*` series for `site`.
+    pub fn with_metrics(registry: &Registry, site: &str) -> Result<Self, String> {
         let mut window = Self::new();
-        window.metrics = Some(DedupMetrics::register(registry)?);
+        window.metrics = Some(DedupMetrics::register(registry, site)?);
         Ok(window)
     }
 
@@ -232,4 +234,10 @@ impl Window {
         let off = off as usize;
         self.bits[off / 64] |= 1 << (off % 64);
     }
+}
+
+fn site_labels(site: &str) -> Labels {
+    let mut labels = Labels::new();
+    labels.insert("site".to_string(), site.to_string());
+    labels
 }

@@ -7,6 +7,38 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.14` (tag object
+  `a26ba8a316992f37c0bc8760399d3dfc6c914c59`, commit
+  `7b4ce4919604d3aa64a91ef8ca3ba5aab0791c77`) to annotated tag
+  `v1.0.0-draft.20` (tag object
+  `8ce3d0f8ee047e527315809128617e46a3643094`, commit
+  `e26358879fd79a75aee358dc839dd61745158c29`). Hello still declares
+  protocol release `1.0.0`. Wire format and the compatibility table
+  are unchanged. Manifest `protocol` is `v1.0.0-draft.20`. The
+  vector harness claimed release is `v1.0.0-draft.20` and still runs
+  45 vectors (25 decode, 20 reject).
+- Draft.15 specifies M12 scheduler selection and adds
+  `testdata/sched`. Replay stays pending M12.
+- Draft.16 closes fauxtun capture `t_us` rules and adds faux vectors.
+  Device replay stays pending the fauxtun and fauxtap milestones.
+- Draft.17 resolves relative faux `inject`, `capture`, and `expect`
+  paths against the config directory. A missing inject file is
+  `OVPN-E2001`. Pin fixtures `valid-fauxtun.json` and
+  `valid-fauxtap.json` load from that directory.
+- Draft.18 requires the `site` label on the five `dedup_*` counters
+  and on `sched_wasted_copies_total`. The unlabeled-until-M13
+  allowance is gone. The standalone M11 window now registers those
+  series with a caller-supplied site name. Cross-path testdata
+  replay stays pending M13.
+- Draft.19 adds path quality bands, `site_state`, and
+  `testdata/quality`. Replay stays pending M14. Reserved scheduler
+  keys stay `OVPN-E2007`.
+- Draft.20 records netns CI rules. This tree does not add a netns
+  job yet (M15).
+- Catalog loads 59 codes, including `OVPN-W5006`. Metrics registry
+  loads 145 entries.
+
 ## v0.11.0 (M11) — 2026-12-30
 
 - M11 dedup window (PR #36): one standalone `Window` per origin Session,

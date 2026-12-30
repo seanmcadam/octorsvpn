@@ -57,18 +57,54 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 140);
+    assert_eq!(catalog.len(), 145);
     assert!(catalog.get("path_state").is_some());
     assert!(catalog.get("fauxtun_injected_total").is_some());
     assert!(catalog.get("fauxtap_invalid_total").is_some());
     let invalid = catalog
         .get("dedup_invalid_total")
         .expect("dedup_invalid_total");
-    assert!(invalid.labels.is_empty());
-    assert!(catalog.get("dedup_accepted_total").is_some());
-    assert!(catalog.get("dedup_duplicates_total").is_some());
-    assert!(catalog.get("dedup_too_old_total").is_some());
-    assert!(catalog.get("dedup_session_resets_total").is_some());
+    assert_eq!(invalid.labels, vec!["site".to_string()]);
+    assert_eq!(
+        catalog
+            .get("dedup_accepted_total")
+            .expect("dedup_accepted_total")
+            .labels,
+        vec!["site".to_string()]
+    );
+    assert_eq!(
+        catalog
+            .get("dedup_duplicates_total")
+            .expect("dedup_duplicates_total")
+            .labels,
+        vec!["site".to_string()]
+    );
+    assert_eq!(
+        catalog
+            .get("dedup_too_old_total")
+            .expect("dedup_too_old_total")
+            .labels,
+        vec!["site".to_string()]
+    );
+    assert_eq!(
+        catalog
+            .get("dedup_session_resets_total")
+            .expect("dedup_session_resets_total")
+            .labels,
+        vec!["site".to_string()]
+    );
+    assert_eq!(
+        catalog
+            .get("sched_wasted_copies_total")
+            .expect("sched_wasted_copies_total")
+            .labels,
+        vec!["site".to_string()]
+    );
+    assert!(catalog.get("sched_reselect_total").is_some());
+    assert!(catalog.get("sched_selected_paths").is_some());
+    assert!(catalog.get("path_quality").is_some());
+    assert!(catalog.get("path_quality_changes_total").is_some());
+    assert!(catalog.get("site_state").is_some());
     let metrics_text =
         std::fs::read_to_string(octorsvpn_metrics::protocol_root().join("registry/metrics.json"))
             .expect("metrics.json");
@@ -128,7 +164,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.14",
+  "protocol": "v1.0.0-draft.20",
   "entries": [
     {
       "name": "octovpn_build_info",
@@ -153,13 +189,13 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
 fn counter_snapshot() {
     let registry = registry();
     let counter = registry
-        .counter("dedup_accepted_total", Labels::new())
+        .counter("dedup_accepted_total", labels(&[("site", "lab")]))
         .unwrap();
     counter.inc();
     counter.add(4);
 
     let (_json, snap) = snapshot_json(&registry);
-    let got = find_sample(&snap, "dedup_accepted_total", &Labels::new());
+    let got = find_sample(&snap, "dedup_accepted_total", &labels(&[("site", "lab")]));
     assert_eq!(got["type"], "counter");
     assert_eq!(got["value"], 5.0);
 }
@@ -231,7 +267,7 @@ fn labels_distinguish_series() {
 fn concurrent_counter_updates() {
     let registry = registry();
     let counter = registry
-        .counter("dedup_duplicates_total", Labels::new())
+        .counter("dedup_duplicates_total", labels(&[("site", "lab")]))
         .unwrap();
 
     const THREADS: usize = 8;
@@ -248,7 +284,7 @@ fn concurrent_counter_updates() {
     });
 
     let (_json, snap) = snapshot_json(&registry);
-    let got = find_sample(&snap, "dedup_duplicates_total", &Labels::new());
+    let got = find_sample(&snap, "dedup_duplicates_total", &labels(&[("site", "lab")]));
     assert_eq!(got["value"], (THREADS * INCS) as f64);
 }
 
@@ -310,7 +346,7 @@ fn process_metrics_appear_in_snapshot() {
     assert_eq!(series["value"], 3.0);
 
     registry
-        .counter("dedup_too_old_total", Labels::new())
+        .counter("dedup_too_old_total", labels(&[("site", "lab")]))
         .unwrap();
     let (_json, snap) = snapshot_json(&registry);
     let series = find_sample(&snap, NAME_SERIES, &Labels::new());
