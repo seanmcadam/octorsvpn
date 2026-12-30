@@ -371,6 +371,105 @@ fn ping_send_when_full_emits_saturated_and_stays_up() {
 }
 
 #[test]
+fn ping_tracker_default_and_live_accessors() {
+    let tracker = octorsvpn_core::PingTracker::default();
+    assert_eq!(tracker.pending_len(), 0);
+    assert!(!tracker.have_rtt());
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    assert_eq!(pair.a.handshake_path().path().name(), "a");
+    handshake_up(&mut pair, &registry, &clock);
+    let _ = pair.a.poll(&registry, &clock).expect("poll starts ping");
+    assert!(pair.a.tracker().pending_len() >= 1);
+}
+
+#[test]
+fn unknown_post_up_frame_is_delivered() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = bring_up(&registry, &clock, 32);
+    let probe = pair
+        .b
+        .handshake_path_mut()
+        .path_mut()
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::MtuProbe.code(),
+                flags: 0,
+                path_id: 2,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1,
+                session: 0x2222_2222,
+                payload_len: 8,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::MtuProbe(octorsvpn_wire::MtuProbe {
+                sequence: 1,
+                direction: 0,
+                reserved: 0,
+                probed_size: 1200,
+                padding: Vec::new(),
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("probe");
+    let io = pair
+        .a
+        .on_datagram(&registry, &clock, &probe)
+        .expect("deliver probe");
+    assert_eq!(io.deliver.len(), 1);
+}
+
+#[test]
+fn path_reserved_decode_and_protect_error_are_counted() {
+    let registry = pinned_registry();
+    let mut path = path(&registry, "raw", 7, Family::Ipv4);
+    path.set_peer_session(9);
+    assert_eq!(path.peer_session(), Some(9));
+    path.note_protect_error(&registry, "truncated_frame");
+    let mut ping = path
+        .encode_frame(&octorsvpn_wire::Frame {
+            header: octorsvpn_wire::Header {
+                version: 1,
+                frame_type: FrameType::Ping.code(),
+                flags: 0,
+                path_id: 0,
+                header_len: 32,
+                packet_id: 0,
+                timestamp_us: 1,
+                session: 0,
+                payload_len: 8,
+                auth_ext: 0,
+            },
+            extensions: Vec::new(),
+            extension_bytes: Vec::new(),
+            payload: octorsvpn_wire::Payload::Ping(octorsvpn_wire::Ping {
+                sequence: 1,
+                reserved: 0,
+            }),
+            reserved_payload_nonzero: false,
+            reserved_fields: Vec::new(),
+        })
+        .expect("ping");
+    ping[36..40].copy_from_slice(&1u32.to_be_bytes());
+    let decoded = path
+        .decode_datagram(&registry, &ping)
+        .expect("reserved ping");
+    assert!(decoded.reserved_payload_nonzero);
+    MetricsAsserter::new(&registry).assert_eq(
+        "wire_reserved_nonzero_total",
+        &[("field", "ping")],
+        1.0,
+    );
+}
+
+#[test]
 fn reconnect_before_backoff_is_not_ready() {
     let registry = pinned_registry();
     let clock = FakeClock::new();
