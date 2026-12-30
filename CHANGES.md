@@ -7,17 +7,19 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+## v0.12.0 (M12) — 2026-12-30
+
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.14` (tag object
   `a26ba8a316992f37c0bc8760399d3dfc6c914c59`, commit
   `7b4ce4919604d3aa64a91ef8ca3ba5aab0791c77`) to annotated tag
   `v1.0.0-draft.20` (tag object
   `8ce3d0f8ee047e527315809128617e46a3643094`, commit
-  `e26358879fd79a75aee358dc839dd61745158c29`). Hello still declares
-  protocol release `1.0.0`. Wire format and the compatibility table
-  are unchanged. Manifest `protocol` is `v1.0.0-draft.20`. The
-  vector harness claimed release is `v1.0.0-draft.20` and still runs
-  45 vectors (25 decode, 20 reject).
+  `e26358879fd79a75aee358dc839dd61745158c29`) (PR #40). Hello still
+  declares protocol release `1.0.0`. Wire format and the
+  compatibility table are unchanged. Manifest `protocol` is
+  `v1.0.0-draft.20`. The vector harness claimed release is
+  `v1.0.0-draft.20` and still runs 45 vectors (25 decode, 20 reject).
 - Draft.15 specifies M12 scheduler selection and adds
   `testdata/sched`.
 - Draft.16 closes fauxtun capture `t_us` rules and adds faux vectors.
@@ -38,21 +40,22 @@ tag, and a fresh Unreleased section stays at the top.
   job yet (M15).
 - Catalog loads 59 codes, including `OVPN-W5006`. Metrics registry
   loads 145 entries.
-- M12 scheduler (PR #41): standalone `Scheduler` in `crates/core`.
-  `n` / `n+1` / `n+m` select `1+m_extra` paths. Rank by SRTT only.
-  Up and Probing are eligible. Unsampled paths rank last. Ties use
-  the lower path id. Replacement waits for
+- M12 scheduler (PR #41): standalone `Scheduler` in `crates/core`
+  per spec §8.7. `n` / `n+1` / `n+m` select `1+m_extra` paths.
+  Rank by SRTT only. Up and Probing are eligible. Unsampled paths
+  rank last. Ties use the lower path id. Replacement waits for
   `max(10% of incumbent SRTT, 2 ms)` on 3 consecutive samples.
   Shortfall selects every eligible path. The first selection does
   not increment `sched_reselect_total`. Metrics:
   `sched_shortfall_total{site}`, `sched_reselect_total{site}`,
   `sched_selected_paths{site}`. Invalid redundancy combinations are
-  `OVPN-E2001`. Every `testdata/sched` vector passes. The scheduler
-  is not wired into the site loop (M13). Notes are in `docs/SCHED.md`.
-  No version bump.
+  `OVPN-E2001`. Every `testdata/sched` vector passes (12/12). The
+  scheduler is not wired into the site loop (M13). Notes are in
+  `docs/SCHED.md`.
 - `octorsvpn-peer` writes `octorsvpn-peer ready` on stderr after its
   stop signal handlers are installed. Peer tests wait for that line
-  before SIGINT/SIGTERM so shutdown and coverage stay deterministic.
+  before SIGINT/SIGTERM so shutdown and coverage stay deterministic
+  (PR #41).
 
 ## v0.11.0 (M11) — 2026-12-30
 
