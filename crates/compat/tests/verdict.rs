@@ -80,6 +80,88 @@ fn site_id_loop_is_e7008_after_wire_check() {
 }
 
 #[test]
+fn deny_list_checks_peer_then_local() {
+    let mut local = ident(2, 2, 1);
+    let mut peer = ident(1, 1, 2);
+    peer.software_version = "v-peer-bad".to_string();
+    let peer_deny = [DenyRow {
+        implementation: "octorsvpn".to_string(),
+        software_version: "v-peer-bad".to_string(),
+    }];
+    let peer_hit = decide(&local, &peer, &table(), &peer_deny);
+    assert_eq!(peer_hit.code, Some("OVPN-E7005"));
+
+    peer.software_version = "v0.6.0-dev".to_string();
+    local.software_version = "v-local-bad".to_string();
+    let local_deny = [DenyRow {
+        implementation: "octorsvpn".to_string(),
+        software_version: "v-local-bad".to_string(),
+    }];
+    let local_hit = decide(&local, &peer, &table(), &local_deny);
+    assert_eq!(local_hit.code, Some("OVPN-E7005"));
+}
+
+#[test]
+fn implementation_row_checks_peer_then_local() {
+    let json = r#"{
+      "current": {
+        "recorded_in": "v1.0.0-draft.1",
+        "protocol_releases": [{
+          "protocol": "v1.0.0",
+          "wire_version": 1,
+          "min_compatible_protocol": "v1.0.0",
+          "status": "draft"
+        }],
+        "implementations": [
+          {
+            "implementation": "octovpn",
+            "software_version": "v0.1.0",
+            "implements_protocol": "v1.0.0"
+          },
+          {
+            "implementation": "octorsvpn",
+            "software_version": "v0.7.0",
+            "implements_protocol": "v1.0.0"
+          }
+        ],
+        "deny_list": []
+      }
+    }"#;
+    let synthetic = parse_table(json, r#"{"entries":[]}"#).expect("synthetic table");
+    let mut local = ident(2, 2, 1);
+    let mut peer = ident(1, 1, 2);
+    peer.implementation_id = "octovpn".to_string();
+    peer.software_version = "v0.1.0".to_string();
+    peer.protocol = ProtocolRelease {
+        major: 1,
+        minor: 0,
+        patch: 1,
+    };
+    let peer_hit = decide(&local, &peer, &synthetic, &[]);
+    assert_eq!(peer_hit.code, Some("OVPN-E7001"));
+
+    peer.protocol = LOCAL_RELEASE;
+    local.software_version = "v0.7.0".to_string();
+    local.protocol = ProtocolRelease {
+        major: 1,
+        minor: 0,
+        patch: 1,
+    };
+    let local_hit = decide(&local, &peer, &synthetic, &[]);
+    assert_eq!(local_hit.code, Some("OVPN-E7001"));
+}
+
+#[test]
+fn full_tie_both_decide_from_the_table() {
+    let local = ident(5, 7, 1);
+    let peer = ident(5, 7, 2);
+    assert!(octorsvpn_compat::local_decides(&local, &peer));
+    assert!(octorsvpn_compat::local_decides(&peer, &local));
+    let verdict = decide(&local, &peer, &table(), &[]);
+    assert!(verdict.accept, "{verdict:?}");
+}
+
+#[test]
 fn deny_list_local_row_is_e7005_and_cannot_remove_table() {
     let local = ident(2, 2, 1);
     let mut peer = ident(1, 1, 2);

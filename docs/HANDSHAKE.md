@@ -11,10 +11,10 @@ wire layout.
 
 | Piece | Behaviour |
 | --- | --- |
-| `crates/compat` | Embeds `registry/compatibility.json` and `registry/feature-bits.json` at build time. `decide` runs spec §7.3 in order: wire version, site-id loop (`OVPN-E7008`), deny list (table plus local `compat.deny[]`), implementation row, protocol releases, required features, agreed release and features. Higher protocol release decides. Equal release: larger Hello nonce, then larger Node ID. |
+| `crates/compat` | Embeds `registry/compatibility.json` and `registry/feature-bits.json` at build time. `decide` runs spec §7.3 in order: wire version, site-id loop (`OVPN-E7008`), deny list (table plus local `compat.deny[]`), implementation row, protocol releases, required features, agreed release and features. Deny-list and implementation-row checks run peer first, then local. Higher protocol release decides. Equal release: larger Hello nonce, then larger Node ID. A full tie means both ends decide. A reject keeps the rejecting end's code. |
 | `HandshakeState` | Explicit enum: `Idle`, `AwaitHello`, `AwaitHelloAck`, `Accepted`, `Rejected`, `TimedOut`. Distinct from spec §8.1 `PathState`. |
 | `crates/core` handshake | First frames on a path are Hello and HelloAck. Data and other non-Hello, non-HelloAck frames before accept are dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello is held in one slot for the whole handshake attempt. A later early HelloAck replaces it. A Hello retry does not clear the slot. The slot is cleared when retries are exhausted or the path reconnects. When the peer Hello arrives, local HelloAck is sent first, then the held ack is replayed. |
-| Node ID | 16 random bytes in `state_dir/node.id`, stable across restarts. All-zero is invalid. |
+| Node ID | 16 raw bytes in `node.id`, mode 0600, written atomically. Directory is top-level config `state_dir` (pre-draft.10 extension). Root or systemd defaults to `/var/lib/octovpn`. A non-root user MUST set `state_dir`; missing uses provisional code `octorsvpn-state-dir-required` until draft.10 assigns a catalog code. All-zero or wrong length is corrupt and returns an error; the file is not regenerated. |
 | Local site id | Hello offset 12 and HelloAck offset 20 carry top-level config `site_id`. |
 | Timers | Hello timeout 1 s, 5 retries, then `OVPN-E7004` and Down. Connect backoff starts at 1 s and doubles to 30 s. |
 | Limiter | Hello and HelloAck do not take an in-flight limiter slot. The limiter itself is M9. |

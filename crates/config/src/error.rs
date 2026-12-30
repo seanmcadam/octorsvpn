@@ -4,6 +4,10 @@
 
 use std::fmt;
 
+/// Provisional internal code for a missing non-root `state_dir`.
+/// TODO(draft.10): swap this one constant for the assigned catalog code.
+pub const PROVISIONAL_STATE_DIR_REQUIRED: &str = "octorsvpn-state-dir-required";
+
 /// One configuration failure. `code` is an `OVPN-` catalog string.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigError {
@@ -47,6 +51,17 @@ impl ConfigError {
     pub fn unknown_field(key: impl Into<String>) -> Self {
         let key = key.into();
         Self::new("OVPN-E2002", format!("unknown field {key}")).key(key)
+    }
+
+    /// Provisional until draft.10 assigns a catalog code.
+    /// TODO(draft.10): replace [`PROVISIONAL_STATE_DIR_REQUIRED`] with the
+    /// assigned `OVPN-` code. This is not a catalog code.
+    pub fn state_dir_required() -> Self {
+        Self::new(
+            PROVISIONAL_STATE_DIR_REQUIRED,
+            "state_dir MUST be set when not running as root or under systemd",
+        )
+        .key("state_dir")
     }
 
     pub fn history_window_and_cap(window: impl Into<String>, max_bytes: u64) -> Self {

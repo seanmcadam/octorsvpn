@@ -371,7 +371,7 @@ impl Handshake {
                     self.state = HandshakeState::Rejected;
                     self.deadline_us = None;
                     actions.push(HandshakeAction::Rejected {
-                        code: verdict.code.unwrap_or("OVPN-E7001"),
+                        code: reject_code(verdict.code, verdict.number),
                         reason: verdict.reason,
                     });
                     return actions;
@@ -419,7 +419,7 @@ impl Handshake {
                 });
             }
             actions.push(HandshakeAction::Rejected {
-                code: verdict.code.unwrap_or("OVPN-E7001"),
+                code: reject_code(verdict.code, ack.reject_code),
                 reason: verdict.reason,
             });
             return actions;
@@ -437,24 +437,40 @@ impl Handshake {
                 self.state = HandshakeState::Rejected;
                 self.deadline_us = None;
                 return vec![HandshakeAction::Rejected {
-                    code: verdict.code.unwrap_or("OVPN-E7001"),
+                    code: reject_code(verdict.code, ack.reject_code),
                     reason: verdict.reason,
                 }];
             }
             if self.decides {
-                // Equal Node IDs: both compute. A mismatch refuses the path.
-                if let Some(pending) = &self.pending
-                    && (pending.agreed != verdict.agreed
-                        || pending.agreed_features != verdict.agreed_features)
-                {
-                    self.state = HandshakeState::Rejected;
-                    self.deadline_us = None;
-                    return vec![HandshakeAction::Rejected {
-                        code: "OVPN-E7001",
-                        reason: "verdict mismatch".to_string(),
-                    }];
-                }
-                if self.pending.is_some() {
+                // Full tie: both compute. Accept only if neither end rejects
+                // and the agreed fields match. A reject keeps the sender's code.
+                if let Some(pending) = self.pending.clone() {
+                    if !pending.accept {
+                        self.state = HandshakeState::Rejected;
+                        self.deadline_us = None;
+                        return vec![HandshakeAction::Rejected {
+                            code: reject_code(pending.code, pending.number),
+                            reason: pending.reason,
+                        }];
+                    }
+                    if pending.agreed != verdict.agreed
+                        || pending.agreed_features != verdict.agreed_features
+                    {
+                        self.state = HandshakeState::Rejected;
+                        self.deadline_us = None;
+                        let code = verdict
+                            .code
+                            .or(pending.code)
+                            .expect("mismatched verdict carries a reject code");
+                        return vec![HandshakeAction::Rejected {
+                            code,
+                            reason: if verdict.reason.is_empty() {
+                                pending.reason
+                            } else {
+                                verdict.reason
+                            },
+                        }];
+                    }
                     return self.finish_accept(verdict);
                 }
             }
@@ -741,6 +757,23 @@ impl HandshakePath {
                 _ => {}
             }
         }
+    }
+}
+
+fn reject_code(code: Option<&'static str>, number: u16) -> &'static str {
+    if let Some(code) = code {
+        return code;
+    }
+    match number {
+        7001 => "OVPN-E7001",
+        7002 => "OVPN-E7002",
+        7003 => "OVPN-E7003",
+        7004 => "OVPN-E7004",
+        7005 => "OVPN-E7005",
+        7006 => "OVPN-E7006",
+        7007 => "OVPN-E7007",
+        7008 => "OVPN-E7008",
+        _ => "OVPN-E7001",
     }
 }
 

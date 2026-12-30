@@ -114,7 +114,9 @@ typed settings on a generator endpoint and are `OVPN-E2010` on any
 other endpoint type. Top-level `compat.deny[]` rows of
 `implementation` and `software_version` load as typed config for M8.
 Those rows add to the compatibility table deny list and cannot remove
-table entries.
+table entries. Top-level `state_dir` is accepted as a pre-draft.10
+extension for the Node ID directory. Root or systemd defaults to
+`/var/lib/octovpn`. A non-root user MUST set `state_dir`.
 
 `cargo test -p octorsvpn-priv` injects capability state and checks
 required caps from config, including IPv4 and IPv6 listeners. A path

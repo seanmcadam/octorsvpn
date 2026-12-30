@@ -12,18 +12,16 @@ use std::path::{Path, PathBuf};
 /// Node ID file name inside the state directory.
 pub const NODE_ID_FILE: &str = "node.id";
 
-/// Default state directory when the caller omits one. Matches the config
-/// default `api.tls.state_dir`.
+/// System-level default state directory. Non-root callers pass an
+/// explicit directory from config `state_dir`.
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/octovpn";
 
 /// Load the persisted Node ID, creating it on first start.
 pub fn load_or_create(state_dir: impl AsRef<Path>) -> Result<[u8; 16], String> {
     let state_dir = state_dir.as_ref();
-    let state_dir = if state_dir.as_os_str().is_empty() {
-        Path::new(DEFAULT_STATE_DIR)
-    } else {
-        state_dir
-    };
+    if state_dir.as_os_str().is_empty() {
+        return Err("nodeid: state dir is empty".to_string());
+    }
     fs::create_dir_all(state_dir).map_err(|err| format!("nodeid: state dir: {err}"))?;
     let path = state_dir.join(NODE_ID_FILE);
     match fs::read(&path) {
@@ -92,6 +90,12 @@ fn write_atomic(path: &Path, id: &[u8; 16]) -> Result<(), String> {
     let tmp: PathBuf = dir.join(format!(".node.id.{}", std::process::id()));
     {
         let mut file = File::create(&tmp).map_err(|err| format!("nodeid: temp: {err}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+                .map_err(|err| format!("nodeid: chmod: {err}"))?;
+        }
         file.write_all(id)
             .map_err(|err| format!("nodeid: write: {err}"))?;
         file.sync_all()

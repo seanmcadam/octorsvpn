@@ -63,6 +63,8 @@ pub fn validate_str(text: &str) -> Result<(), ConfigError> {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     site_id: u32,
+    /// TODO(draft.10): pin schema key. Accepted now as a documented extension.
+    state_dir: Option<String>,
     #[serde(default)]
     sites: Vec<RawSite>,
     #[serde(default)]
@@ -226,8 +228,15 @@ fn apply_defaults(raw: RawConfig) -> Result<Config, ConfigError> {
     for (index, endpoint) in raw.endpoints.into_iter().enumerate() {
         endpoints.push(apply_endpoint(&format!("endpoints[{index}]"), endpoint)?);
     }
+    let state_dir = match raw.state_dir {
+        Some(dir) if dir.is_empty() => {
+            return Err(ConfigError::invalid("state_dir MUST be a non-empty path").key("state_dir"));
+        }
+        other => other,
+    };
     Ok(Config {
         site_id: raw.site_id,
+        state_dir,
         sites,
         endpoints,
         scheduler: apply_scheduler("scheduler", raw.scheduler)?,

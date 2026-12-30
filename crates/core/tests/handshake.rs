@@ -605,6 +605,38 @@ fn handshake_site_id_loop_from_vector(ack: &HelloAck) {
 }
 
 #[test]
+fn handshake_full_tie_surfaces_rejecting_code() {
+    let clock = FakeClock::new();
+    let local = local_site_id();
+    let mut hs = Handshake::with_embedded_table(config(local, 7, 5, 1, 1)).expect("hs");
+    let _ = hs.step(HandshakeEvent::Start, clock.now_us());
+    let hello = peer_hello(local + 1, 7, 5);
+    let after_hello = hs.step(HandshakeEvent::Frame(Box::new(hello)), clock.now_us());
+    assert!(
+        after_hello
+            .iter()
+            .any(|action| matches!(action, HandshakeAction::Send(_)))
+    );
+    let mut reject = early_ack(5, local + 1, 0x03);
+    if let Payload::HelloAck(ack) = &mut reject.payload {
+        ack.reject_code = 7005;
+        ack.reason = "known-bad build".to_string();
+        ack.agreed = ProtocolRelease {
+            major: 0,
+            minor: 0,
+            patch: 0,
+        };
+    }
+    let after = hs.step(HandshakeEvent::Frame(Box::new(reject)), clock.now_us());
+    let code = after.iter().find_map(|action| match action {
+        HandshakeAction::Rejected { code, .. } => Some(*code),
+        _ => None,
+    });
+    assert_eq!(code, Some("OVPN-E7005"));
+    assert_eq!(hs.state(), HandshakeState::Rejected);
+}
+
+#[test]
 fn handshake_session_zero_is_rejected() {
     let err = HandshakeConfig::new(1, [1; 16], 1, 0, 1, "v0.6.0-dev").expect_err("session 0");
     assert!(err.contains("Session 0"), "{err}");
@@ -619,6 +651,44 @@ fn node_id_persists_across_restarts() {
     assert_eq!(first, second);
     let raw = fs::read(dir.join("node.id")).expect("file");
     assert_eq!(raw.len(), 16);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir.join("node.id"))
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn node_id_corrupt_file_is_an_error_and_is_not_regenerated() {
+    let dir = tempfile_dir();
+    fs::write(dir.join("node.id"), [0u8; 16]).expect("zero");
+    let err = load_or_create(&dir).expect_err("all-zero");
+    assert!(err.contains("all-zero"), "{err}");
+    let still = fs::read(dir.join("node.id")).expect("unchanged");
+    assert_eq!(still, [0u8; 16]);
+
+    fs::write(dir.join("node.id"), [1u8; 8]).expect("short");
+    let err = load_or_create(&dir).expect_err("length");
+    assert!(err.contains("length"), "{err}");
+    assert_eq!(fs::read(dir.join("node.id")).expect("still short").len(), 8);
+}
+
+#[test]
+fn node_id_system_default_state_dir_is_octovpn() {
+    assert_eq!(octorsvpn_core::DEFAULT_STATE_DIR, "/var/lib/octovpn");
+}
+
+#[test]
+fn node_id_honors_explicit_state_dir() {
+    let dir = tempfile_dir();
+    let id = load_or_create(&dir).expect("explicit dir");
+    assert_ne!(id, [0; 16]);
+    assert!(dir.join("node.id").is_file());
 }
 
 #[test]
@@ -862,10 +932,11 @@ fn parse_hex(text: &str) -> Vec<u8> {
 }
 
 fn tempfile_dir() -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let dir = std::env::temp_dir().join(format!(
         "octorsvpn-nodeid-{}-{}",
         std::process::id(),
-        FakeClock::new().now_us()
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("temp");

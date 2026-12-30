@@ -14,11 +14,19 @@ tag, and a fresh Unreleased section stays at the top.
   config can add rows and cannot remove table entries), implementation
   row, protocol releases, required features, agreed release and
   features. The higher protocol release decides. Equal release
-  tie-break is larger Hello nonce, then larger Node ID. A reject from
-  either side stands. Unknown peer release is `OVPN-E7006`. HelloAck
-  accept may carry Agreed features 0. `crates/core` runs the handshake
-  as an explicit `HandshakeState` enum. Node ID is 16 random bytes
-  persisted in the state directory. Hello timeout is 1 s with 5
+  tie-break is larger Hello nonce, then larger Node ID. A full tie
+  means both ends decide from the table. A reject from either side
+  stands and keeps the rejecting end's code. Deny-list and
+  implementation-row checks run peer first, then local. Unknown peer
+  release is `OVPN-E7006`. HelloAck accept may carry Agreed features 0.
+  `crates/core` runs the handshake as an explicit `HandshakeState`
+  enum. Node ID is 16 raw bytes in `node.id`, mode 0600, written
+  atomically. Top-level `state_dir` is accepted as a pre-draft.10
+  extension. Root or systemd defaults to `/var/lib/octovpn`. A
+  non-root user MUST set `state_dir`; the missing-key error uses
+  provisional code `octorsvpn-state-dir-required` until draft.10
+  assigns a catalog code. A corrupt Node ID file is an error and is
+  not regenerated. Hello timeout is 1 s with 5
   retries (`OVPN-E7004`). Connect backoff starts at 1 s and doubles to
   30 s. Frames that are neither Hello nor HelloAck before accept are
   dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello

@@ -190,7 +190,11 @@ pub fn decide(local: &Identity, peer: &Identity, table: &Table, deny: &[DenyRow]
     if peer.site_id == local.site_id {
         return Verdict::reject(CODE_E7008, "site id loop");
     }
-    if denied(peer, table, deny) || denied(local, table, deny) {
+    // Peer first, then local. Either match rejects.
+    if denied(peer, table, deny) {
+        return Verdict::reject(CODE_E7005, "known-bad build");
+    }
+    if denied(local, table, deny) {
         return Verdict::reject(CODE_E7005, "known-bad build");
     }
     if let Some(verdict) = check_implementation(peer, table) {
