@@ -770,7 +770,7 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT (`OVPN-E1003`, catalog severity `crit`).
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.11.0-dev`. Hello sends this string.
+  `v0.12.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
@@ -1260,8 +1260,8 @@ Software version, protocol release, and wire version are independent.
   M9 is complete and tagged `v0.9.0`.
   M10 is complete and tagged `v0.10.0`.
   M11 is complete and tagged `v0.11.0`.
-  M12 is implemented on `dev` and is not tagged yet.
-  Untagged builds report `v0.11.0-dev`.
+  M12 is complete and tagged `v0.12.0`.
+  Untagged builds report `v0.12.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.
