@@ -23,6 +23,12 @@ tag, and a fresh Unreleased section stays at the top.
   `stats()` and `events()`. Latency events wait for M12. Tests:
   `cargo test -p octorsvpn-core --test liveness`. Notes are in
   `docs/LIVENESS.md`.
+- Tests: coverage quick wins for underlay errors, log formats, config
+  duration/address/pin/cert, wire codec rejects, path API, endpoint
+  reject paths, metrics catalog load, capability helpers,
+  `octorsvpn-peer` CLI parse errors, M8 handshake/compat/nodeid/
+  state_dir/init branches, and auto-discovered crates in the coverage
+  report.
 
 ## v0.8.0 (M8) — 2026-12-29
 

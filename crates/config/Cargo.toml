@@ -13,3 +13,6 @@ jsonschema = { version = "0.68", default-features = false }
 rcgen = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

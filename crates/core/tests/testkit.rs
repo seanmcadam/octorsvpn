@@ -151,10 +151,29 @@ fn impairment_delay_holds_until_fake_clock_advances() {
     .expect("shim");
     shim.send(&payload(1));
     assert!(shim.try_recv().is_none());
+    assert_eq!(shim.queued(), 1);
     clock.advance(Duration::from_millis(9));
     assert!(shim.try_recv().is_none());
     clock.advance(Duration::from_millis(1));
     assert_eq!(shim.try_recv(), Some(payload(1)));
+    assert_eq!(shim.queued(), 0);
+}
+
+#[test]
+fn impairment_rejects_probability_outside_unit_interval() {
+    let clock = FakeClock::new();
+    let err = match ImpairmentShim::new(
+        clock,
+        ImpairmentConfig {
+            loss: 1.5,
+            seed: 1,
+            ..ImpairmentConfig::default()
+        },
+    ) {
+        Ok(_) => panic!("loss 1.5 must fail"),
+        Err(err) => err,
+    };
+    assert!(err.contains("outside 0.0..=1.0"), "{err}");
 }
 
 #[test]
@@ -245,6 +264,24 @@ fn metrics_asserter_reads_snapshot_and_json() {
     assert!(missing.is_err(), "{missing:?}");
     let misnamed = asserter.value("not_a_registered_series", &[]);
     assert!(misnamed.is_err(), "{misnamed:?}");
+
+    let sample = asserter
+        .sample("wire_decode_errors_total", &[("reason", "truncated")])
+        .expect("sample");
+    assert_eq!(sample.value, 3.0);
+    assert!(
+        asserter
+            .sample("wire_decode_errors_total", &[("reason", "other")])
+            .is_none()
+    );
+    let json_missing = asserter.json_value(
+        "v0.4.0-dev",
+        "wire_decode_errors_total",
+        &[("reason", "other")],
+    );
+    assert!(json_missing.is_err(), "{json_missing:?}");
+    let empty_version = asserter.json("");
+    assert!(empty_version.is_err(), "{empty_version:?}");
 }
 
 #[test]

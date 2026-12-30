@@ -141,6 +141,47 @@ fn unknown_command_exits_nonzero() {
 }
 
 #[test]
+fn no_args_prints_usage_and_exits_two() {
+    let output = bin().output().expect("no args");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("Usage:"), "{stderr}");
+}
+
+#[test]
+fn help_and_version_aliases() {
+    for arg in ["-h", "--help"] {
+        let output = bin().arg(arg).output().expect("help alias");
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("utf-8");
+        assert!(stdout.contains("check-config"), "{stdout}");
+    }
+    for arg in ["-V", "--version"] {
+        let output = bin().arg(arg).output().expect("version alias");
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("utf-8");
+        assert!(stdout.trim().starts_with('v'), "{stdout}");
+    }
+}
+
+#[test]
+fn check_privileges_without_path_uses_generated_document() {
+    let output = bin().arg("check-privileges").output().expect("preflight");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn check_privileges_rejects_extra_argument() {
+    let output = bin()
+        .args(["check-privileges", "a.json", "b.json"])
+        .output()
+        .expect("extra");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E6002"), "{stderr}");
+}
+
+#[test]
 fn run_logs_daemon_ready_with_required_fields() {
     let mut child = bin()
         .arg("run")

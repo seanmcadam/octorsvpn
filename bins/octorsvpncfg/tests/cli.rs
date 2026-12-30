@@ -168,6 +168,67 @@ fn fmt_is_idempotent() {
 }
 
 #[test]
+fn no_args_and_help_aliases() {
+    let none = bin().output().expect("no args");
+    assert_eq!(none.status.code(), Some(2), "{none:?}");
+    for arg in ["help", "-h", "--help"] {
+        let output = bin().arg(arg).output().expect("help");
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("utf-8");
+        assert!(stdout.contains("--site-id"), "{stdout}");
+    }
+}
+
+#[test]
+fn unknown_command_and_missing_paths_exit_two() {
+    let unknown = bin().arg("nope").output().expect("unknown");
+    assert_eq!(unknown.status.code(), Some(2));
+    let validate = bin().arg("validate").output().expect("validate");
+    assert_eq!(validate.status.code(), Some(2));
+    let fmt = bin().arg("fmt").output().expect("fmt");
+    assert_eq!(fmt.status.code(), Some(2));
+}
+
+#[test]
+fn init_usage_errors_and_existing_path() {
+    let missing = bin().args(["init", "--site-id"]).output().expect("missing");
+    assert_eq!(missing.status.code(), Some(2));
+    let flag = bin().args(["init", "--nope"]).output().expect("flag");
+    assert_eq!(flag.status.code(), Some(2));
+    let two = bin()
+        .args(["init", "a.json", "b.json"])
+        .output()
+        .expect("two paths");
+    assert_eq!(two.status.code(), Some(2));
+    let bad = bin()
+        .args(["init", "--site-id", "nope"])
+        .output()
+        .expect("bad id");
+    assert_eq!(bad.status.code(), Some(2));
+
+    let dir = temp_dir();
+    let path = dir.join("exists.json");
+    fs::write(&path, "{}\n").unwrap();
+    let exists = bin()
+        .args(["init", "--site-id", "9", path.to_str().unwrap()])
+        .output()
+        .expect("exists");
+    assert_eq!(exists.status.code(), Some(1));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cert_requires_paths_and_host_value() {
+    let missing = bin().arg("cert").output().expect("cert");
+    assert_eq!(missing.status.code(), Some(2));
+    let host = bin()
+        .args(["cert", "--cert", "a.crt", "--key", "a.key", "--host"])
+        .output()
+        .expect("host");
+    assert_eq!(host.status.code(), Some(2));
+}
+
+#[test]
 fn cert_writes_pair() {
     let dir = temp_dir();
     let cert = dir.join("api.crt");
