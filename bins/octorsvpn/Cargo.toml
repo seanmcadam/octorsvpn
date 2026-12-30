@@ -8,17 +8,23 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "octorsvpn"
+path = "src/lib.rs"
+
 [[bin]]
 name = "octorsvpn"
 path = "src/main.rs"
 
 [dependencies]
+octorsvpn-compat = { path = "../../crates/compat" }
 octorsvpn-config = { path = "../../crates/config" }
 octorsvpn-core = { path = "../../crates/core" }
 octorsvpn-endpoint = { path = "../../crates/endpoint" }
 octorsvpn-log = { path = "../../crates/log" }
 octorsvpn-metrics = { path = "../../crates/metrics" }
 octorsvpn-priv = { path = "../../crates/priv" }
+octorsvpn-underlay = { path = "../../crates/underlay" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 
 [dev-dependencies]

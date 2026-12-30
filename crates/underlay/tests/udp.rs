@@ -152,6 +152,35 @@ fn plain_protector_copies_and_checks_length_and_version() {
 }
 
 #[test]
+fn try_recv_none_when_nonblocking_and_idle() {
+    let mut coverage = FamilyCoverage::new();
+    coverage.run_dual_stack("try_recv_idle", |kit| {
+        let family = match kit {
+            KitFamily::Ipv4 => Family::Ipv4,
+            KitFamily::Ipv6 => Family::Ipv6,
+        };
+        let (server, client) = pair(family);
+        server.set_nonblocking(true).expect("nonblocking");
+        server.set_buffer_bytes(1 << 20).expect("buffers");
+        client.set_buffer_bytes(1 << 20).expect("buffers");
+        assert!(server.try_recv().expect("idle").is_none());
+        client.send(b"ready").expect("send");
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let got = loop {
+            if let Some(datagram) = server.try_recv().expect("try_recv") {
+                break datagram;
+            }
+            if std::time::Instant::now() > deadline {
+                panic!("datagram did not arrive");
+            }
+        };
+        assert_eq!(got, b"ready");
+        server.set_nonblocking(false).expect("blocking");
+    });
+    coverage.check().expect("coverage");
+}
+
+#[test]
 fn underlay_suite_records_both_families() {
     let mut coverage = FamilyCoverage::new();
     coverage.mark_independent("plain_protector");

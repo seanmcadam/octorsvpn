@@ -20,7 +20,7 @@ fn usage() -> String {
 {IMPLEMENTATION_ID} — multipath VPN daemon
 
 Usage:
-  octorsvpn run [PATH]
+  octorsvpn run [--metrics FILE] [PATH]
   octorsvpn check-config PATH
   octorsvpn check-privileges [PATH]
   octorsvpn version
@@ -28,6 +28,7 @@ Usage:
 
 Commands:
   run                Start the daemon in the foreground
+                     --metrics FILE writes the JSON snapshot to FILE
   check-config       Load and validate a config file
   check-privileges   Check Linux capabilities required by config
   version            Print the embedded software version
@@ -51,11 +52,17 @@ pub fn main() -> ExitCode {
             println!("{VERSION}");
             ExitCode::SUCCESS
         }
-        "run" => match daemon::run(args.next()) {
-            Ok(()) => ExitCode::SUCCESS,
+        "run" => match parse_run(args) {
+            Ok((path, metrics)) => match daemon::run(path, metrics) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("OVPN-E1001 startup failed reason={err} version={VERSION}");
+                    ExitCode::from(1)
+                }
+            },
             Err(err) => {
                 eprintln!("OVPN-E1001 startup failed reason={err} version={VERSION}");
-                ExitCode::from(1)
+                ExitCode::from(2)
             }
         },
         "check-config" => {
@@ -80,6 +87,38 @@ pub fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn parse_run(
+    args: impl Iterator<Item = String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let mut path = None;
+    let mut metrics = None;
+    let mut tokens: Vec<String> = args.collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i].as_str() {
+            "--metrics" => {
+                let value = tokens
+                    .get(i + 1)
+                    .ok_or_else(|| "--metrics requires FILE".to_string())?;
+                metrics = Some(value.clone());
+                i += 2;
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("unknown run argument {other:?}"));
+            }
+            other => {
+                if path.is_some() {
+                    return Err("run takes at most one PATH".to_string());
+                }
+                path = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let _ = &mut tokens;
+    Ok((path, metrics))
 }
 
 fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
