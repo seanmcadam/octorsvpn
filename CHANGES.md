@@ -18,7 +18,7 @@ tag, and a fresh Unreleased section stays at the top.
   slot after the write. A full limiter returns `PathError::Saturated`
   and emits Saturated (`OVPN-W4004`). Bandwidth is a 1 s rate. Late or
   unknown Pongs are dropped. Data Packet ID is a per-Session counter
-  starting at 1. Raw paths do not ping. `path_state` keeps Down=0,
+  starting at 1 and Data sends never emit Packet ID 0. Raw paths do not ping. `path_state` keeps Down=0,
   Connecting=1, Hello=2, Up=3 and adds Closing=4. Stats are metrics plus
   `stats()` and `events()`. Latency events wait for M12. Tests:
   `cargo test -p octorsvpn-core --test liveness`. Notes are in

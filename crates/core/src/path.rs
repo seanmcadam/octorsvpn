@@ -359,10 +359,13 @@ impl Path {
         if prepared.header.version == 0 {
             prepared.header.version = octorsvpn_wire::WIRE_VERSION;
         }
-        if matches!(prepared.payload, octorsvpn_wire::Payload::Data(_))
-            && prepared.header.packet_id == 0
-        {
-            prepared.header.packet_id = self.assign_data_packet_id()?;
+        if matches!(prepared.payload, octorsvpn_wire::Payload::Data(_)) {
+            if prepared.header.packet_id == 0 {
+                prepared.header.packet_id = self.assign_data_packet_id()?;
+            }
+            if prepared.header.packet_id == 0 {
+                return Err(PathError::PacketIdExhausted);
+            }
         }
         let bytes = encode(&prepared).map_err(|err| match err {
             octorsvpn_wire::EncodeError::Invalid { reason } => PathError::Encode(reason),

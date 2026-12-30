@@ -20,7 +20,7 @@ octorsvpn implements M9. It does not define a local wire layout.
 | Limiter | One cap per path for Pings and Data. Default 32, minimum 3. `0` selects the default. Hello and HelloAck take no slots. A Ping holds a slot until Pong or timeout. Data releases its slot after the write. A full limiter returns `PathError::Saturated` (`OVPN-W4004`) and emits Saturated. Saturation does not take the path Down. |
 | Bandwidth | 1 s send and receive rates from frame bytes. |
 | Late Pong | Unknown, duplicate, timestamp-mismatched, or late Pongs are dropped. The pin registry has no late-Pong counter. |
-| Data Packet ID | Per-Session counter starting at 1, never reused. After `u64::MAX` the next Data send fails. |
+| Data Packet ID | Per-Session counter starting at 1, never reused. Data sends never emit Packet ID 0. After `u64::MAX` the next Data send fails. |
 | `path_state` | Down=0, Connecting=1, Hello=2, Up=3, Closing=4, Probing=5. |
 | API | `stats()` and `events()`. No HTTP API in this milestone. Latency events wait for M12. |
 | Config | The pin schema has no in-flight key. The cap is a `LivenessConfig` field. |

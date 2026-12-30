@@ -735,6 +735,9 @@ fn packet_id_starts_at_one_and_exhausts() {
     let first = pair.a.send_data(&registry, &clock, b"one").expect("first");
     let decoded = decode(&first).expect("decode");
     assert_eq!(decoded.header.packet_id, 1);
+    assert_ne!(decoded.header.packet_id, 0);
+    let second = pair.a.send_data(&registry, &clock, b"two").expect("second");
+    assert_eq!(decode(&second).expect("decode second").header.packet_id, 2);
     pair.a
         .handshake_path_mut()
         .path_mut()
@@ -745,6 +748,47 @@ fn packet_id_starts_at_one_and_exhausts() {
         .a
         .send_data(&registry, &clock, b"wrap")
         .expect_err("exhausted");
+    assert_eq!(err, PathError::PacketIdExhausted);
+    pair.a
+        .handshake_path_mut()
+        .path_mut()
+        .set_next_data_packet_id(0);
+    let zero = pair
+        .a
+        .send_data(&registry, &clock, b"zero")
+        .expect_err("packet id 0");
+    assert_eq!(zero, PathError::PacketIdExhausted);
+}
+
+#[test]
+fn raw_path_data_encode_never_emits_packet_id_zero() {
+    let registry = pinned_registry();
+    let mut path = path(&registry, "raw", 7, Family::Ipv4);
+    let frame = octorsvpn_wire::Frame {
+        header: octorsvpn_wire::Header {
+            version: 1,
+            frame_type: FrameType::Data.code(),
+            flags: 0,
+            path_id: 0,
+            header_len: 32,
+            packet_id: 0,
+            timestamp_us: 1,
+            session: 0,
+            payload_len: 1,
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: octorsvpn_wire::Payload::Data(vec![9]),
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    };
+    let first = path.encode_frame(&frame).expect("assign 1");
+    assert_eq!(decode(&first).expect("d1").header.packet_id, 1);
+    let second = path.encode_frame(&frame).expect("assign 2");
+    assert_eq!(decode(&second).expect("d2").header.packet_id, 2);
+    path.set_next_data_packet_id(0);
+    let err = path.encode_frame(&frame).expect_err("no zero id");
     assert_eq!(err, PathError::PacketIdExhausted);
 }
 
