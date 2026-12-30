@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-compat",
  "octorsvpn-config",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-compat"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-wire",
  "serde",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-config"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "jsonschema",
  "rcgen",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-compat",
  "octorsvpn-config",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-endpoint"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-config",
  "octorsvpn-core",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-log"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-metrics",
  "octorsvpn-wire",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-metrics"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-wire",
  "serde",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-peer"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn",
  "octorsvpn-config",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-priv"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "libc",
  "octorsvpn-config",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-underlay"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "libc",
  "octorsvpn-core",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpn-wire"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "octorsvpncfg"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "octorsvpn-config",
  "serde_json",

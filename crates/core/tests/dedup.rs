@@ -202,7 +202,7 @@ fn metrics_count_every_verdict() {
     metrics.assert_eq(NAME_TOO_OLD, &[], 1.0);
     metrics.assert_eq(NAME_INVALID, &[], 1.0);
     metrics.assert_eq(NAME_SESSION_RESETS, &[], 1.0);
-    metrics.assert_json_eq("v0.10.0-dev", NAME_ACCEPTED, &[], 3.0);
+    metrics.assert_json_eq("v0.11.0-dev", NAME_ACCEPTED, &[], 3.0);
 }
 
 #[test]
