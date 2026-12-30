@@ -33,6 +33,9 @@ tag, and a fresh Unreleased section stays at the top.
   `path_data_before_hello_total`. Notes are in `docs/HANDSHAKE.md`.
   `cargo test -p octorsvpn-compat` and
   `cargo test -p octorsvpn-core --test handshake`.
+
+## v0.7.0 (M7) — 2026-12-29
+
 - M7 UDP underlay and single path: `crates/underlay` opens IPv4 and IPv6
   UDP sockets. Role `server` binds `listen` and accepts the first peer
   only. Role `client` dials `remote` only. Each datagram is one frame.
