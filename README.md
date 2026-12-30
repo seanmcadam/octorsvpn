@@ -84,6 +84,41 @@ runs Hello/HelloAck on the fake clock and memory path, impairment
 vectors, and UDP loopback on `127.0.0.1` and `::1`. Notes are in
 [`docs/HANDSHAKE.md`](docs/HANDSHAKE.md).
 
+## Coverage
+
+CI job `coverage` measures the workspace with `cargo-llvm-cov`
+(source-based coverage via `rustc -C instrument-coverage`). There is no
+Codecov, Coveralls, or other outside service.
+
+On every run the job uploads an HTML report as the `coverage-html`
+workflow artifact. Open `html/index.html` from that artifact.
+
+On a pull request the job also measures the base commit in a separate
+worktree and posts one sticky comment (updated in place on later
+pushes). The same table is written to the job summary. Columns:
+
+- workspace line %, region %, and function % for the PR head and the base, plus the delta
+- per-crate line % for the head and the base, plus the delta
+
+The headline average is workspace line %. The coverage check fails when
+that value on the PR is lower than the base, compared at two decimal
+places, so a drop is visible and blocks auto-merge. Region % and
+function % are reported and do not gate. cargo-llvm-cov default
+filename exclusions apply (`tests/`, `examples/`, `benches/`,
+`target/`, registry sources). Library crates and binaries are included.
+
+On a push to `dev` or `main` the job reports head numbers only.
+
+Local HTML report:
+
+```bash
+cargo install cargo-llvm-cov
+cargo llvm-cov --workspace --html
+```
+
+The HTML lands in `target/llvm-cov/html`. `llvm-tools-preview` must be
+installed for the active toolchain (`rustup component add llvm-tools-preview`).
+
 Fuzzing needs nightly and stays out of required CI:
 
 ```bash
