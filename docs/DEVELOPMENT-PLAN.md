@@ -975,8 +975,9 @@ the window. A Session change resets the window. Dedup keys on Session
 plus Packet ID. Draft.12 registers the unlabeled counters
 `dedup_accepted_total`, `dedup_duplicates_total`,
 `dedup_too_old_total`, `dedup_session_resets_total`, and
-`dedup_invalid_total`. Metrics stay unlabeled until M13. The window
-itself is not implemented in this re-pin.
+`dedup_invalid_total`. Metrics stay unlabeled until M13. M11 implements
+the window as a standalone component. The site receive path stays M13.
+Notes are in [`docs/DEDUP.md`](DEDUP.md).
 
 ```bash
 cargo test -p octorsvpn-core --test dedup
@@ -1246,6 +1247,7 @@ Software version, protocol release, and wire version are independent.
   M8 is complete and tagged `v0.8.0`.
   M9 is complete and tagged `v0.9.0`.
   M10 is complete and tagged `v0.10.0`.
+  M11 is implemented. Tag `v0.11.0` is a separate release PR.
   Untagged builds report `v0.10.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased

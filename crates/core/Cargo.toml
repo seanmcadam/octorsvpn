@@ -1,6 +1,6 @@
 [package]
 name = "octorsvpn-core"
-description = "Path, handshake, and test kit for octorsvpn"
+description = "Path, handshake, dedup, and test kit for octorsvpn"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

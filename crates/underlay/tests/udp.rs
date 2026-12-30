@@ -181,6 +181,30 @@ fn try_recv_none_when_nonblocking_and_idle() {
 }
 
 #[test]
+fn connected_send_to_closed_port_is_an_error_each_family() {
+    let mut coverage = FamilyCoverage::new();
+    coverage.run_dual_stack("udp_closed_port", |kit| {
+        let family = match kit {
+            KitFamily::Ipv4 => Family::Ipv4,
+            KitFamily::Ipv6 => Family::Ipv6,
+        };
+        let client = UdpUnderlay::dial(family.loopback(1)).expect("dial closed port");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let mut saw_err = false;
+        for _ in 0..20 {
+            if client.send(b"probe").is_err() {
+                saw_err = true;
+                break;
+            }
+        }
+        assert!(saw_err, "connected UDP send to a closed port must fail");
+    });
+    coverage.check().expect("ipv4 and ipv6");
+}
+
+#[test]
 fn underlay_suite_records_both_families() {
     let mut coverage = FamilyCoverage::new();
     coverage.mark_independent("plain_protector");

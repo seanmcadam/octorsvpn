@@ -29,7 +29,11 @@ endpoint, routes inner packets on the first Up path, and writes a
 metrics snapshot only when `--metrics FILE` is given (READY, `SIGUSR1`,
 and shutdown). Operator flags, signals, `sd_notify`, and `state_dir`
 follow the pin [`docs/OPERATIONS.md`](third_party/octovpn-protocol/docs/OPERATIONS.md).
-Notes are in [`docs/SITE.md`](docs/SITE.md). The development plan is in
+Notes are in [`docs/SITE.md`](docs/SITE.md). M11 adds the per-Session
+dedup window in `crates/core`: 4096 Packet IDs, Packet ID 0 invalid,
+Session reset, and a jump more than 4096 ahead that clears the window.
+The window is not wired into the site receive path until M13. Notes
+are in [`docs/DEDUP.md`](docs/DEDUP.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -103,6 +107,12 @@ are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
 FakeClock and the memory path. `cargo test -p octorsvpn` runs the
 in-process harness and the two-process gate on `127.0.0.1` and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
 0 lost and RTT under 50 ms. Notes are in [`docs/SITE.md`](docs/SITE.md).
+
+`cargo test -p octorsvpn-core --test dedup` checks the M11 window:
+Packet ID 0, first packet, edges 4095/4096/4097, jumps, Session reset,
+duplicates, out-of-order IDs, too-old IDs, `u64` near-max, pin Data
+and Fragment vectors, and a reference-model property walk. Notes are
+in [`docs/DEDUP.md`](docs/DEDUP.md).
 
 ## Coverage
 
