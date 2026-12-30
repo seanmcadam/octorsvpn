@@ -94,6 +94,7 @@ fn config_for(family: Family) -> octorsvpn_config::Config {
     };
     let text = format!(
         r#"{{
+  "site_id": 100,
   "sites": [
     {{
       "name": "lab",

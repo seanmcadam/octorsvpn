@@ -65,6 +65,20 @@ fn validate_rejects_invalid_route_table_name() {
 }
 
 #[test]
+fn validate_rejects_local_site_id_conflict() {
+    let output = bin()
+        .args([
+            "validate",
+            &example("invalid-local-site-id-equals-remote.json"),
+        ])
+        .output()
+        .expect("validate");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("OVPN-E2011"), "{stderr}");
+}
+
+#[test]
 fn validate_rejects_invalid_generator_keys() {
     let output = bin()
         .args(["validate", &example("invalid-generator-keys-on-loop.json")])
@@ -85,13 +99,53 @@ fn init_then_validate() {
         .expect("init");
     assert!(init.status.success(), "{init:?}");
     let text = fs::read_to_string(&path).unwrap();
-    assert_eq!(text, "{\n}\n");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let site_id = value["site_id"].as_u64().expect("site_id");
+    assert_ne!(site_id, 0);
     let validate = bin()
         .args(["validate", path.to_str().unwrap()])
         .output()
         .expect("validate");
     assert!(validate.status.success(), "{validate:?}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn init_site_id_round_trips() {
+    let dir = temp_dir();
+    let path = dir.join("explicit.json");
+    let init = bin()
+        .args(["init", "--site-id", "4242", path.to_str().unwrap()])
+        .output()
+        .expect("init");
+    assert!(init.status.success(), "{init:?}");
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text, "{\n  \"site_id\": 4242\n}\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn init_omitted_site_id_is_nonzero_and_differs() {
+    let first = bin().args(["init"]).output().expect("init 1");
+    let second = bin().args(["init"]).output().expect("init 2");
+    assert!(first.status.success(), "{first:?}");
+    assert!(second.status.success(), "{second:?}");
+    let a: serde_json::Value = serde_json::from_slice(&first.stdout).expect("json 1");
+    let b: serde_json::Value = serde_json::from_slice(&second.stdout).expect("json 2");
+    let id_a = a["site_id"].as_u64().expect("site_id a");
+    let id_b = b["site_id"].as_u64().expect("site_id b");
+    assert_ne!(id_a, 0);
+    assert_ne!(id_b, 0);
+    assert_ne!(id_a, id_b);
+}
+
+#[test]
+fn init_site_id_zero_is_usage_error() {
+    let output = bin()
+        .args(["init", "--site-id", "0"])
+        .output()
+        .expect("init");
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]

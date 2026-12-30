@@ -344,6 +344,7 @@ fn impairment_delay_holds_generator_packet_until_clock_advances() {
 fn open_config_starts_loop_sink_generator_and_skips_tun() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [
             {"name": "loop0", "type": "loop"},
             {"name": "sink0", "type": "sink"},

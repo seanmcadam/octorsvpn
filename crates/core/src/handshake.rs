@@ -60,6 +60,9 @@ pub enum HandshakeEvent {
     Start,
     /// Hello timeout elapsed.
     Timeout,
+    /// Path reconnect. Clears the attempt, peer, pending verdict, and
+    /// held HelloAck.
+    Reconnect,
     /// One decoded frame from the path.
     Frame(Box<Frame>),
 }
@@ -76,8 +79,8 @@ pub enum HandshakeAction {
     DropBeforeHello { frame_type: u8 },
     /// Peer HelloAck arrived before the peer Hello and is held.
     HoldHelloAck,
-    /// Held HelloAck dropped because the Hello timeout elapsed.
-    DropHeldHelloAck,
+    /// Held HelloAck cleared because the handshake attempt ended.
+    ClearHeldHelloAck,
     /// Handshake accepted.
     Accepted { agreed: Agreed },
     /// Handshake refused.
@@ -110,7 +113,9 @@ pub struct HandshakeConfig {
 }
 
 impl HandshakeConfig {
-    /// Config with pin defaults. `software_version` is stripped of `+`.
+    /// Config with pin defaults. `site_id` is the top-level config
+    /// `site_id` sent in Hello offset 12 and HelloAck offset 20.
+    /// `software_version` is stripped of `+`.
     pub fn new(
         site_id: u32,
         node_id: [u8; 16],
@@ -179,8 +184,8 @@ pub struct Handshake {
     attempts: u32,
     deadline_us: Option<u64>,
     peer: Option<Identity>,
+    /// One early HelloAck slot for the current handshake attempt.
     held_ack: Option<HelloAck>,
-    held_at_us: Option<u64>,
     pending: Option<Verdict>,
     decides: bool,
     acked: bool,
@@ -203,7 +208,6 @@ impl Handshake {
             deadline_us: None,
             peer: None,
             held_ack: None,
-            held_at_us: None,
             pending: None,
             decides: false,
             acked: false,
@@ -254,11 +258,17 @@ impl Handshake {
         ) && self.deadline_us.is_some_and(|deadline| now_us >= deadline)
     }
 
+    /// True when an early HelloAck is held for this attempt.
+    pub fn has_held_helloack(&self) -> bool {
+        self.held_ack.is_some()
+    }
+
     /// Apply one event. Spec §8.2.
     pub fn step(&mut self, event: HandshakeEvent, now_us: u64) -> Vec<HandshakeAction> {
         match event {
             HandshakeEvent::Start => self.on_start(now_us),
             HandshakeEvent::Timeout => self.on_timeout(now_us),
+            HandshakeEvent::Reconnect => self.on_reconnect(),
             HandshakeEvent::Frame(frame) => self.on_frame(*frame, now_us),
         }
     }
@@ -271,7 +281,6 @@ impl Handshake {
         self.attempts = 0;
         self.peer = None;
         self.held_ack = None;
-        self.held_at_us = None;
         self.pending = None;
         self.acked = false;
         self.agreed = None;
@@ -288,22 +297,40 @@ impl Handshake {
         }
         self.attempts += 1;
         let mut actions = Vec::new();
-        if self.held_ack.take().is_some() {
-            self.held_at_us = None;
-            actions.push(HandshakeAction::DropHeldHelloAck);
-        }
         if self.attempts > self.retries {
             self.state = HandshakeState::TimedOut;
             self.deadline_us = None;
+            actions.extend(self.clear_attempt());
             actions.push(HandshakeAction::Rejected {
                 code: CODE_E7004,
                 reason: "hello timeout".to_string(),
             });
             return actions;
         }
+        // Retry keeps the held HelloAck: the Hello nonce is fixed for
+        // this handshake instance, so the held ack still matches.
         self.arm_deadline(now_us);
         actions.push(HandshakeAction::Send(Box::new(self.hello_frame(now_us))));
         actions
+    }
+
+    fn on_reconnect(&mut self) -> Vec<HandshakeAction> {
+        self.state = HandshakeState::Idle;
+        self.deadline_us = None;
+        self.attempts = 0;
+        self.clear_attempt()
+    }
+
+    fn clear_attempt(&mut self) -> Vec<HandshakeAction> {
+        self.peer = None;
+        self.pending = None;
+        self.acked = false;
+        self.decides = false;
+        if self.held_ack.take().is_some() {
+            vec![HandshakeAction::ClearHeldHelloAck]
+        } else {
+            Vec::new()
+        }
     }
 
     fn on_frame(&mut self, frame: Frame, now_us: u64) -> Vec<HandshakeAction> {
@@ -374,7 +401,6 @@ impl Handshake {
         if self.peer.is_none() {
             // Spec §8.2: hold at most one HelloAck; a later one replaces it.
             self.held_ack = Some(ack);
-            self.held_at_us = Some(now_us);
             return vec![HandshakeAction::HoldHelloAck];
         }
         if ack.nonce != self.local.nonce {
@@ -439,15 +465,11 @@ impl Handshake {
     }
 
     fn replay_held(&mut self, now_us: u64) -> Vec<HandshakeAction> {
-        let Some(ack) = self.held_ack.take() else {
-            return Vec::new();
-        };
-        let held_at = self.held_at_us.take().unwrap_or(now_us);
-        let timeout_us = u64::try_from(self.timeout.as_micros()).unwrap_or(u64::MAX);
-        if now_us > held_at.saturating_add(timeout_us) {
-            return vec![HandshakeAction::DropHeldHelloAck];
+        if let Some(ack) = self.held_ack.take() {
+            self.on_ack(ack, now_us)
+        } else {
+            Vec::new()
         }
-        self.on_ack(ack, now_us)
     }
 
     fn finish_accept(&mut self, verdict: Verdict) -> Vec<HandshakeAction> {

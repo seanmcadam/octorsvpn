@@ -13,9 +13,9 @@ wire layout.
 | --- | --- |
 | `crates/compat` | Embeds `registry/compatibility.json` and `registry/feature-bits.json` at build time. `decide` runs spec §7.3 in order: wire version, site-id loop (`OVPN-E7008`), deny list (table plus local `compat.deny[]`), implementation row, protocol releases, required features, agreed release and features. Higher protocol release decides. Equal release: larger Hello nonce, then larger Node ID. |
 | `HandshakeState` | Explicit enum: `Idle`, `AwaitHello`, `AwaitHelloAck`, `Accepted`, `Rejected`, `TimedOut`. Distinct from spec §8.1 `PathState`. |
-| `crates/core` handshake | First frames on a path are Hello and HelloAck. Data and other non-Hello, non-HelloAck frames before accept are dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello is held (at most one; a later one replaces it) and applied when the Hello arrives within the Hello timeout. |
+| `crates/core` handshake | First frames on a path are Hello and HelloAck. Data and other non-Hello, non-HelloAck frames before accept are dropped (`OVPN-W3003`). A HelloAck that arrives before the peer Hello is held in one slot for the whole handshake attempt. A later early HelloAck replaces it. A Hello retry does not clear the slot. The slot is cleared when retries are exhausted or the path reconnects. When the peer Hello arrives, local HelloAck is sent first, then the held ack is replayed. |
 | Node ID | 16 random bytes in `state_dir/node.id`, stable across restarts. All-zero is invalid. |
-| Local site id | Hello offset 12 and HelloAck offset 20 carry the local site id. After the draft.9 re-pin this value is the required top-level config `site_id`. |
+| Local site id | Hello offset 12 and HelloAck offset 20 carry top-level config `site_id`. |
 | Timers | Hello timeout 1 s, 5 retries, then `OVPN-E7004` and Down. Connect backoff starts at 1 s and doubles to 30 s. |
 | Limiter | Hello and HelloAck do not take an in-flight limiter slot. The limiter itself is M9. |
 | `path_state` | Spec numbering stays as-is. M9 adds Closing. |

@@ -13,6 +13,7 @@ fn empty_caps() -> StaticCaps {
 fn ipv4_path_listen_below_1024_requires_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -42,6 +43,7 @@ fn ipv4_path_listen_below_1024_requires_bind_service() {
 fn ipv6_path_listen_below_1024_requires_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -69,8 +71,8 @@ fn ipv6_path_listen_below_1024_requires_bind_service() {
 
 #[test]
 fn ipv4_api_listener_below_1024_requires_bind_service() {
-    let config =
-        load_str(r#"{"api": {"listeners": [{"address": "127.0.0.1:80"}]}}"#).expect("ipv4");
+    let config = load_str(r#"{"site_id":100,"api": {"listeners": [{"address": "127.0.0.1:80"}]}}"#)
+        .expect("ipv4");
     let report = run_preflight(&config, &empty_caps()).expect("preflight");
     assert!(!report.ok);
     assert!(report.missing.contains(&Capability::NetBindService));
@@ -78,7 +80,8 @@ fn ipv4_api_listener_below_1024_requires_bind_service() {
 
 #[test]
 fn ipv6_api_listener_below_1024_requires_bind_service() {
-    let config = load_str(r#"{"api": {"listeners": [{"address": "[::1]:80"}]}}"#).expect("ipv6");
+    let config = load_str(r#"{"site_id":100,"api": {"listeners": [{"address": "[::1]:80"}]}}"#)
+        .expect("ipv6");
     let report = run_preflight(&config, &empty_caps()).expect("preflight");
     assert!(!report.ok);
     assert!(report.missing.contains(&Capability::NetBindService));
@@ -88,6 +91,7 @@ fn ipv6_api_listener_below_1024_requires_bind_service() {
 fn ipv4_proxy_listen_below_1024_requires_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [{
             "name": "proxy0",
             "type": "proxy",
@@ -105,6 +109,7 @@ fn ipv4_proxy_listen_below_1024_requires_bind_service() {
 fn ipv6_proxy_listen_below_1024_requires_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "endpoints": [{
             "name": "proxy0",
             "type": "proxy",
@@ -122,6 +127,7 @@ fn ipv6_proxy_listen_below_1024_requires_bind_service() {
 fn ipv4_connect_only_path_needs_no_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,
@@ -142,6 +148,7 @@ fn ipv4_connect_only_path_needs_no_bind_service() {
 fn ipv6_connect_only_path_needs_no_bind_service() {
     let config = load_str(
         r#"{
+          "site_id": 100,
           "sites": [{
             "name": "lab",
             "id": 1,

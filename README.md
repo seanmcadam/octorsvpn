@@ -28,7 +28,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.8`.
+annotated tag `v1.0.0-draft.9`.
 
 ## Build and test
 
@@ -45,7 +45,7 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (42 at `v1.0.0-draft.8`: decode, reject,
+runs every pin vector (42 at `v1.0.0-draft.9`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
@@ -100,11 +100,13 @@ and `octovpn_metrics_series`.
 log records for level, code, msg, subsystem, and version.
 
 `cargo test -p octorsvpn-config` loads every pin `valid-*.json` example
-(18 at this pin), rejects every `invalid-*.json` example (42 at this
+(18 at this pin), rejects every `invalid-*.json` example (45 at this
 pin) with the catalog code named in `schema/config-invalid-codes.json`,
 and checks that `fmt` is idempotent. IPv4 and IPv6 address fixtures
 both run, including the default API listeners `127.0.0.1:9100` and
-`[::1]:9100`. Site `id` is required and unique. Path `role` is
+`[::1]:9100`. Top-level `site_id` is required (`OVPN-E2001` when
+missing or `0`). Site `id` is required and unique. A `sites[].id`
+equal to local `site_id` is `OVPN-E2011`. Path `role` is
 `server` or `client`. A TUN `route_table` is a Linux table name matching
 `^[A-Za-z_][A-Za-z0-9_.-]*$` or a number in `0..=4294967295`.
 Generator keys `packet_size`, `rate_pps`, `family`, and `count` load as
@@ -135,6 +137,11 @@ when no software tag is available. `check-config` loads and validates a
 config file. `check-privileges [PATH]` reports whether the process holds
 the capabilities the config needs and prints a `setcap` fix on failure.
 Config files are pretty-printed JSON with a 2-space indent.
+`octorsvpncfg init [--site-id ID] [PATH]` writes a minimal document.
+`--site-id` must be a non-zero `u32`. If it is omitted, init writes a
+random non-zero id so the value persists. `octorsvpn run` and
+`check-privileges` with no PATH load a built-in document with the same
+random generation; that id is not saved.
 
 Release notes accumulate in [`CHANGES.md`](CHANGES.md). Logo art is in
 [`art/`](art/).

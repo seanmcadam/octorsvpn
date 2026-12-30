@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use octorsvpn_compat::{Identity, LOCAL_RELEASE, catalog_number, decide, embedded_table};
+use octorsvpn_config::load_str;
 use octorsvpn_core::{
     Clock, FakeClock, Family, FamilyCoverage, HELLO_RETRIES, HELLO_TIMEOUT, Handshake,
     HandshakeAction, HandshakeConfig, HandshakeEvent, HandshakePath, HandshakeState,
@@ -25,8 +26,14 @@ fn registry() -> Registry {
     Registry::from_pinned_catalog().unwrap_or_else(|err| panic!("{err}"))
 }
 
+fn local_site_id() -> u32 {
+    load_str(r#"{"site_id":100}"#)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .site_id
+}
+
 fn config(site: u32, node: u8, nonce: u64, session: u32, path_id: u16) -> HandshakeConfig {
-    HandshakeConfig::new(site, [node; 16], nonce, session, path_id, "v0.6.0-dev")
+    HandshakeConfig::new(site, [node; 16], nonce, session, path_id, "v0.7.0-dev")
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
@@ -49,8 +56,10 @@ fn open_mem(registry: &Registry, clock: FakeClock, impair: Option<ImpairmentConf
         ..MemPathConfig::default()
     };
     let (a_end, b_end) = MemPathPair::open_with(cfg, clock).expect("mem path");
-    let a_hs = Handshake::with_embedded_table(config(1, 1, 10, 0x1111_1111, 1)).expect("hs a");
-    let b_hs = Handshake::with_embedded_table(config(2, 2, 20, 0x2222_2222, 2)).expect("hs b");
+    let local = local_site_id();
+    let a_hs = Handshake::with_embedded_table(config(local, 1, 10, 0x1111_1111, 1)).expect("hs a");
+    let b_hs =
+        Handshake::with_embedded_table(config(local + 1, 2, 20, 0x2222_2222, 2)).expect("hs b");
     let a = HandshakePath::new(
         registry,
         path(registry, "a", 0x1111_1111, Family::Ipv4),
@@ -129,7 +138,7 @@ fn handshake_accepts_on_memory_path() {
     metrics.assert_eq("hello_received_total", &[("path", "a")], 1.0);
     metrics.assert_eq(
         "path_peer_info",
-        &[("path", "a"), ("version", "v0.6.0-dev"), ("wire", "1")],
+        &[("path", "a"), ("version", "v0.7.0-dev"), ("wire", "1")],
         1.0,
     );
 }
@@ -254,8 +263,8 @@ fn handshake_later_helloack_replaces_held() {
     let clock = FakeClock::new();
     let mut hs = Handshake::with_embedded_table(config(1, 1, 10, 1, 1)).expect("hs");
     let _ = hs.step(HandshakeEvent::Start, clock.now_us());
-    let first = early_ack(10, 2);
-    let second = early_ack(10, 3);
+    let first = early_ack(10, 2, 0x04);
+    let second = early_ack(10, 3, 0x04);
     let held = hs.step(HandshakeEvent::Frame(Box::new(first)), clock.now_us());
     assert!(
         held.iter()
@@ -271,28 +280,107 @@ fn handshake_later_helloack_replaces_held() {
 }
 
 #[test]
-fn handshake_held_helloack_dropped_after_timeout() {
+fn handshake_held_helloack_survives_retry_and_applies() {
     let clock = FakeClock::new();
-    let mut hs = Handshake::with_embedded_table(config(1, 1, 10, 1, 1)).expect("hs");
+    let local = local_site_id();
+    let mut hs = Handshake::with_embedded_table(config(local, 1, 20, 1, 1)).expect("hs");
     let _ = hs.step(HandshakeEvent::Start, clock.now_us());
     let _ = hs.step(
-        HandshakeEvent::Frame(Box::new(early_ack(10, 2))),
+        HandshakeEvent::Frame(Box::new(early_ack(20, local + 1, 0x02))),
         clock.now_us(),
     );
+    assert!(hs.has_held_helloack());
     clock.advance(HELLO_TIMEOUT);
     let timeout = hs.step(HandshakeEvent::Timeout, clock.now_us());
     assert!(
         timeout
             .iter()
-            .any(|action| matches!(action, HandshakeAction::DropHeldHelloAck))
+            .any(|action| matches!(action, HandshakeAction::Send(_)))
     );
-    let hello = peer_hello(2, 2, 20);
-    let after = hs.step(HandshakeEvent::Frame(Box::new(hello)), clock.now_us());
+    assert!(hs.has_held_helloack());
+    let after = hs.step(
+        HandshakeEvent::Frame(Box::new(peer_hello(local + 1, 2, 10))),
+        clock.now_us(),
+    );
+    let send_at = after
+        .iter()
+        .position(|action| matches!(action, HandshakeAction::Send(_)))
+        .expect("HelloAck sent");
+    let accept_at = after
+        .iter()
+        .position(|action| matches!(action, HandshakeAction::Accepted { .. }))
+        .expect("held ack applied");
+    assert!(send_at < accept_at, "HelloAck must be sent before replay");
+    assert_eq!(hs.state(), HandshakeState::Accepted);
+}
+
+#[test]
+fn handshake_held_helloack_cleared_on_retry_exhaustion() {
+    let clock = FakeClock::new();
+    let local = local_site_id();
+    let mut hs = Handshake::with_embedded_table(config(local, 1, 20, 1, 1)).expect("hs");
+    let _ = hs.step(HandshakeEvent::Start, clock.now_us());
+    let _ = hs.step(
+        HandshakeEvent::Frame(Box::new(early_ack(20, local + 1, 0x02))),
+        clock.now_us(),
+    );
+    for _ in 0..=HELLO_RETRIES {
+        clock.advance(HELLO_TIMEOUT);
+        let _ = hs.step(HandshakeEvent::Timeout, clock.now_us());
+    }
+    assert_eq!(hs.state(), HandshakeState::TimedOut);
+    assert!(!hs.has_held_helloack());
+}
+
+#[test]
+fn handshake_held_helloack_cleared_on_reconnect() {
+    let clock = FakeClock::new();
+    let local = local_site_id();
+    let mut hs = Handshake::with_embedded_table(config(local, 1, 20, 1, 1)).expect("hs");
+    let _ = hs.step(HandshakeEvent::Start, clock.now_us());
+    let _ = hs.step(
+        HandshakeEvent::Frame(Box::new(early_ack(20, local + 1, 0x02))),
+        clock.now_us(),
+    );
+    let cleared = hs.step(HandshakeEvent::Reconnect, clock.now_us());
     assert!(
-        !after
+        cleared
             .iter()
-            .any(|action| matches!(action, HandshakeAction::Accepted { .. }))
+            .any(|action| matches!(action, HandshakeAction::ClearHeldHelloAck))
     );
+    assert!(!hs.has_held_helloack());
+    assert_eq!(hs.state(), HandshakeState::Idle);
+}
+
+#[test]
+fn handshake_helloack_sent_before_held_replay() {
+    let clock = FakeClock::new();
+    let local = local_site_id();
+    let mut hs = Handshake::with_embedded_table(config(local, 1, 20, 1, 1)).expect("hs");
+    let _ = hs.step(HandshakeEvent::Start, clock.now_us());
+    let _ = hs.step(
+        HandshakeEvent::Frame(Box::new(early_ack(20, local + 1, 0x02))),
+        clock.now_us(),
+    );
+    let after = hs.step(
+        HandshakeEvent::Frame(Box::new(peer_hello(local + 1, 2, 10))),
+        clock.now_us(),
+    );
+    let send_at = after
+        .iter()
+        .position(|action| matches!(action, HandshakeAction::Send(_)))
+        .expect("HelloAck sent");
+    let accept_at = after
+        .iter()
+        .position(|action| matches!(action, HandshakeAction::Accepted { .. }))
+        .expect("held ack applied");
+    assert!(send_at < accept_at);
+    match &after[send_at] {
+        HandshakeAction::Send(frame) => {
+            assert_eq!(frame.header.frame_type, FrameType::HelloAck.code());
+        }
+        other => panic!("unexpected {other:?}"),
+    }
 }
 
 #[test]
@@ -672,7 +760,7 @@ fn udp_send(path: &HandshakePath, udp: &UdpUnderlay, actions: &[HandshakeAction]
     }
 }
 
-fn early_ack(nonce: u64, site: u32) -> Frame {
+fn early_ack(nonce: u64, site: u32, flags: u8) -> Frame {
     Frame {
         header: Header {
             version: WIRE_VERSION,
@@ -691,12 +779,16 @@ fn early_ack(nonce: u64, site: u32) -> Frame {
         payload: Payload::HelloAck(HelloAck {
             wire_version: WIRE_VERSION,
             min_wire_version: WIRE_VERSION,
-            flags: 0x04,
+            flags,
             protocol: LOCAL_RELEASE,
-            agreed: ProtocolRelease {
-                major: 0,
-                minor: 0,
-                patch: 0,
+            agreed: if flags & 0x02 != 0 && flags & 0x01 == 0 {
+                LOCAL_RELEASE
+            } else {
+                ProtocolRelease {
+                    major: 0,
+                    minor: 0,
+                    patch: 0,
+                }
             },
             reject_code: 0,
             site_id: site,
@@ -705,7 +797,7 @@ fn early_ack(nonce: u64, site: u32) -> Frame {
             node_id: [2; 16],
             nonce,
             implementation_id: "octorsvpn".to_string(),
-            software_version: "v0.6.0-dev".to_string(),
+            software_version: "v0.7.0-dev".to_string(),
             reason: String::new(),
         }),
         reserved_payload_nonzero: false,
@@ -740,7 +832,7 @@ fn peer_hello(site: u32, node: u8, nonce: u64) -> Frame {
             node_id: [node; 16],
             nonce,
             implementation_id: "octorsvpn".to_string(),
-            software_version: "v0.6.0-dev".to_string(),
+            software_version: "v0.7.0-dev".to_string(),
         }),
         reserved_payload_nonzero: false,
         reserved_fields: Vec::new(),

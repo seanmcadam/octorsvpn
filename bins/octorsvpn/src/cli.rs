@@ -5,7 +5,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use octorsvpn_config::{Config, load_path, load_str};
+use octorsvpn_config::{Config, init_document, load_path, load_str};
 use octorsvpn_metrics::{Registry, record_load, record_validation_error};
 use octorsvpn_priv::{
     CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, current_exe_fix, run_preflight,
@@ -131,7 +131,10 @@ fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
 fn load_optional_config(path: Option<&str>) -> Result<Config, String> {
     match path {
         Some(path) => load_and_record(path),
-        None => load_str("{}").map_err(|err| err.to_string()),
+        None => {
+            let text = init_document().map_err(|err| err.to_string())?;
+            load_str(&text).map_err(|err| err.to_string())
+        }
     }
 }
 

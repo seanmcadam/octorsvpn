@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use octorsvpn_config::{Config, ConfigError, HangupReload, load_path, load_str};
+use octorsvpn_config::{Config, ConfigError, HangupReload, init_document, load_path, load_str};
 use octorsvpn_core::SystemClock;
 use octorsvpn_endpoint::{OpenedEndpoint, open_config_endpoints};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
@@ -42,7 +42,10 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     };
     let preflight_config = match &config {
         Some(config) => config.clone(),
-        None => load_str("{}").map_err(|err| err.to_string())?,
+        None => {
+            let text = init_document().map_err(|err| err.to_string())?;
+            load_str(&text).map_err(|err| err.to_string())?
+        }
     };
 
     let mut builder = LoggerBuilder::new(catalog, VERSION).metrics(Arc::clone(&registry));
