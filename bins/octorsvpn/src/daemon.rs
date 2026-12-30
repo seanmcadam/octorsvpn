@@ -6,9 +6,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use octorsvpn_config::{Config, ConfigError, HangupReload, init_document, load_path, load_str};
+use octorsvpn_config::{
+    Config, ConfigError, HangupReload, init_document, load_path, load_str, resolve_state_dir,
+};
 use octorsvpn_core::SystemClock;
-use octorsvpn_endpoint::{OpenedEndpoint, open_config_endpoints};
 use octorsvpn_log::{Catalog, Fields, Format, Level, Logger, LoggerBuilder};
 use octorsvpn_metrics::{
     Registry, record_load, record_reload, record_reload_restart_required, record_reload_success,
@@ -20,6 +21,7 @@ use octorsvpn_priv::{
 };
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::runtime::Runtime;
 use crate::version::{COMMIT, VERSION};
 
 pub fn run(config_path: Option<String>) -> Result<(), String> {
@@ -88,24 +90,48 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
         ));
     }
 
-    // M6: start loop, sink, and generator. UDP underlay and Path exist
-    // as libraries in M7. The daemon opens paths at M10. TUN waits for
-    // M21. Generator emit is driven when a site reads the endpoint.
+    // M10: open every configured path and endpoint. `run` with no config
+    // starts with no paths. TUN waits for M21.
     let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
-    let opened = match &config {
-        Some(config) => open_config_endpoints(config, clock, &registry)?,
-        None => Vec::new(),
+    let mut runtime = match &config {
+        Some(config) => {
+            let needs_paths = config.sites.iter().any(|site| !site.paths.is_empty());
+            let state_dir = if needs_paths || config.state_dir.is_some() {
+                Some(
+                    resolve_state_dir(config.state_dir.as_deref())
+                        .map_err(|err| err.to_string())?,
+                )
+            } else {
+                None
+            };
+            let mut runtime = Runtime::open(
+                config,
+                Arc::clone(&registry),
+                Arc::clone(&clock),
+                VERSION,
+                state_dir,
+            )?;
+            for endpoint in config_endpoints(config) {
+                if matches!(
+                    endpoint.kind,
+                    octorsvpn_config::EndpointKind::Loop
+                        | octorsvpn_config::EndpointKind::Sink
+                        | octorsvpn_config::EndpointKind::Generator
+                ) {
+                    logger.emit_catalog(
+                        Level::Notice,
+                        "OVPN-N9001",
+                        Fields::new()
+                            .endpoint(endpoint.name.clone())
+                            .extra("type", endpoint.kind.as_str()),
+                    )?;
+                }
+            }
+            runtime.start_clients()?;
+            runtime
+        }
+        None => Runtime::empty(Arc::clone(&registry), clock, VERSION),
     };
-    for item in &opened {
-        logger.emit_catalog(
-            Level::Notice,
-            "OVPN-N9001",
-            Fields::new()
-                .endpoint(item.name.clone())
-                .extra("type", item.kind.as_str()),
-        )?;
-    }
-    let _endpoints: Vec<OpenedEndpoint> = opened;
 
     // API listener, TLS serving, and allowlist enforcement land in O2.
     // Keep the hangup-reloadable subset so SIGHUP can refresh it now.
@@ -117,11 +143,21 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
     let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
+    let mut usr1 = signal(SignalKind::user_defined1()).map_err(|err| format!("SIGUSR1: {err}"))?;
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     logger.emit_catalog(Level::Notice, "OVPN-N1001", Fields::new())?;
+    runtime.write_metrics()?;
 
     loop {
         tokio::select! {
+            _ = usr1.recv() => {
+                runtime.write_metrics()?;
+            }
+            _ = tick.tick() => {
+                runtime.tick()?;
+            }
             _ = hangup.recv() => {
                 // docs/CONFIG.md Reload: SIGHUP reloads log settings, API TLS
                 // cert/key, and API allowlist. Paths, sites, and endpoints
@@ -146,8 +182,18 @@ async fn run_async(config_path: Option<String>) -> Result<(), String> {
             _ = terminate.recv() => break,
         }
     }
+    runtime.shutdown()?;
+    runtime.write_metrics()?;
     drop(hangup_state);
     Ok(())
+}
+
+fn config_endpoints(config: &Config) -> Vec<&octorsvpn_config::Endpoint> {
+    let mut endpoints: Vec<&octorsvpn_config::Endpoint> = config.endpoints.iter().collect();
+    for site in &config.sites {
+        endpoints.extend(site.endpoints.iter());
+    }
+    endpoints
 }
 
 fn apply_log_builder(builder: LoggerBuilder, config: &Config) -> Result<LoggerBuilder, String> {

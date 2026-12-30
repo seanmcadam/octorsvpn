@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use crate::error::UnderlayError;
 use crate::family::{Family, max_udp_payload};
-use crate::linux::{bind_udp, client_bind_addr, dont_fragment, dont_fragment_do, link_mtu};
+use crate::linux::{
+    bind_udp, client_bind_addr, dont_fragment, dont_fragment_do, link_mtu, set_buffer_bytes,
+};
 
 /// Path role from `docs/CONFIG.md`. Server binds `listen`. Client dials `remote`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,6 +146,32 @@ impl UdpUnderlay {
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<(), UnderlayError> {
         self.socket.set_read_timeout(timeout)?;
         Ok(())
+    }
+
+    /// Non-blocking receive for the daemon poll loop.
+    pub fn set_nonblocking(&self, nonblocking: bool) -> Result<(), UnderlayError> {
+        self.socket.set_nonblocking(nonblocking)?;
+        Ok(())
+    }
+
+    /// Raise socket buffers so a 2000 pps loopback burst is not dropped.
+    pub fn set_buffer_bytes(&self, bytes: usize) -> Result<(), UnderlayError> {
+        set_buffer_bytes(self.socket.as_raw_fd(), bytes)?;
+        Ok(())
+    }
+
+    /// Receive one datagram, or `None` when a non-blocking socket has none.
+    pub fn try_recv(&self) -> Result<Option<Vec<u8>>, UnderlayError> {
+        match self.recv() {
+            Ok(datagram) => Ok(Some(datagram)),
+            Err(UnderlayError::Io(err))
+                if err.kind() == io::ErrorKind::WouldBlock
+                    || err.kind() == io::ErrorKind::TimedOut =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Send one datagram. Oversize payloads fail locally with [`UnderlayError::TooBig`].

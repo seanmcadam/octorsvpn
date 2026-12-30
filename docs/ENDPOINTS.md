@@ -23,10 +23,9 @@ typed config endpoint keys `packet_size`, `rate_pps`, `family`, and
 `count`. Defaults are 128, 100, `both`, and 0.
 
 These endpoints exchange inner packets. They do not assign Data Packet
-IDs. Draft.10 requires a per-Session Data Packet ID counter starting at
-1 for every endpoint type when Data frames are sent, and treats Packet
-ID 0 on Data or Fragment as malformed (`OVPN-W3001`). That framing is a
-later milestone.
+IDs. The site loop assigns the per-Session Data Packet ID starting at 1
+when it sends a Data frame (M10). Packet ID 0 on Data or Fragment is
+malformed (`OVPN-W3001`).
 
 LoopProbe and LoopReply stay unsent on protocol `1.0.0` (OQ-20).
 
@@ -34,10 +33,12 @@ LoopProbe and LoopReply stay unsent on protocol `1.0.0` (OQ-20).
 
 `octorsvpn run [PATH]` opens every loop, sink, and generator in the
 loaded config and logs `OVPN-N9001`. TUN, TAP, and proxy stay closed
-until their milestones. Paths are M7 and later.
+until their milestones. M10 also opens every configured UDP path and
+joins endpoints to the site loop (`docs/SITE.md`).
 
 `octorsvpn-peer --mode loop|sink|generator [--config PATH]` starts the
-same endpoint types.
+same endpoint types. Path flags `--listen`, `--remote`, `--site-id`,
+`--peer-site-id`, and `--path` join a UDP path for loopback tests.
 
 ## Metrics
 

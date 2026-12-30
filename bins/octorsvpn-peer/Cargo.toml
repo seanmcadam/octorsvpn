@@ -13,12 +13,13 @@ name = "octorsvpn-peer"
 path = "src/main.rs"
 
 [dependencies]
+octorsvpn = { path = "../octorsvpn" }
 octorsvpn-config = { path = "../../crates/config" }
 octorsvpn-core = { path = "../../crates/core" }
 octorsvpn-endpoint = { path = "../../crates/endpoint" }
 octorsvpn-log = { path = "../../crates/log" }
 octorsvpn-metrics = { path = "../../crates/metrics" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 
 [dev-dependencies]
 serde_json = "1"

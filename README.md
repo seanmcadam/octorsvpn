@@ -23,7 +23,11 @@ path, the pin compatibility table, Node ID persistence, and the
 HelloAck-before-Hello hold. Implementation notes are in
 [`docs/HANDSHAKE.md`](docs/HANDSHAKE.md), and Ping/Pong, RFC 6298
 RTT, ping-loss EWMA, path events, and a shared in-flight limiter.
-Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md). The development plan is in
+Notes are in [`docs/LIVENESS.md`](docs/LIVENESS.md). Unreleased M10
+adds the site loop: `octorsvpn run` opens every configured path and
+endpoint, routes inner packets on the first Up path, and writes
+`{state_dir}/metrics.json` on `SIGUSR1` and at shutdown. Notes are in
+[`docs/SITE.md`](docs/SITE.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -92,6 +96,12 @@ fake clock and memory path, limiter min/default/full, three-loss Down,
 reconnect backoff, late and duplicate Pong drops, Data Packet ID, and
 UDP loopback on `127.0.0.1` and `::1`. Raw paths do not ping. Notes
 are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
+
+`cargo test -p octorsvpn-core --test site` runs the M10 site loop on
+FakeClock and the memory path. `cargo test -p octorsvpn --test loopback`
+runs the in-process harness and the two-process gate on `127.0.0.1`
+and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
+0 lost and RTT under 50 ms. Notes are in [`docs/SITE.md`](docs/SITE.md).
 
 ## Coverage
 
@@ -183,6 +193,7 @@ cargo run -p octorsvpncfg -- validate third_party/octovpn-protocol/schema/exampl
 cargo run -p octorsvpn -- check-config third_party/octovpn-protocol/schema/examples/valid-minimal.json
 cargo run -p octorsvpn -- check-privileges third_party/octovpn-protocol/schema/examples/valid-minimal.json
 cargo run -p octorsvpn-peer -- --mode loop
+cargo run -p octorsvpn-peer -- --mode loop --listen 127.0.0.1:4500 --site-id 200 --peer-site-id 100
 ```
 
 `octorsvpn version` prints `git describe --tags --dirty`, or `v0.9.0-dev`

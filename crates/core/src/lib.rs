@@ -6,8 +6,8 @@
 //! here. M5 adds the injected [`Clock`] trait and the test kit. M7 adds
 //! the single [`Path`] that encodes and decodes frames. M8 adds the
 //! version handshake and Node ID persistence. M9 adds Ping/Pong, RTT,
-//! loss, path events, and the in-flight limiter. The crate has no
-//! sockets and no async runtime.
+//! loss, path events, and the in-flight limiter. M10 adds the site loop
+//! and the scheduler stub. The crate has no sockets and no async runtime.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +17,7 @@ pub mod limiter;
 pub mod liveness;
 pub mod nodeid;
 pub mod path;
+pub mod site;
 pub mod testkit;
 
 pub use clock::{Clock, SystemClock};
@@ -34,6 +35,10 @@ pub use liveness::{
 };
 pub use nodeid::{DEFAULT_STATE_DIR, NODE_ID_FILE, load_or_create, random_session, random_u64};
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
+pub use site::{
+    DropReason, METRICS_FILE, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub,
+    SiteEndpoint, SiteLoop, SiteMetrics, metrics_snapshot_path,
+};
 pub use testkit::{
     FakeClock, Family, FamilyCoverage, ImpairmentConfig, ImpairmentShim, MemEnd, MemPathConfig,
     MemPathPair, MemSendError, MetricsAsserter,

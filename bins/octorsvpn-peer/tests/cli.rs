@@ -23,6 +23,9 @@ fn help_lists_mode() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).expect("utf-8");
     assert!(stdout.contains("--mode"), "{stdout}");
+    assert!(stdout.contains("--listen"), "{stdout}");
+    assert!(stdout.contains("--site-id"), "{stdout}");
+    assert!(stdout.contains("--path"), "{stdout}");
 }
 
 #[test]
@@ -205,6 +208,119 @@ fn config_without_matching_endpoint_falls_back_to_defaults() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(lines.contains("loop0"), "{lines}");
+}
+
+#[test]
+fn path_flags_require_values_and_site_ids() {
+    for args in [
+        vec!["--mode", "loop", "--listen"],
+        vec!["--mode", "loop", "--remote"],
+        vec!["--mode", "loop", "--site-id"],
+        vec!["--mode", "loop", "--peer-site-id"],
+        vec!["--mode", "loop", "--path"],
+        vec!["--mode", "loop", "--path-role"],
+        vec!["--mode", "loop", "--listen", "127.0.0.1:9"],
+        vec![
+            "--mode",
+            "loop",
+            "--listen",
+            "127.0.0.1:9",
+            "--site-id",
+            "0",
+            "--peer-site-id",
+            "2",
+        ],
+        vec![
+            "--mode",
+            "loop",
+            "--listen",
+            "127.0.0.1:9",
+            "--site-id",
+            "1",
+            "--peer-site-id",
+            "1",
+        ],
+        vec![
+            "--mode",
+            "loop",
+            "--remote",
+            "127.0.0.1:9",
+            "--site-id",
+            "1",
+            "--peer-site-id",
+            "2",
+            "--path-role",
+            "nope",
+        ],
+    ] {
+        let output = bin().args(&args).output().expect("peer args");
+        assert!(!output.status.success(), "{args:?} {output:?}");
+    }
+}
+
+#[test]
+fn path_mode_server_starts_and_stops() {
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let listen = sock.local_addr().expect("addr").to_string();
+    drop(sock);
+    let mut child = bin()
+        .args([
+            "--mode",
+            "loop",
+            "--listen",
+            &listen,
+            "--site-id",
+            "200",
+            "--peer-site-id",
+            "100",
+            "--path",
+            "wan",
+            "--path-role",
+            "server",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn peer path");
+    let stderr = child.stderr.take().expect("stderr");
+    let reader_thread = thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut lines = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    lines.push_str(&line);
+                    if lines.contains("OVPN-N9001") {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    });
+    let lines = reader_thread.join().expect("stderr reader");
+    thread::sleep(Duration::from_millis(100));
+    let pid = child.id();
+    let _ = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("peer path mode did not exit after SIGTERM: {lines}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status} {lines}");
+    assert!(lines.contains("OVPN-N9001"), "{lines}");
 }
 
 #[test]

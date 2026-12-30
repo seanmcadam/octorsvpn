@@ -7,6 +7,22 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M10 loopback end to end: `SiteLoop` joins configured endpoints to
+  paths. The scheduler stub picks the first path that is Up. Real
+  ranking stays M12. Dedup stays M11. `octorsvpn run PATH` opens every
+  configured UDP path and every loop, sink, and generator. `run` with
+  no config starts with no paths. Top-level endpoints join the first
+  site that has paths and no site endpoints of its own. Data Packet ID
+  is the per-Session counter starting at 1. Drop reasons are `no_path`,
+  `send`, `endpoint`, and `not_data`. Metrics:
+  `site_packets_routed_total{site}`, `site_drops_total{site,reason}`.
+  SIGUSR1 and shutdown write `{state_dir}/metrics.json`. SIGTERM and
+  SIGINT send Close catalog 0 once per Up, Hello, or Connecting path.
+  `octorsvpn-peer` accepts `--listen`, `--remote`, `--site-id`,
+  `--peer-site-id`, `--path`, and `--path-role`. Accept tests send
+  10,000 packets at `rate_pps` 2000 on `127.0.0.1` and `::1` with IPv4
+  and IPv6 inner packets. Notes are in `docs/SITE.md`.
+
 ## v0.9.0 (M9) — 2026-12-29
 
 - Re-pin `third_party/octovpn-protocol` from annotated tag

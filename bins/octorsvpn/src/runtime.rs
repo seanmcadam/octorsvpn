@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+//! Open configured paths and endpoints and pump the M10 site loop.
+//!
+//! Tokio stays in the binary. This module is synchronous: the daemon
+//! calls [`Runtime::tick`] from its signal loop.
+
+use std::sync::Arc;
+
+use octorsvpn_compat::DenyRow;
+use octorsvpn_config::{Config, Endpoint as ConfigEndpoint, PathRole, UnderlayKind, load_str};
+use octorsvpn_core::{
+    Clock, Family, Handshake, HandshakeConfig, HandshakePath, LivePath, LivenessConfig, Path,
+    PathError, PathIds, SiteEndpoint, SiteLoop, load_or_create, metrics_snapshot_path,
+    random_session, random_u64,
+};
+use octorsvpn_endpoint::{Endpoint, OpenedEndpoint, open_config_endpoints};
+use octorsvpn_metrics::Registry;
+use octorsvpn_underlay::{PathRole as UnderlayRole, PlainProtector, UdpUnderlay};
+
+/// Adapter from the M6 endpoint trait to the site loop.
+struct LiveEndpoint {
+    inner: Box<dyn Endpoint>,
+}
+
+impl SiteEndpoint for LiveEndpoint {
+    fn read_packet(&mut self) -> Option<Vec<u8>> {
+        self.inner.read_packet()
+    }
+
+    fn write_packet(&mut self, packet: &[u8]) -> bool {
+        self.inner.write_packet(packet).is_ok()
+    }
+}
+
+struct BoundPath {
+    underlay: UdpUnderlay,
+    site: usize,
+    index: usize,
+}
+
+/// Opened sites, loose endpoints, and UDP sockets.
+pub struct Runtime {
+    sites: Vec<SiteLoop>,
+    paths: Vec<BoundPath>,
+    loose: Vec<OpenedEndpoint>,
+    clock: Arc<dyn Clock>,
+    registry: Arc<Registry>,
+    state_dir: Option<String>,
+    version: String,
+}
+
+impl Runtime {
+    /// Empty runtime. `run` with no config uses this: no paths.
+    pub fn empty(
+        registry: Arc<Registry>,
+        clock: Arc<dyn Clock>,
+        version: impl Into<String>,
+    ) -> Self {
+        Self {
+            sites: Vec::new(),
+            paths: Vec::new(),
+            loose: Vec::new(),
+            clock,
+            registry,
+            state_dir: None,
+            version: version.into(),
+        }
+    }
+
+    /// Open every configured path and endpoint.
+    ///
+    /// Top-level endpoints join the first site that has paths and no
+    /// site endpoints of its own. Otherwise they stay loose, matching M6.
+    pub fn open(
+        config: &Config,
+        registry: Arc<Registry>,
+        clock: Arc<dyn Clock>,
+        version: impl Into<String>,
+        state_dir: Option<String>,
+    ) -> Result<Self, String> {
+        let version = version.into();
+        let mut runtime = Self::empty(Arc::clone(&registry), Arc::clone(&clock), version.clone());
+        runtime.state_dir = state_dir.clone();
+
+        let needs_paths = config.sites.iter().any(|site| !site.paths.is_empty());
+        let node_id = if needs_paths {
+            let dir = state_dir
+                .as_deref()
+                .ok_or_else(|| "runtime: state_dir is required to open paths".to_string())?;
+            load_or_create(dir)?
+        } else {
+            [1u8; 16]
+        };
+
+        let deny: Vec<DenyRow> = config
+            .compat
+            .deny
+            .iter()
+            .map(|row| DenyRow {
+                implementation: row.implementation.clone(),
+                software_version: row.software_version.clone(),
+            })
+            .collect();
+
+        let mut ids = PathIds::new();
+        let mut claimed_top = false;
+        for site_cfg in &config.sites {
+            let mut live_paths = Vec::new();
+            let site_index = runtime.sites.len();
+            for path_cfg in &site_cfg.paths {
+                if path_cfg.underlay != UnderlayKind::Udp {
+                    return Err(format!(
+                        "path {}: TCP underlay waits for M17",
+                        path_cfg.name
+                    ));
+                }
+                let listen = path_cfg.listen.as_ref().map(|addr| addr.socket);
+                let remote = path_cfg.remote.as_ref().map(|addr| addr.socket);
+                let role = match path_cfg.role {
+                    PathRole::Server => UnderlayRole::Server,
+                    PathRole::Client => UnderlayRole::Client,
+                };
+                let underlay = UdpUnderlay::open(role, listen, remote)
+                    .map_err(|err| format!("path {}: {err}", path_cfg.name))?;
+                underlay
+                    .set_nonblocking(true)
+                    .map_err(|err| format!("path {}: {err}", path_cfg.name))?;
+                underlay
+                    .set_buffer_bytes(1 << 20)
+                    .map_err(|err| format!("path {}: {err}", path_cfg.name))?;
+                let family = match underlay.family() {
+                    octorsvpn_underlay::Family::Ipv4 => Family::Ipv4,
+                    octorsvpn_underlay::Family::Ipv6 => Family::Ipv6,
+                };
+                let session = random_session()?;
+                let path_id = ids.assign();
+                let path = Path::new(
+                    &registry,
+                    path_id,
+                    path_cfg.name.clone(),
+                    session,
+                    family,
+                    underlay.link_mtu(),
+                )?;
+                let mut hs_cfg = HandshakeConfig::new(
+                    config.site_id,
+                    node_id,
+                    random_u64()?,
+                    session,
+                    path_id,
+                    version.clone(),
+                )?;
+                hs_cfg.deny = deny.clone();
+                let handshake = Handshake::with_embedded_table(hs_cfg)?;
+                let hp = HandshakePath::new(&registry, path, handshake)?;
+                let live = LivePath::new(&registry, hp, LivenessConfig::default())?;
+                let index = live_paths.len();
+                live_paths.push(live);
+                runtime.paths.push(BoundPath {
+                    underlay,
+                    site: site_index,
+                    index,
+                });
+            }
+
+            let mut endpoint_cfgs = site_cfg.endpoints.clone();
+            if endpoint_cfgs.is_empty()
+                && !claimed_top
+                && !config.endpoints.is_empty()
+                && !live_paths.is_empty()
+            {
+                endpoint_cfgs = config.endpoints.clone();
+                claimed_top = true;
+            }
+            let endpoints = open_site_endpoints(&endpoint_cfgs, Arc::clone(&clock), &registry)?;
+            let site = SiteLoop::new(&registry, site_cfg.name.clone(), live_paths, endpoints)?;
+            runtime.sites.push(site);
+        }
+
+        if !claimed_top {
+            let mut loose_cfg = config.clone();
+            loose_cfg.sites.clear();
+            runtime.loose = open_config_endpoints(&loose_cfg, clock, &registry)?;
+        }
+
+        Ok(runtime)
+    }
+
+    /// Start client paths. Server paths start on the first datagram.
+    pub fn start_clients(&mut self) -> Result<(), String> {
+        for i in 0..self.paths.len() {
+            if self.paths[i].underlay.role() != UnderlayRole::Client {
+                continue;
+            }
+            let site = self.paths[i].site;
+            let index = self.paths[i].index;
+            if let Some(io) = self.sites[site]
+                .start_path(index, self.clock.as_ref())
+                .map_err(|err| format!("start path: {err:?}"))?
+            {
+                send_all(&self.paths[i].underlay, &io.datagrams)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One poll: receive, timers, endpoint packets, sends.
+    pub fn tick(&mut self) -> Result<(), String> {
+        for i in 0..self.paths.len() {
+            let site = self.paths[i].site;
+            let index = self.paths[i].index;
+            loop {
+                let datagram = match self.paths[i].underlay.try_recv() {
+                    Ok(item) => item,
+                    Err(octorsvpn_underlay::UnderlayError::Io(err))
+                        if err.kind() == std::io::ErrorKind::ConnectionRefused
+                            || err.kind() == std::io::ErrorKind::ConnectionReset =>
+                    {
+                        None
+                    }
+                    Err(err) => return Err(format!("recv: {err}")),
+                };
+                let Some(raw) = datagram else {
+                    break;
+                };
+                let opened = match PlainProtector.open(&raw) {
+                    Ok(bytes) => bytes,
+                    Err(_) => continue,
+                };
+                if self.paths[i].underlay.role() == UnderlayRole::Server
+                    && !self.sites[site].started(index)
+                    && let Some(io) = self.sites[site]
+                        .start_path(index, self.clock.as_ref())
+                        .map_err(|err| format!("start server: {err:?}"))?
+                {
+                    send_all(&self.paths[i].underlay, &io.datagrams)?;
+                }
+                match self.sites[site].on_datagram(
+                    &self.registry,
+                    self.clock.as_ref(),
+                    index,
+                    &opened,
+                ) {
+                    Ok(io) => send_all(&self.paths[i].underlay, &io.datagrams)?,
+                    Err(PathError::Decode(_)) => {}
+                    Err(err) => return Err(format!("path datagram: {err:?}")),
+                }
+            }
+        }
+        for site_index in 0..self.sites.len() {
+            let ios = self.sites[site_index]
+                .poll(&self.registry, self.clock.as_ref())
+                .map_err(|err| format!("site poll: {err:?}"))?;
+            for io in ios {
+                if let Some(bound) = self
+                    .paths
+                    .iter()
+                    .find(|item| item.site == site_index && item.index == io.path)
+                {
+                    send_underlay_best_effort(&bound.underlay, &io.datagrams);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Close catalog 0 once per Up, Hello, or Connecting path.
+    pub fn shutdown(&mut self) -> Result<(), String> {
+        for site_index in 0..self.sites.len() {
+            let ios = self.sites[site_index]
+                .close(&self.registry, self.clock.as_ref())
+                .map_err(|err| format!("site close: {err:?}"))?;
+            for io in ios {
+                if let Some(bound) = self
+                    .paths
+                    .iter()
+                    .find(|item| item.site == site_index && item.index == io.path)
+                {
+                    send_underlay_best_effort(&bound.underlay, &io.datagrams);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the metrics snapshot to `{state_dir}/metrics.json`.
+    pub fn write_metrics(&self) -> Result<(), String> {
+        let Some(dir) = &self.state_dir else {
+            return Ok(());
+        };
+        write_metrics_file(&self.registry, &self.version, dir)
+    }
+
+    /// Directory used for `node.id` and `metrics.json`.
+    pub fn state_dir(&self) -> Option<&str> {
+        self.state_dir.as_deref()
+    }
+
+    /// Opened site loops.
+    pub fn sites(&self) -> &[SiteLoop] {
+        &self.sites
+    }
+
+    /// Loose endpoints opened when no site claimed them.
+    pub fn loose(&self) -> &[OpenedEndpoint] {
+        &self.loose
+    }
+}
+
+fn open_site_endpoints(
+    list: &[ConfigEndpoint],
+    clock: Arc<dyn Clock>,
+    registry: &Registry,
+) -> Result<Vec<Box<dyn SiteEndpoint>>, String> {
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut config = load_str(r#"{"site_id":1}"#).map_err(|err| err.to_string())?;
+    config.endpoints = list.to_vec();
+    let opened = open_config_endpoints(&config, clock, registry)?;
+    Ok(opened
+        .into_iter()
+        .map(|item| {
+            Box::new(LiveEndpoint {
+                inner: item.endpoint,
+            }) as Box<dyn SiteEndpoint>
+        })
+        .collect())
+}
+
+fn send_all(underlay: &UdpUnderlay, datagrams: &[Vec<u8>]) -> Result<(), String> {
+    for datagram in datagrams {
+        let sealed = PlainProtector
+            .seal(datagram)
+            .map_err(|err| format!("seal: {err:?}"))?;
+        underlay
+            .send(&sealed)
+            .map_err(|err| format!("send: {err}"))?;
+    }
+    Ok(())
+}
+
+fn send_underlay_best_effort(underlay: &UdpUnderlay, datagrams: &[Vec<u8>]) {
+    for datagram in datagrams {
+        if let Ok(sealed) = PlainProtector.seal(datagram) {
+            let _ = underlay.send(&sealed);
+        }
+    }
+}
+
+/// Pretty JSON snapshot at `{state_dir}/metrics.json`, written atomically.
+pub fn write_metrics_file(
+    registry: &Registry,
+    version: &str,
+    state_dir: &str,
+) -> Result<(), String> {
+    let mut snap = registry.snapshot();
+    snap.version = version.to_string();
+    let json = snap.to_pretty_json()?;
+    let path = metrics_snapshot_path(state_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| format!("metrics dir: {err}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json.as_bytes()).map_err(|err| format!("metrics write: {err}"))?;
+    std::fs::rename(&tmp, &path).map_err(|err| format!("metrics rename: {err}"))?;
+    Ok(())
+}

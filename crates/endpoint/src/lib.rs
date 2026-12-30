@@ -57,7 +57,7 @@ pub enum EndpointError {
 }
 
 /// Local packet source or sink. Packets, not frames.
-pub trait Endpoint {
+pub trait Endpoint: Send {
     /// Configured endpoint name.
     fn name(&self) -> &str;
 

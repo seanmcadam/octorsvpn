@@ -2,10 +2,6 @@
 
 //! octorsvpn daemon and CLI.
 
-mod cli;
-mod daemon;
-mod version;
-
 fn main() -> std::process::ExitCode {
-    cli::main()
+    octorsvpn::cli::main()
 }

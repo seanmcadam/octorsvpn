@@ -626,12 +626,14 @@ dependencies = [
 name = "octorsvpn"
 version = "0.9.0"
 dependencies = [
+ "octorsvpn-compat",
  "octorsvpn-config",
  "octorsvpn-core",
  "octorsvpn-endpoint",
  "octorsvpn-log",
  "octorsvpn-metrics",
  "octorsvpn-priv",
+ "octorsvpn-underlay",
  "serde_json",
  "tokio",
 ]
@@ -700,6 +702,7 @@ dependencies = [
 name = "octorsvpn-peer"
 version = "0.9.0"
 dependencies = [
+ "octorsvpn",
  "octorsvpn-config",
  "octorsvpn-core",
  "octorsvpn-endpoint",

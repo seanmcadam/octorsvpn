@@ -310,6 +310,14 @@ fn close_fd(fd: RawFd) {
     }
 }
 
+/// Raise `SO_RCVBUF` and `SO_SNDBUF` on `fd`.
+pub fn set_buffer_bytes(fd: RawFd, bytes: usize) -> io::Result<()> {
+    let value = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    setsockopt_int(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, value)?;
+    setsockopt_int(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, value)?;
+    Ok(())
+}
+
 /// Unspecified bind address for a client of `family`.
 pub fn client_bind_addr(family: Family) -> SocketAddr {
     match family {
