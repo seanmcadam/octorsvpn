@@ -7,6 +7,11 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- CI job `coverage` reports workspace and per-crate source-based
+  coverage from `cargo-llvm-cov`. Pull requests get a sticky comment
+  with head, base, and delta. The check fails when workspace line
+  coverage falls versus the base. HTML is uploaded as a workflow
+  artifact. No outside coverage service.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.8` (tag object
   `801361f66f849c4744a5f037625a8dd6864187e8`, commit
