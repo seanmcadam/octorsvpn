@@ -238,7 +238,8 @@ mod tests {
         assert_eq!(cmp("v1.0.0-draft.10", "v1.0.0-draft.11"), Ordering::Less);
         assert_eq!(cmp("v1.0.0-draft.11", "v1.0.0-draft.12"), Ordering::Less);
         assert_eq!(cmp("v1.0.0-draft.12", "v1.0.0-draft.13"), Ordering::Less);
-        assert_eq!(cmp("v1.0.0-draft.13", "v1.0.0"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.13", "v1.0.0-draft.14"), Ordering::Less);
+        assert_eq!(cmp("v1.0.0-draft.14", "v1.0.0"), Ordering::Less);
         assert_eq!(cmp("v1.0.0", "v1.0.1"), Ordering::Less);
         assert_eq!(cmp("1.0.0-draft.6", "v1.0.0-draft.6"), Ordering::Equal);
         assert_eq!(cmp("v1.0.0-draft.6", "v1.0.0-draft.6"), Ordering::Equal);
@@ -256,13 +257,15 @@ mod tests {
         assert_eq!(cmp("v1.0.0-draft.12", "v1.0.0-draft.12"), Ordering::Equal);
         assert_eq!(cmp("1.0.0-draft.13", "v1.0.0-draft.13"), Ordering::Equal);
         assert_eq!(cmp("v1.0.0-draft.13", "v1.0.0-draft.13"), Ordering::Equal);
+        assert_eq!(cmp("1.0.0-draft.14", "v1.0.0-draft.14"), Ordering::Equal);
+        assert_eq!(cmp("v1.0.0-draft.14", "v1.0.0-draft.14"), Ordering::Equal);
     }
 
     #[test]
     fn leading_v_is_ignored() {
         assert_eq!(
-            parse("v1.0.0-draft.13").unwrap(),
-            parse("1.0.0-draft.13").unwrap()
+            parse("v1.0.0-draft.14").unwrap(),
+            parse("1.0.0-draft.14").unwrap()
         );
     }
 
@@ -285,10 +288,10 @@ mod tests {
 
     #[test]
     fn release_label_rejects_bare_prerelease() {
-        let err = check_release_label("entry", "v1.0.0-draft", Some("v1.0.0-draft.13"), None)
+        let err = check_release_label("entry", "v1.0.0-draft", Some("v1.0.0-draft.14"), None)
             .unwrap_err();
         assert!(err.contains("bare pre-release"), "{err}");
-        check_release_label("entry", "v1.0.0-draft.1", Some("v1.0.0-draft.13"), None).unwrap();
+        check_release_label("entry", "v1.0.0-draft.1", Some("v1.0.0-draft.14"), None).unwrap();
     }
 
     #[test]

@@ -156,18 +156,26 @@ async fn run_async(
 
     // octovpn writes the SIGUSR1 snapshot beside a site loop that keeps
     // running. Do the same so a snapshot write does not stall packet RTT.
+    // Never await an in-flight write on this task: it is the same task
+    // that calls runtime.tick(). The two-process loopback gate samples
+    // RTT by sending SIGUSR1 about every 80 ms; waiting for the previous
+    // pretty-JSON write stalls forwarding and pushes one latest-RTT
+    // sample over 50 ms. With about 50 samples, p99 is that maximum.
     let mut snapshot_task: Option<tokio::task::JoinHandle<Result<(), String>>> = None;
+    let mut snapshot_pending = false;
 
     loop {
         tokio::select! {
             _ = usr1.recv() => {
                 if metrics_path.is_some() {
-                    finish_snapshot(&mut snapshot_task).await?;
-                    let registry = Arc::clone(&registry);
-                    let path = metrics_path.clone().expect("metrics path");
-                    snapshot_task = Some(tokio::task::spawn_blocking(move || {
-                        crate::runtime::write_metrics_file(&registry, VERSION, &path)
-                    }));
+                    snapshot_pending = true;
+                    poll_snapshot(
+                        &mut snapshot_task,
+                        &mut snapshot_pending,
+                        &registry,
+                        &metrics_path,
+                    )
+                    .await?;
                 } else {
                     let _ = logger.emit(
                         Level::Debug,
@@ -180,6 +188,13 @@ async fn run_async(
             }
             _ = tick.tick() => {
                 runtime.tick()?;
+                poll_snapshot(
+                    &mut snapshot_task,
+                    &mut snapshot_pending,
+                    &registry,
+                    &metrics_path,
+                )
+                .await?;
             }
             _ = hangup.recv() => {
                 // docs/CONFIG.md Reload: SIGHUP reloads log settings, API TLS
@@ -230,6 +245,29 @@ async fn finish_snapshot(
     handle
         .await
         .map_err(|err| format!("metrics snapshot task: {err}"))?
+}
+
+/// Reap a finished snapshot and start a pending one. Do not wait for an
+/// unfinished write: packet ticks share this task.
+async fn poll_snapshot(
+    task: &mut Option<tokio::task::JoinHandle<Result<(), String>>>,
+    pending: &mut bool,
+    registry: &Arc<Registry>,
+    metrics_path: &Option<String>,
+) -> Result<(), String> {
+    if task.as_ref().is_some_and(|handle| handle.is_finished()) {
+        finish_snapshot(task).await?;
+    }
+    if *pending && task.is_none() {
+        *pending = false;
+        if let Some(path) = metrics_path.clone() {
+            let registry = Arc::clone(registry);
+            *task = Some(tokio::task::spawn_blocking(move || {
+                crate::runtime::write_metrics_file(&registry, VERSION, &path)
+            }));
+        }
+    }
+    Ok(())
 }
 
 fn write_snapshot(registry: &Registry, metrics_path: Option<&str>) -> Result<(), String> {
