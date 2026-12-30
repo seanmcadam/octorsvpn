@@ -40,6 +40,23 @@ fn format_parse_as_str_and_unknown() {
 }
 
 #[test]
+fn auto_resolves_from_injected_terminal_flag() {
+    assert_eq!(Format::Auto.resolve_for(true), Format::Text);
+    assert_eq!(Format::Auto.resolve_for(false), Format::Json);
+    assert_eq!(Format::Text.resolve_for(true), Format::Text);
+    assert_eq!(Format::Text.resolve_for(false), Format::Text);
+    assert_eq!(Format::Json.resolve_for(true), Format::Json);
+    assert_eq!(Format::Json.resolve_for(false), Format::Json);
+    assert_eq!(Format::Journal.resolve_for(true), Format::Journal);
+    assert_eq!(Format::Journal.resolve_for(false), Format::Journal);
+    use std::io::IsTerminal;
+    assert_eq!(
+        Format::Auto.resolve(),
+        Format::Auto.resolve_for(std::io::stderr().is_terminal())
+    );
+}
+
+#[test]
 fn text_format_writes_required_fields_and_quotes_spaces() {
     let logger = logger(Format::Text);
     logger

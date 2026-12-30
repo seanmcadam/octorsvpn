@@ -14,7 +14,7 @@ mod preflight;
 mod required;
 
 pub use cap::{CapSet, Capability, EffectiveCaps, StaticCaps};
-pub use linux::LinuxCaps;
+pub use linux::{CapReader, LinuxCaps, LiveCapReader, caps_from_reader};
 pub use preflight::{
     NAME_EFFECTIVE_CAPS, NAME_MISSING_CAPS, NAME_OK, NAME_REQUIRED_CAPS, PreflightReport,
     apply_metrics, current_exe_fix, run_preflight, setcap_fix,

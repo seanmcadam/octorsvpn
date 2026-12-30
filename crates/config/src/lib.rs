@@ -39,4 +39,7 @@ pub use pin::{
     config_examples_dir, config_schema_path, protocol_root, workspace_root,
 };
 pub use schema::{CONFIG_SCHEMA_JSON, validate_schema, validator};
-pub use statedir::{SYSTEM_STATE_DIR, resolve_state_dir, resolve_state_dir_for, system_level};
+pub use statedir::{
+    OsSystemLevel, SYSTEM_STATE_DIR, SystemLevel, resolve_state_dir, resolve_state_dir_for,
+    resolve_state_dir_with, system_level,
+};

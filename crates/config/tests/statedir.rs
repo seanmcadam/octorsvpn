@@ -3,9 +3,25 @@
 //! state_dir resolution, empty path, live system_level, and init helpers.
 
 use octorsvpn_config::{
-    SYSTEM_STATE_DIR, format_json, init_document, init_document_with_site_id, load_str,
-    resolve_state_dir, resolve_state_dir_for, system_level,
+    OsSystemLevel, SYSTEM_STATE_DIR, SystemLevel, format_json, init_document,
+    init_document_with_site_id, load_str, resolve_state_dir, resolve_state_dir_for,
+    resolve_state_dir_with, system_level,
 };
+
+struct Probe {
+    uid: u32,
+    systemd: bool,
+}
+
+impl SystemLevel for Probe {
+    fn effective_uid(&self) -> u32 {
+        self.uid
+    }
+
+    fn running_under_systemd(&self) -> bool {
+        self.systemd
+    }
+}
 
 #[test]
 fn empty_state_dir_is_invalid() {
@@ -41,6 +57,82 @@ fn resolve_state_dir_matches_injected_system_level() {
         resolve_state_dir(Some("/tmp/octorsvpn-state")).unwrap(),
         "/tmp/octorsvpn-state"
     );
+}
+
+#[test]
+fn probe_root_and_systemd_default_to_system_dir() {
+    let root = Probe {
+        uid: 0,
+        systemd: false,
+    };
+    assert_eq!(
+        resolve_state_dir_with(None, &root).expect("root default"),
+        SYSTEM_STATE_DIR
+    );
+
+    let systemd = Probe {
+        uid: 1000,
+        systemd: true,
+    };
+    assert_eq!(
+        resolve_state_dir_with(None, &systemd).expect("systemd default"),
+        SYSTEM_STATE_DIR
+    );
+
+    let both = Probe {
+        uid: 0,
+        systemd: true,
+    };
+    assert_eq!(
+        resolve_state_dir_with(None, &both).expect("root under systemd"),
+        SYSTEM_STATE_DIR
+    );
+}
+
+#[test]
+fn probe_non_root_missing_state_dir_is_e2012() {
+    let user = Probe {
+        uid: 1000,
+        systemd: false,
+    };
+    let err = resolve_state_dir_with(None, &user).unwrap_err();
+    assert_eq!(err.code, "OVPN-E2012");
+    assert!(err.reason.contains("state_dir MUST be set"), "{err}");
+}
+
+#[test]
+fn probe_honors_explicit_dir_for_root_and_non_root() {
+    let user = Probe {
+        uid: 1000,
+        systemd: false,
+    };
+    assert_eq!(
+        resolve_state_dir_with(Some("/tmp/octorsvpn-explicit"), &user).unwrap(),
+        "/tmp/octorsvpn-explicit"
+    );
+    let root = Probe {
+        uid: 0,
+        systemd: false,
+    };
+    assert_eq!(
+        resolve_state_dir_with(Some("/var/lib/custom"), &root).unwrap(),
+        "/var/lib/custom"
+    );
+    let err = resolve_state_dir_with(Some(""), &user).unwrap_err();
+    assert_eq!(err.code, "OVPN-E2001");
+}
+
+#[test]
+fn live_os_probe_matches_system_level() {
+    let live = OsSystemLevel;
+    let expected = live.effective_uid() == 0 || live.running_under_systemd();
+    assert_eq!(system_level(), expected);
+    let resolved = resolve_state_dir_with(None, &live);
+    if expected {
+        assert_eq!(resolved.expect("system default"), SYSTEM_STATE_DIR);
+    } else {
+        assert_eq!(resolved.unwrap_err().code, "OVPN-E2012");
+    }
 }
 
 #[test]
