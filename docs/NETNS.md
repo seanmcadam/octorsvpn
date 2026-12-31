@@ -1,0 +1,45 @@
+# Network namespace harness
+
+Normative rules are the pinned protocol
+[`docs/TESTING.md`](../third_party/octovpn-protocol/docs/TESTING.md).
+This file records how octorsvpn implements M15. It does not define a
+local wire layout.
+
+The harness in `bins/octorsvpn/tests/netns.rs` creates two namespaces
+joined by one veth. Variants are dual-stack, IPv4-only, and IPv6-only.
+The far side is a daemon or `octorsvpn-peer`. Assertions read the
+daemon `--metrics` snapshot after `SIGUSR1`.
+
+## Local run
+
+A local run skips the harness when root, `ip`, or `tc` is missing.
+
+```bash
+sudo cargo test -p octorsvpn --test netns -- --test-threads=1
+```
+
+Set `OCTO_NETNS_REQUIRED=1` to fail instead of skip when a prerequisite
+is missing.
+
+## CI
+
+Public CI runs the existing sudo `netns` job. That job installs
+`iproute2`, checks that netem works, and fails if the harness would
+skip.
+
+## Scenarios
+
+| Scenario | Check |
+| --- | --- |
+| Baseline | 10,000 generator packets, 0 lost, snapshot counters match |
+| Delay | `tc netem` 80 ms one way; `path_rtt_seconds` in `[0.060, 0.150]` |
+| Loss DOWN | 10% loss on client veth egress; `path_loss_ratio >= 0.050` and `path_quality` 4 |
+| Loss MAJOR | 3% loss on client veth egress; `path_loss_ratio` in `[0.020, 0.050)` and `path_quality` 3 |
+| Restore | 100% loss on client veth egress, then delete the qdisc; `path_state` Down then Up |
+
+Loss band checks require `path_state` to stay Up, wait at least 100 s,
+and then keep sampling until 180 s for the spec band and ratio.
+
+MTU mismatch, floor, mid-run MTU change, and fragmentation stay M16
+and later. The HTTP JSON API stays O2; process-level tests use the
+metrics snapshot until then.

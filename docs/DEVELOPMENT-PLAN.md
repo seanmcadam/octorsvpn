@@ -1070,10 +1070,11 @@ Metrics: `path_quality{path}`, `path_quality_changes_total{path,from,to}`,
 ### M15 Netns harness
 
 Scope: two namespaces, dual-stack veth, v4-only and v6-only variants,
-netem delay and loss. Skip when unprivileged.
+baseline delivery, netem delay and loss. Skip when unprivileged.
+Notes are in [`docs/NETNS.md`](NETNS.md).
 
 ```bash
-sudo cargo test -p octorsvpn --test netns -- --ignored
+sudo cargo test -p octorsvpn --test netns -- --test-threads=1
 ```
 
 ### M16 Per-path MTU discovery

@@ -174,7 +174,9 @@ jobs:
           sudo ip link del octo-neta
 
       - name: Build netns tests
-        run: cargo test -p octorsvpn --test netns --no-run
+        run: |
+          cargo test -p octorsvpn --test netns --no-run
+          cargo build -p octorsvpn-peer
 
       - name: Run netns tests
         run: |
