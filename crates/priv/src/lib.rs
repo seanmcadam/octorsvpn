@@ -4,7 +4,8 @@
 //!
 //! Required capabilities come from the loaded config. Loop, sink, and
 //! generator need none. TUN or TAP needs `CAP_NET_ADMIN` unless
-//! `precreated`. A listener below port 1024 needs `CAP_NET_BIND_SERVICE`.
+//! `precreated` or the endpoint uses a faux device. A listener below
+//! port 1024 needs `CAP_NET_BIND_SERVICE`.
 //! Path `listen` counts only for `role` `server`.
 //! Effective capabilities are read with `capget`, or injected in tests.
 

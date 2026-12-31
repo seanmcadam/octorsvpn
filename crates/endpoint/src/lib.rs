@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Loop, sink, and generator endpoints.
+//! Loop, sink, generator, and fauxtun endpoints.
 //!
 //! Inner packets are opaque IP packets (spec §5.1). These endpoints make
 //! the data path measurable before a TUN exists (`docs/CONFIG.md`). The
@@ -8,11 +8,13 @@
 //! unsent on this pin (OQ-20).
 //!
 //! Inner packet rules are the pinned protocol `docs/ENDPOINTS.md`.
-//! Generator settings are the typed config endpoint keys.
+//! Generator settings are the typed config endpoint keys. `fauxtun` is
+//! the unprivileged TUN stand-in from spec §14.
 
 #![forbid(unsafe_code)]
 
 mod defaults;
+mod fauxtun;
 mod generate;
 mod r#loop;
 mod metrics;
@@ -24,6 +26,10 @@ mod stats;
 pub use defaults::{
     DEFAULT_BANDWIDTH_WINDOW, DEFAULT_MTU, GEN_DST_IPV4, GEN_DST_IPV6, GEN_HEADER_LEN, GEN_MAGIC,
     GEN_SRC_IPV4, GEN_SRC_IPV6,
+};
+pub use fauxtun::{
+    CapturedFrame, FauxTun, InvalidReason, decode_hex, encode_hex, match_capture, read_script,
+    validate_fauxtun,
 };
 pub use generate::Generator;
 pub use r#loop::Loop;
@@ -54,6 +60,8 @@ pub enum EndpointError {
     NotReply,
     /// MTU is below the IPv4 floor of 576.
     MtuTooSmall { mtu: u16 },
+    /// Capture file write failed.
+    Capture,
 }
 
 /// Local packet source or sink. Packets, not frames.
@@ -75,4 +83,12 @@ pub trait Endpoint: Send {
 
     /// Packet arriving from the site.
     fn write_packet(&mut self, packet: &[u8]) -> Result<(), EndpointError>;
+
+    /// Attach a process logger. Loop, sink, and generator ignore this.
+    fn attach_logger(&mut self, _logger: octorsvpn_log::Logger) {}
+
+    /// Flush capture files and check an optional expect file.
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }

@@ -119,6 +119,11 @@ pub trait SiteEndpoint: Send {
 
     /// Packet arriving from the site. `false` is an endpoint drop.
     fn write_packet(&mut self, packet: &[u8]) -> bool;
+
+    /// Flush capture files and check an optional expect file.
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Datagrams one path wants written on its underlay.
@@ -179,6 +184,14 @@ impl SiteLoop {
     /// Live paths, mutably.
     pub fn paths_mut(&mut self) -> &mut [LivePath] {
         &mut self.paths
+    }
+
+    /// Finish every endpoint: flush capture and check expect.
+    pub fn finish_endpoints(&mut self) -> Result<(), String> {
+        for endpoint in &mut self.endpoints {
+            endpoint.finish()?;
+        }
+        Ok(())
     }
 
     /// True when path `index` has sent its first Hello.

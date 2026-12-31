@@ -51,8 +51,11 @@ fn load_value_with_base(value: &Value, base: Option<&Path>) -> Result<Config, Co
     validate_schema(value)?;
     let raw: RawConfig = serde_json::from_value(value.clone())
         .map_err(|err| ConfigError::invalid(format!("config decode failed: {err}")))?;
-    let config = apply_defaults(raw)?;
+    let mut config = apply_defaults(raw)?;
     semantic_checks(&config, base)?;
+    if let Some(base) = base {
+        resolve_faux_paths(&mut config, base);
+    }
     Ok(config)
 }
 
@@ -1006,6 +1009,35 @@ fn resolve_inject_path(inject: &str, base: Option<&Path>) -> Option<std::path::P
         base?.join(inject)
     };
     path.is_file().then_some(path)
+}
+
+/// Rewrite relative faux `inject`, `capture`, and `expect` paths.
+/// Absolute paths stay as written. The process working directory is not used.
+fn resolve_faux_paths(config: &mut Config, base: &Path) {
+    resolve_endpoint_faux_paths(&mut config.endpoints, base);
+    for site in &mut config.sites {
+        resolve_endpoint_faux_paths(&mut site.endpoints, base);
+    }
+}
+
+fn resolve_endpoint_faux_paths(endpoints: &mut [crate::model::Endpoint], base: &Path) {
+    for endpoint in endpoints {
+        let Some(faux) = endpoint.faux.as_mut() else {
+            continue;
+        };
+        faux.inject = resolve_faux_path(base, &faux.inject);
+        faux.capture = resolve_faux_path(base, &faux.capture);
+        if let Some(expect) = faux.expect.as_mut() {
+            *expect = resolve_faux_path(base, expect);
+        }
+    }
+}
+
+fn resolve_faux_path(base: &Path, path: &str) -> String {
+    if path.is_empty() || Path::new(path).is_absolute() {
+        return path.to_string();
+    }
+    base.join(path).to_string_lossy().into_owned()
 }
 
 fn check_history(history: &ApiHistory) -> Result<(), ConfigError> {

@@ -462,10 +462,18 @@ fn valid_fauxtun_and_fauxtap_load() {
     assert_eq!(faux.kind, FauxKind::Tun);
     assert_eq!(faux.mtu, 1500);
     assert_eq!(faux.match_mode, FauxMatch::Ordered);
-    assert_eq!(
-        faux.inject,
-        "../../vectors/faux/fauxtun-ipv4-roundtrip.jsonl"
+    assert!(
+        faux.inject
+            .ends_with("vectors/faux/fauxtun-ipv4-roundtrip.jsonl"),
+        "{}",
+        faux.inject
     );
+    assert!(
+        std::path::Path::new(&faux.inject).is_file(),
+        "{}",
+        faux.inject
+    );
+    assert!(faux.capture.ends_with("capture.jsonl"), "{}", faux.capture);
     assert!(tun.endpoints[0].device.is_empty());
 
     let tap = load_path(config_examples_dir().join("valid-fauxtap.json")).expect("fauxtap");
@@ -473,7 +481,17 @@ fn valid_fauxtun_and_fauxtap_load() {
     assert_eq!(faux.kind, FauxKind::Tap);
     assert_eq!(faux.match_mode, FauxMatch::Ordered);
     assert_eq!(faux.mac.as_deref(), Some("02:11:22:33:44:55"));
-    assert_eq!(faux.inject, "../../vectors/faux/fauxtap-arp-request.jsonl");
+    assert!(
+        faux.inject
+            .ends_with("vectors/faux/fauxtap-arp-request.jsonl"),
+        "{}",
+        faux.inject
+    );
+    assert!(
+        std::path::Path::new(&faux.inject).is_file(),
+        "{}",
+        faux.inject
+    );
 }
 
 #[test]
@@ -632,7 +650,16 @@ fn faux_inject_relative_to_config_and_script_errors() {
         r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"ok.jsonl","capture":"capture.jsonl","match":"ordered"}}]}"#,
     )
     .unwrap();
-    load_path(&config).expect("ordered inject");
+    let loaded = load_path(&config).expect("ordered inject");
+    let faux = loaded.endpoints[0].faux.as_ref().expect("faux");
+    assert_eq!(
+        std::path::Path::new(&faux.inject),
+        dir.join("ok.jsonl").as_path()
+    );
+    assert_eq!(
+        std::path::Path::new(&faux.capture),
+        dir.join("capture.jsonl").as_path()
+    );
 
     std::fs::write(dir.join("bad.jsonl"), "not-json\n").unwrap();
     std::fs::write(

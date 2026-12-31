@@ -37,7 +37,10 @@ are in [`docs/DEDUP.md`](docs/DEDUP.md). M12 adds the standalone
 scheduler in `crates/core`: `n` / `n+1` / `n+m` select `1+m_extra`
 paths ranked by SRTT, with the draft.15 hysteresis. The scheduler is
 not wired into the site loop until M13. Notes are in
-[`docs/SCHED.md`](docs/SCHED.md). The development plan is in
+[`docs/SCHED.md`](docs/SCHED.md). fauxtun is the unprivileged TUN
+stand-in from spec §14: config `device.type: fauxtun`, inject and
+capture scripts, and pin `vectors/faux` replay. Notes are in
+[`docs/FAUXTUN.md`](docs/FAUXTUN.md). The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -111,6 +114,11 @@ are in [`docs/LIVENESS.md`](docs/LIVENESS.md).
 FakeClock and the memory path. `cargo test -p octorsvpn` runs the
 in-process harness and the two-process gate on `127.0.0.1` and `::1`. Accept sends 10,000 packets at `rate_pps` 2000 and requires
 0 lost and RTT under 50 ms. Notes are in [`docs/SITE.md`](docs/SITE.md).
+
+`cargo test -p octorsvpn-endpoint --test fauxtun` replays every pin
+`vectors/faux` fauxtun script, checks invalid-frame reasons, equal and
+decreasing `t_us`, and ordered versus set expect matching. Notes are
+in [`docs/FAUXTUN.md`](docs/FAUXTUN.md).
 
 `cargo test -p octorsvpn-core --test sched` checks the M12 scheduler:
 redundancy mapping, SRTT rank, ties, unsampled paths, hysteresis,

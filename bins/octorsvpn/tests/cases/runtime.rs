@@ -303,6 +303,26 @@ fn write_metrics_file_relative_name() {
 }
 
 #[test]
+fn open_fauxtun_endpoint_without_paths() {
+    let dir = std::env::temp_dir().join(format!("octorsvpn-rt-faux-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("inject.jsonl"), "").unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"site_id":100,"endpoints":[{"name":"ft0","type":"tun","device":{"type":"fauxtun","inject":"inject.jsonl","capture":"capture.jsonl"}}]}"#,
+    )
+    .unwrap();
+    let config = octorsvpn_config::load_path(&config_path).expect("fauxtun config");
+    let mut runtime =
+        Runtime::open(&config, registry(), clock(), "v0.12.0-dev", None).expect("open");
+    assert_eq!(runtime.loose().len(), 1);
+    assert_eq!(runtime.loose()[0].name, "ft0");
+    runtime.finish_endpoints().expect("finish");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn notify_missing_socket_is_an_error() {
     let err = octorsvpn::notify::send_to("/no/such/notify.sock", "READY=1").expect_err("missing");
     assert!(err.contains("notify"), "{err}");

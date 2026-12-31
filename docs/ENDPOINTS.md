@@ -1,4 +1,4 @@
-# Loop, sink, and generator endpoints
+# Loop, sink, generator, and fauxtun endpoints
 
 Normative inner-packet rules are the pinned protocol
 [`docs/ENDPOINTS.md`](../third_party/octovpn-protocol/docs/ENDPOINTS.md).
@@ -17,6 +17,7 @@ define a local packet layout.
 | `loop` | Swap inner source and destination. Recompute the IPv4 header checksum. Leave every other byte unchanged. Count `loop_bounced_total`. |
 | `sink` | Parse and validate a generator packet, then discard it. Count `sink_discarded_total`. |
 | `generator` | Emit `OVG1` packets and score looped replies by sequence plus swapped addresses. |
+| `fauxtun` | Config `device.type: fauxtun` on a `tun` endpoint. Inject, capture, and optional expect follow spec §14. See [`docs/FAUXTUN.md`](FAUXTUN.md). |
 
 Loop, sink, and generator use MTU 1500. Generator settings are the
 typed config endpoint keys `packet_size`, `rate_pps`, `family`, and
@@ -31,9 +32,9 @@ LoopProbe and LoopReply stay unsent on protocol `1.0.0` (OQ-20).
 
 ## Daemon and peer
 
-`octorsvpn run [PATH]` opens every loop, sink, and generator in the
-loaded config and logs `OVPN-N9001`. TUN, TAP, and proxy stay closed
-until their milestones. M10 also opens every configured UDP path and
+`octorsvpn run [PATH]` opens every loop, sink, generator, and fauxtun
+in the loaded config and logs `OVPN-N9001`. OS TUN, TAP, and proxy
+stay closed until their milestones. M10 also opens every configured UDP path and
 joins endpoints to the site loop (`docs/SITE.md`).
 
 `octorsvpn-peer --mode loop|sink|generator [--config PATH]` starts the
