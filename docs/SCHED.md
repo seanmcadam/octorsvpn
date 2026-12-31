@@ -22,7 +22,7 @@ Invalid combinations are `OVPN-E2001`: `n` or `n+1` with `m` set,
 
 | Piece | Behaviour |
 | --- | --- |
-| Eligible | Lifecycle Up. Probing counts as Up. |
+| Eligible | Lifecycle Up. Probing reports `path_state` 3 and is not selectable until the first probe search completes. |
 | Rank | Sampled paths before unsampled paths, then lower SRTT, then lower path id. |
 | First selection | Fill immediately. Does not increment `sched_reselect_total`. |
 | Vacancy | Fill immediately from the current rank. No hysteresis on an empty slot. |

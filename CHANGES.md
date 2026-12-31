@@ -7,6 +7,25 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.20` (tag object
+  `8ce3d0f8ee047e527315809128617e46a3643094`, commit
+  `e26358879fd79a75aee358dc839dd61745158c29`) to annotated tag
+  `v1.0.0-draft.21` (tag object
+  `73d2415aa15d09b0e46dc7434ace162ab8460cf5`, commit
+  `7ccb0d50e2dd844997eaaf82b4376341a20fa0cb`). Hello still declares
+  protocol release `1.0.0`. Wire format and the compatibility table
+  are unchanged. Manifest `protocol` is `v1.0.0-draft.21`. The vector
+  harness claimed release is `v1.0.0-draft.21` and still runs 45
+  vectors (25 decode, 20 reject). Catalog loads 61 codes, including
+  `OVPN-N5007` and `OVPN-W5008`. Metrics registry still loads 145
+  entries; `path_mtu_state` mapping is Unknown=0, Probing=1,
+  Confirmed=2, Revalidating=3, Failed=4. Draft.21 closes OQ-28.
+  Scheduler eligibility is lifecycle Up only: a Probing path is not
+  selectable until the first probe search completes. Quality testdata
+  stays pending M14. MTU testdata stays pending M16. CI runs
+  `tools/check_mtu.py`.
+
 ## v0.14.0 (M13) — 2026-12-31
 
 - M13 multipath (PR #45): the site loop sends each inner packet on the

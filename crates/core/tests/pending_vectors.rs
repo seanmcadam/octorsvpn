@@ -18,7 +18,7 @@ fn load_manifest(rel: &str) -> Value {
 #[test]
 fn dedup_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/dedup/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.20");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
     assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 3);
 }
 
@@ -31,7 +31,7 @@ fn dedup_cross_path_vectors_replay_in_multipath() {
 #[test]
 fn quality_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/quality/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.20");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
     assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 22);
 }
 
@@ -39,4 +39,17 @@ fn quality_manifest_is_present_at_this_pin() {
 #[ignore = "pending M14: path quality vectors in testdata/quality"]
 fn quality_vectors_pending_m14() {
     panic!("pending M14");
+}
+
+#[test]
+fn mtu_manifest_is_present_at_this_pin() {
+    let manifest = load_manifest("testdata/mtu/manifest.json");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 10);
+}
+
+#[test]
+#[ignore = "pending M16: MTU discovery vectors in testdata/mtu"]
+fn mtu_vectors_pending_m16() {
+    panic!("pending M16");
 }

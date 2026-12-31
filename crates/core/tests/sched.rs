@@ -136,7 +136,7 @@ fn replay_vector(vector: &Value) {
 
 fn replay_all() {
     let manifest = load_manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.20");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
     let vectors = manifest["vectors"].as_array().expect("vectors");
     assert_eq!(vectors.len(), 12);
     for vector in vectors {
@@ -200,7 +200,22 @@ fn all_unsampled_ranks_by_lower_path_id() {
         ],
     )
     .expect("unsampled");
-    assert_eq!(sched.selected(), vec![1, 2]);
+    assert_eq!(sched.selected(), vec![1, 3]);
+    assert_eq!(sched.shortfall(), 0);
+}
+
+#[test]
+fn probing_path_is_not_eligible() {
+    let sched = Scheduler::new(
+        Redundancy::N,
+        None,
+        vec![
+            path(1, PathState::Probing, Some(10.0)),
+            path(2, PathState::Up, Some(40.0)),
+        ],
+    )
+    .expect("probing");
+    assert_eq!(sched.selected(), vec![2]);
     assert_eq!(sched.shortfall(), 0);
 }
 

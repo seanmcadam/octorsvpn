@@ -26,7 +26,7 @@ fn manifest() -> Value {
 #[test]
 fn faux_manifest_is_present_at_this_pin() {
     let manifest = manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.20");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
     assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 15);
 }
 
