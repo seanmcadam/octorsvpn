@@ -211,7 +211,7 @@ fn metrics_count_every_verdict() {
     metrics.assert_eq(NAME_TOO_OLD, &labels, 1.0);
     metrics.assert_eq(NAME_INVALID, &labels, 1.0);
     metrics.assert_eq(NAME_SESSION_RESETS, &labels, 1.0);
-    metrics.assert_json_eq("v0.12.0-dev", NAME_ACCEPTED, &labels, 3.0);
+    metrics.assert_json_eq("v0.13.0-dev", NAME_ACCEPTED, &labels, 3.0);
 }
 
 #[test]

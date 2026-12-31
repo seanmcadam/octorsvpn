@@ -7,17 +7,20 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
-- fauxtun (unprivileged TUN stand-in, spec §14): a `tun` endpoint with
-  `device.type: fauxtun` opens in process and needs no `CAP_NET_ADMIN`.
-  Inject reads JSON-lines scripts. Invalid frames are dropped, counted
-  in `fauxtun_invalid_total{reason}`, and logged `OVPN-W9004`. Loopback
-  capture `t_us` is the inject offset of the frame that produced the
-  write. Live capture uses microseconds since device start. Equal
-  consecutive inject `t_us` values are allowed; a decrease is
-  `OVPN-E2013`. Relative `inject`, `capture`, and `expect` paths resolve
-  against the config file directory. Every pin `vectors/faux` fauxtun
-  script replays. fauxtap stays pending. Notes are in
-  `docs/FAUXTUN.md`.
+## v0.13.0 (fauxtun) — 2026-12-31
+
+- fauxtun (PR #43): unprivileged TUN stand-in from spec §14. A `tun`
+  endpoint with `device.type: fauxtun` opens in process and needs no
+  `CAP_NET_ADMIN`. Inject reads JSON-lines scripts. Invalid frames are
+  dropped, counted in `fauxtun_invalid_total{reason}`, and logged
+  `OVPN-W9004`. Loopback capture `t_us` is the inject offset of the
+  frame that produced the write. Live capture uses microseconds since
+  device start. Equal consecutive inject `t_us` values are allowed; a
+  decrease is `OVPN-E2013`. Relative `inject`, `capture`, and `expect`
+  paths resolve against the config file directory. Every pin
+  `vectors/faux` fauxtun script replays. A single-path site loopback
+  test runs on IPv4 and IPv6. fauxtap stays pending. Notes are in
+  `docs/FAUXTUN.md`. Protocol pin stays `v1.0.0-draft.20`.
 
 ## v0.12.0 (M12) — 2026-12-30
 
