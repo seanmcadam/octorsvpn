@@ -10,10 +10,10 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.20` |
-| Commit | `e26358879fd79a75aee358dc839dd61745158c29` |
-| Tag object | `8ce3d0f8ee047e527315809128617e46a3643094` |
-| Previous pin | `v1.0.0-draft.14` at `7b4ce4919604d3aa64a91ef8ca3ba5aab0791c77` |
+| Pin | annotated tag `v1.0.0-draft.21` |
+| Commit | `7ccb0d50e2dd844997eaaf82b4376341a20fa0cb` |
+| Tag object | `73d2415aa15d09b0e46dc7434ace162ab8460cf5` |
+| Previous pin | `v1.0.0-draft.20` at `e26358879fd79a75aee358dc839dd61745158c29` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -155,7 +155,7 @@ negotiated scheme MUST drop the frame and count it as `OVPN-W3005`.
 | Close | 6 | `catalog: u16`, `reserved: u16` | §5.6 | yes |
 | AuthHandshake | 7 | reserved; treat as unknown `OVPN-W3002` until defined | §5.7, OQ-10 | no |
 | RouteAdv | 8 | reserved; treat as unknown `OVPN-W3002` until defined | §5.8, OQ-10 | no |
-| MTUProbe | 9 | sequence, direction, reserved, probed size, zero pad | §5.9 | yes; size unit is OQ-28 |
+| MTUProbe | 9 | sequence, direction, reserved, probed frame size, zero pad | §5.9 | yes; OQ-28 closed |
 | MTUProbeAck | 10 | same layout; echo sequence, direction, size, Timestamp | §5.10 | yes |
 | Fragment | 11 | fragment bytes plus type 1 critical TLV, 8-byte value; Header length at least 44 | §5.11 | no; later MINOR |
 | Hello | 12 | wire version, min wire version, protocol release, site id, features, node id, nonce, implementation id, software version | §5.12 | yes |
@@ -279,7 +279,7 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.20` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.21` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
@@ -498,7 +498,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0-draft.11` < `v1.0.0-draft.12` < `v1.0.0-draft.13` < `v1.0.0-draft.14` < `v1.0.0-draft.15` < `v1.0.0-draft.16` < `v1.0.0-draft.17` < `v1.0.0-draft.18` < `v1.0.0-draft.19` < `v1.0.0-draft.20` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.20`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. Draft.11 adds `close-code-0` and `close-during-hello`, labelled `v1.0.0-draft.11`. Draft.12 through draft.20 did not add wire vectors. A claim of `v1.0.0-draft.11` through `v1.0.0-draft.20` runs the whole corpus of 45 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 41 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 25. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 22 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the 3 later vectors. A claim of `v1.0.0-draft.10` selects 43 vectors and skips the 2 draft.11 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0-draft.11` < `v1.0.0-draft.12` < `v1.0.0-draft.13` < `v1.0.0-draft.14` < `v1.0.0-draft.15` < `v1.0.0-draft.16` < `v1.0.0-draft.17` < `v1.0.0-draft.18` < `v1.0.0-draft.19` < `v1.0.0-draft.20` < `v1.0.0-draft.21` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.21`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. Draft.11 adds `close-code-0` and `close-during-hello`, labelled `v1.0.0-draft.11`. Draft.12 through draft.21 did not add wire vectors. A claim of `v1.0.0-draft.11` through `v1.0.0-draft.21` runs the whole corpus of 45 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 41 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 25. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 22 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the 3 later vectors. A claim of `v1.0.0-draft.10` selects 43 vectors and skips the 2 draft.11 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -605,7 +605,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.20`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.21`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order: wire version,
   site-id loop, deny list (table plus `compat.deny`), implementation
   row, protocol releases, required features, agreed release and
@@ -735,10 +735,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.20`, commit `e26358879fd79a75aee358dc839dd61745158c29`.
+  `v1.0.0-draft.21`, commit `7ccb0d50e2dd844997eaaf82b4376341a20fa0cb`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.20`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.21`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -995,8 +995,9 @@ Family-independent. Metrics: `dedup_accepted_total{site}`,
 
 Scope: rank usable paths by RTT, pick `1+m_extra` paths, stable ties.
 Config `n` means `m_extra = 0`, `n+1` means `m_extra = 1`, `n+m` means
-`m_extra = m` with `m >= 2`. Eligible paths are Up; Probing counts as
-Up. Unsampled paths rank last. Ties use the lower path id. A sampled
+`m_extra = m` with `m >= 2`. Eligible paths are Up. Probing reports
+`path_state` 3 and is not selectable until the first probe search
+completes. Unsampled paths rank last. Ties use the lower path id. A sampled
 challenger replaces a sampled incumbent only after winning by
 `max(10% of incumbent SRTT, 2 ms)` for 3 consecutive samples. Shortfall
 selects every eligible path. The scheduler is lock-free and owned by
@@ -1072,12 +1073,13 @@ sudo cargo test -p octorsvpn --test netns -- --ignored
 
 ### M16 Per-path MTU discovery
 
-Scope: MTUProbe search per direction, cap by `mtu.max`, re-probe.
-Blocked in part by OQ-28 (datagram size unit). Pin vectors
-`mtuprobe-valid` and `mtuprobeack-valid` encode the payload table while
-OQ-28 stays open. Implement the pin procedure with the size unit recorded
-as provisional, and change it in the re-pin that closes OQ-28. TCP paths
-do not run the UDP search (spec §8.4).
+Scope: send MTUProbe search, receive MTU learned from the largest peer
+probe acknowledged, frame cap from `mtu.max` minus 28 on IPv4 and 48 on
+IPv6, heartbeat, and re-probe. OQ-28 is closed: probed size is the
+octovpn frame length. Pin vectors `mtuprobe-valid` and
+`mtuprobeack-valid` keep their bytes. A Probing path is not selectable
+until the first search completes. TCP paths do not run the UDP search
+(spec §8.4). Replay `testdata/mtu` when this milestone lands.
 
 ```bash
 cargo test -p octorsvpn-core --test mtu
@@ -1296,7 +1298,7 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.20` has no stability guarantee. Expect
+- Draft pin. `v1.0.0-draft.21` has no stability guarantee. Expect
   later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
   stay easy to change.
 - Handshake decision rules closed in draft.8 are normative. Keep them
@@ -1315,7 +1317,7 @@ Branch model, decided by Sean:
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.20` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.21` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
 files. This plan was re-pinned from `v1.0.0-draft.1` to
 `v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
@@ -1424,9 +1426,19 @@ paths from the config directory and makes a missing inject file
 `OVPN-E2001`. Draft.18 requires the `site` label on `dedup_*` and
 `sched_wasted_copies_total`. Draft.19 adds path quality bands.
 Draft.20 records netns CI rules. Wire format and the compatibility
-table are unchanged. Manifest `protocol` is `v1.0.0-draft.20`.
-Scheduler, faux, cross-path dedup, and quality testdata replay stay
-pending the milestones that implement those features.
+table are unchanged. Manifest `protocol` was `v1.0.0-draft.20`.
+The workspace was then re-pinned from `v1.0.0-draft.20` to
+`v1.0.0-draft.21`. Draft.21 closes OQ-28: probed size is the octovpn
+frame length, Direction 1 is reserved, and receive MTU is the largest
+peer probe acknowledged. `mtu.max` is the underlay IP MTU. A Probing
+path reports `path_state` 3 and is not selectable until the first
+search completes. Base 1200 failure logs `OVPN-W5008`. A confirmed MTU
+change logs `OVPN-N5007`. `path_mtu_state` is Unknown=0, Probing=1,
+Confirmed=2, Revalidating=3, Failed=4. Wire format and the
+compatibility table are unchanged. Manifest `protocol` is
+`v1.0.0-draft.21`. Scheduler replay follows the Probing-unselectable
+rule. Quality testdata replay stays pending M14. MTU testdata replay
+stays pending M16.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1492,7 +1504,7 @@ blocked.
 | OQ-25 | spec §6.1 | Closed. TLV Length is the unpadded value length | M4 |
 | OQ-26 | spec §3.1 | Closed. If Flags bit 0 disagrees with Header length, reject as malformed `OVPN-W3001` | M4 |
 | OQ-27 | spec §3.1 | Closed. Set bit 2 on every copy when sending on more than one path; clear it on a single path. Receiver MUST NOT use bit 2 for dedup. Valid only on Data and Fragment | M13 |
-| OQ-28 | spec §5.9 | MTUProbe size unit and receive-direction procedure. Provisional; no vector in this pin | M16 |
+| OQ-28 | spec §5.9 | Closed. Probed size is the octovpn frame length. Direction 1 is reserved. Receive MTU is the largest peer probe acknowledged | M16 |
 | OQ-29 | spec §5.12 | Closed. Send software version without build metadata. Keep pre-release suffixes. A receiver that sees `+` rejects as `OVPN-W3001` | M1, M8 |
 | OQ-30 | spec §7.3 | Closed. The E7001 / E7003 / E7006 split in spec §7.3 is confirmed | M8 |
 | OQ-31 | spec §3.1 | Closed. Count nonzero reserved header Flag bits in `wire_reserved_nonzero_total{field}` with `field` `header_flags` | M4 |
@@ -1515,7 +1527,7 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.20`. Closed questions are listed
+Wire spec section 13, tag `v1.0.0-draft.21`. Closed questions are listed
 with the pin's closed text. Remaining open questions stay open.
 
 - OQ-1 (spec §5.11, §6.2): Closed. The fragment extension is a TLV, type 1, critical flag set, 8-byte value. A Fragment frame has Header length at least 44.
@@ -1544,11 +1556,11 @@ with the pin's closed text. Remaining open questions stay open.
 - OQ-25 (spec §6.1): Closed. TLV Length is the unpadded value length.
 - OQ-26 (spec §3.1): Closed. If Flags bit 0 disagrees with Header length (bit set with Header length 32, or bit clear with Header length greater than 32), the receiver MUST reject the frame as malformed (`OVPN-W3001`).
 - OQ-27 (spec §3.1): Closed. Flags bit 2 (redundant copy) MUST be set on every copy when the sender transmits an inner packet on more than one path, and clear when it sends on exactly one. The receiver MUST NOT use bit 2 for dedup or delivery; dedup keys on Session plus Packet ID. Bit 2 is used only for metrics. It is valid only on Data and Fragment frames. The sender MUST clear it on control frames, and the receiver ignores it there.
-- OQ-28 (spec §5.9): MTUProbe "probed datagram size" unit, and the Direction 1 (receive) probe procedure.
+- OQ-28 (spec §5.9): Closed. Probed size is the octovpn frame length. IP and UDP headers are excluded. Direction 1 is reserved. There is no receive probe search. Receive MTU is the largest MTUProbe this side received from the peer and acknowledged.
 - OQ-29 (spec §5.12): Closed. The software version is sent without build metadata: the sender strips anything from `+` onward. Pre-release suffixes are kept. A receiver that sees `+` MUST reject the frame as malformed (`OVPN-W3001`).
 - OQ-30 (spec §7.3): Closed. The `OVPN-E7001` / `OVPN-E7003` / `OVPN-E7006` split in Section 7.3 is confirmed.
 - OQ-31 (spec §3.1): Closed. A receiver of reserved header Flag bits that are nonzero SHOULD count them in `wire_reserved_nonzero_total{field}` with `field` `header_flags`.
-- OQ-32 (spec §8): Closed. Timer defaults are normative: Hello timeout 1 s and 5 retries; connect backoff 1 s doubling to 30 s; Ping interval 1 s, Pong timeout 3 s, Down after 3 lost Pings; MTU probe timeout 1 s, 3 tries per size, re-probe every 10 min.
+- OQ-32 (spec §8): Closed. Timer defaults are normative: Hello timeout 1 s and 5 retries; connect backoff 1 s doubling to 30 s; Pong timeout 3 s; lifecycle Down after 3 s of silence with at least 3 Pings sent, or after 3 consecutive lost Pings at the quality DOWN rate; MTU probe timeout 1 s, 3 tries per size, heartbeat every 30 s, failed-base retry every 30 s, re-probe every 10 min.
 - OQ-33 (spec §7.2): Closed. Decision-maker tie-break: equal protocol release, then larger Hello nonce, then larger Node ID, then both compute from the table.
 - OQ-34 (VERSIONING): Closed. An unlisted implementation build is judged by protocol release alone. A listed build MUST declare the protocol release in its table row.
 - OQ-35 (spec §7.2): Closed. "Higher version" means the higher protocol release.
@@ -1684,3 +1696,7 @@ quality testdata. Old demote, recover, and target defaults dropped;
 those keys stay `OVPN-E2007`.
 
 Resolved in `v1.0.0-draft.20`: netns CI job rules in `docs/TESTING.md`.
+
+Resolved in `v1.0.0-draft.21`: OQ-28 closed. MTU discovery rules,
+frame-size probe search, receive MTU learning, and Probing paths
+unselectable until the first search completes.

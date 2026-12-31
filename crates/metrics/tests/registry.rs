@@ -119,6 +119,23 @@ fn pin_and_catalog_load() {
         path_state["description"],
         "Path state encoded as a number. Down=0, Connecting=1, Hello=2, Up=3, Closing=4."
     );
+    let path_mtu_state = metrics["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["name"] == "path_mtu_state")
+        .expect("path_mtu_state");
+    assert_eq!(
+        path_mtu_state["description"],
+        "MTU probe state per direction. Unknown=0, Probing=1, Confirmed=2, Revalidating=3, Failed=4. Label direction is tx or rx."
+    );
+    assert_eq!(
+        catalog
+            .get("path_mtu_state")
+            .expect("path_mtu_state")
+            .labels,
+        vec!["path".to_string(), "direction".to_string()]
+    );
     let reserved = catalog
         .get("wire_reserved_nonzero_total")
         .expect("wire_reserved_nonzero_total");
@@ -164,7 +181,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.20",
+  "protocol": "v1.0.0-draft.21",
   "entries": [
     {
       "name": "octovpn_build_info",

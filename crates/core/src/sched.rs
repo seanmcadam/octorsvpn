@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! M12 scheduler selection. Spec §8.7 at pin draft.15 / draft.18.
+//! M12 scheduler selection. Spec §8.7 at pin draft.21.
 //!
 //! Rank eligible paths by SRTT only. Quality-band ranking stays M14.
 //! The site loop owns the scheduler: methods take `&mut self` and use
@@ -78,7 +78,7 @@ pub fn m_extra(redundancy: Redundancy, m: Option<u32>) -> Result<u32, SchedError
 pub struct SchedPath {
     /// Sender-local path id.
     pub id: u16,
-    /// Lifecycle state. Up and Probing are eligible.
+    /// Lifecycle state. Only Up is eligible.
     pub state: PathState,
     /// Smoothed RTT in milliseconds. `None` means unsampled.
     pub srtt_ms: Option<f64>,
@@ -477,7 +477,7 @@ impl Scheduler {
 }
 
 fn eligible(state: PathState) -> bool {
-    matches!(state, PathState::Up | PathState::Probing)
+    matches!(state, PathState::Up)
 }
 
 fn rank_key(path: &PathSlot) -> (u8, u64, u16) {

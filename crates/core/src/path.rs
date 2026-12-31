@@ -18,8 +18,9 @@ use crate::testkit::Family;
 /// Spec §8.1 path states.
 ///
 /// Spec §8.1 path states. `path_state` encodes Down=0, Connecting=1,
-/// Hello=2, Up=3, Closing=4. Probing is an MTU-search phase of a path
-/// that is otherwise Up and has no separate gauge value.
+/// Hello=2, Up=3, Closing=4. Probing is an MTU-search phase that reports
+/// `path_state` 3 and is not selectable until the first probe search
+/// completes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathState {
     Down,
