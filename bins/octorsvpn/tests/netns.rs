@@ -16,13 +16,16 @@ const WAIT: Duration = Duration::from_secs(20);
 const WINDOW_WAIT: Duration = Duration::from_secs(180);
 
 fn have_cmd(name: &str) -> bool {
-    Command::new("sh")
-        .args(["-c", &format!("command -v {name}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    ["/usr/sbin", "/sbin", "/usr/bin", "/bin"]
+        .iter()
+        .any(|dir| Path::new(dir).join(name).is_file())
+        || Command::new("sh")
+            .args(["-c", &format!("command -v {name}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
 }
 
 fn is_root() -> bool {
@@ -51,23 +54,44 @@ fn skip_reason() -> Option<&'static str> {
 }
 
 fn netem_available() -> bool {
-    let _ = run_ok(&["ip", "link", "del", "octo-netem-probe"]);
-    if !run_ok(&["ip", "link", "add", "octo-netem-probe", "type", "dummy"]) {
+    let _ = run_ok(&["ip", "link", "del", "octo-neta"]);
+    if !run_ok(&[
+        "ip",
+        "link",
+        "add",
+        "octo-neta",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "octo-netb",
+    ]) {
         return false;
     }
-    let _ = run_ok(&["ip", "link", "set", "octo-netem-probe", "up"]);
-    let ok = run_ok(&[
-        "tc",
-        "qdisc",
-        "add",
-        "dev",
-        "octo-netem-probe",
-        "root",
-        "netem",
-        "loss",
-        "1%",
-    ]);
-    let _ = run_ok(&["ip", "link", "del", "octo-netem-probe"]);
+    let _ = run_ok(&["ip", "link", "set", "octo-neta", "up"]);
+    let output = Command::new("tc")
+        .args([
+            "qdisc",
+            "add",
+            "dev",
+            "octo-neta",
+            "root",
+            "netem",
+            "loss",
+            "1%",
+        ])
+        .output();
+    let ok = output
+        .as_ref()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if !ok && let Ok(out) = output {
+        eprintln!(
+            "netem probe failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = run_ok(&["ip", "link", "del", "octo-neta"]);
     ok
 }
 

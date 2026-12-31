@@ -168,7 +168,10 @@ jobs:
           sudo apt-get install -y iproute2
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" || true
           sudo modprobe sch_netem
-          sudo modprobe dummy || true
+          sudo ip link add octo-neta type veth peer name octo-netb
+          sudo ip link set octo-neta up
+          sudo tc qdisc add dev octo-neta root netem loss 1%
+          sudo ip link del octo-neta
 
       - name: Build netns tests
         run: cargo test -p octorsvpn --test netns --no-run
