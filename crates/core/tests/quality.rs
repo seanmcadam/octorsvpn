@@ -137,7 +137,7 @@ fn replay_liveness(vector: &Value) {
 
 fn replay_all() {
     let manifest = load_manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.22");
     let vectors = manifest["vectors"].as_array().expect("vectors");
     assert_eq!(vectors.len(), 22);
     for vector in vectors {

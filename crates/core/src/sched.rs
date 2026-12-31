@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! M12 scheduler selection. Spec §8.7 at pin draft.21.
+//! M12 scheduler selection. Spec §8.7 at pin draft.22.
 //!
 //! Rank eligible paths by quality band, then SRTT, when adaptive is true.
 //! The site loop owns the scheduler: methods take `&mut self` and use
