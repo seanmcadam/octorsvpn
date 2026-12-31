@@ -19,7 +19,7 @@ impl Preflight for FakePreflight {
 }
 
 fn logger() -> octorsvpn_log::Logger {
-    LoggerBuilder::new(Catalog::load_pinned().expect("catalog"), "v0.13.0-dev")
+    LoggerBuilder::new(Catalog::load_pinned().expect("catalog"), "v0.14.0-dev")
         .format(Format::Json)
         .level(Level::Debug)
         .buffer_sink()

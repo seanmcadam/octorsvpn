@@ -770,7 +770,7 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT (`OVPN-E1003`, catalog severity `crit`).
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.13.0-dev`. Hello sends this string.
+  `v0.14.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
@@ -1022,7 +1022,7 @@ scripts. Do not implement this device before M12 lands.
   Implemented after M12. Device replay of every `vectors/faux`
   fauxtun script is enabled. fauxtap stays pending.
 
-M13 is implemented and untagged. The site loop sends copies on the
+M13 is complete. The site loop sends copies on the
 scheduler selection, dedups on receive, and uses one Session and one
 Packet ID counter per remote site. Cross-path `testdata/dedup` replay
 is enabled. Notes are in [`MULTIPATH.md`](MULTIPATH.md).
@@ -1269,8 +1269,8 @@ Software version, protocol release, and wire version are independent.
   M11 is complete and tagged `v0.11.0`.
   M12 is complete and tagged `v0.12.0`.
   fauxtun is complete and tagged `v0.13.0`.
-  M13 is implemented and untagged.
-  Untagged builds report `v0.13.0-dev`.
+  M13 is complete and tagged `v0.14.0`.
+  Untagged builds report `v0.14.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.
