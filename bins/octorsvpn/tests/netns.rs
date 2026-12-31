@@ -604,10 +604,22 @@ impl Pair {
     }
 
     fn refresh(&self) {
-        let _ = Command::new("kill")
-            .args(["-USR1", &self.pid().to_string()])
-            .status();
-        thread::sleep(Duration::from_millis(150));
+        refresh_metrics(&self.metrics, self.pid());
+    }
+}
+
+fn refresh_metrics(path: &Path, pid: u32) {
+    let before = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let _ = Command::new("kill")
+        .args(["-USR1", &pid.to_string()])
+        .status();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(40));
+        let after = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        if after.is_some() && after != before && Snap::load(path).is_ok() {
+            return;
+        }
     }
 }
 
@@ -634,35 +646,52 @@ fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -
 }
 
 fn run_baseline(family: Family, peer: bool) {
-    let pair = Pair::open(family, peer, 2000, 50_000);
+    // Count stops the generator so the drain can compare a finished send
+    // with a finished receive. A live 2000 pps sender can show recv < sent
+    // in one snapshot while those packets are still in flight.
+    let pair = Pair::open(family, peer, 2000, BASELINE_COUNT as u64);
     wait_metric(&pair.metrics, pair.pid(), "path_state", WAIT, |value| {
         value == 3.0
     });
-    pair.refresh();
-    let before = Snap::load(&pair.metrics).expect("metrics");
-    let sent0 = before.sum("gen_sent_total");
-    let recv0 = before.sum("gen_received_total");
     let deadline = Instant::now() + Duration::from_secs(90);
-    let mut sent = sent0;
-    let mut recv = recv0;
-    let _ = (sent, recv);
+    let mut sent;
+    let mut recv;
+    let mut last_recv = -1.0;
+    let mut stalled = 0;
     while Instant::now() < deadline {
         pair.refresh();
         let snap = Snap::load(&pair.metrics).expect("metrics");
         sent = snap.sum("gen_sent_total");
         recv = snap.sum("gen_received_total");
-        if recv >= recv0 + BASELINE_COUNT && recv == sent {
-            break;
+        if sent >= BASELINE_COUNT && recv == sent {
+            pair.refresh();
+            let again = Snap::load(&pair.metrics).expect("metrics");
+            let sent2 = again.sum("gen_sent_total");
+            let recv2 = again.sum("gen_received_total");
+            if sent2 == sent && recv2 == recv && recv2 == sent2 {
+                break;
+            }
+            sent = sent2;
+            recv = recv2;
+        }
+        if sent >= BASELINE_COUNT && recv == last_recv {
+            stalled += 1;
+            if stalled >= 10 && recv != sent {
+                panic!("baseline recv stalled at {recv} while sent {sent}; undelivered packets");
+            }
+        } else {
+            stalled = 0;
+            last_recv = recv;
         }
         thread::sleep(Duration::from_millis(200));
     }
     pair.refresh();
     let snap = Snap::load(&pair.metrics).expect("metrics");
-    sent = snap.sum("gen_sent_total");
-    recv = snap.sum("gen_received_total");
+    let sent = snap.sum("gen_sent_total");
+    let recv = snap.sum("gen_received_total");
     assert!(
-        recv >= recv0 + BASELINE_COUNT,
-        "recv {recv} sent {sent} before recv {recv0}"
+        sent >= BASELINE_COUNT,
+        "sent {sent} recv {recv}, want at least {BASELINE_COUNT}"
     );
     assert_eq!(recv, sent, "sent {sent} recv {recv}");
     let routed = snap
@@ -674,10 +703,7 @@ fn run_baseline(family: Family, peer: bool) {
     });
     assert!(family_label, "missing family label {}", family.underlay());
     if let Some(server_metrics) = &pair.server_metrics {
-        let _ = Command::new("kill")
-            .args(["-USR1", &pair._server.daemon_pid().to_string()])
-            .status();
-        thread::sleep(Duration::from_millis(150));
+        refresh_metrics(server_metrics, pair._server.daemon_pid());
         let server = Snap::load(server_metrics).expect("server metrics");
         let server_routed = server
             .labeled("site_packets_routed_total", "site", "peer")

@@ -97,7 +97,7 @@ fn pin_fauxtun_vectors_replay_byte_for_byte() {
     let manifest: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("manifest.json")).expect("manifest"))
             .expect("json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.21");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.22");
     let mut ran = 0;
     for vector in manifest["vectors"].as_array().expect("vectors") {
         if vector["kind"] != "fauxtun" {
