@@ -180,5 +180,5 @@ jobs:
         run: |
           bin=$(find target -type f -name 'netns-*' -executable | head -n 1)
           test -n "$bin"
-          sudo -E env "PATH=$PATH" "HOME=$HOME" "OCTO_NETNS_REQUIRED=1" "$bin" --nocapture --test-threads=1
+          sudo env "PATH=$PATH" "HOME=$HOME" "OCTO_NETNS_REQUIRED=1" "$bin" --nocapture --test-threads=1
 

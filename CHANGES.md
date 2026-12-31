@@ -7,7 +7,9 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
-- M14 path quality: 1000-completed-ping window, bands UP /
+## v0.15.0 (2026-12-31)
+
+- M14 path quality (PR #48): 1000-completed-ping window, bands UP /
   MINOR_LOSS / DEGRADED / MAJOR_LOSS / DOWN, ping rates 10/s, 20/s,
   and 1 per 5 s, adaptive ranking band then SRTT then id, and
   `site_state` with `OVPN-W5006`. A Probing path stays unselectable
@@ -19,6 +21,7 @@ tag, and a fresh Unreleased section stays at the top.
   replay. A sudo netns CI job covers delay, 10% DOWN, 3% MAJOR_LOSS,
   and loss restore on dual-stack, IPv4-only, and IPv6-only veth.
   Adaptive raise of `m` stays deferred. MTU discovery stays M16.
+  Notes are in `docs/QUALITY.md`. Protocol pin is `v1.0.0-draft.21`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.20` (tag object
   `8ce3d0f8ee047e527315809128617e46a3643094`, commit
@@ -35,7 +38,7 @@ tag, and a fresh Unreleased section stays at the top.
   Confirmed=2, Revalidating=3, Failed=4. Draft.21 closes OQ-28.
   Scheduler eligibility is lifecycle Up only: a Probing path is not
   selectable until the first probe search completes. Quality testdata
-  stays pending M14. MTU testdata stays pending M16. CI runs
+  replay landed in M14. MTU testdata stays pending M16. CI runs
   `tools/check_mtu.py`.
 
 ## v0.14.0 (M13) — 2026-12-31
