@@ -4,7 +4,7 @@
 //! Local runs skip without root, `ip`, or `tc`. CI runs this with sudo.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -189,6 +189,7 @@ impl Netns {
                     "fd00:80::1/64",
                     "dev",
                     &self.veth_a,
+                    "nodad",
                 ]);
                 run(&[
                     "ip",
@@ -202,6 +203,7 @@ impl Netns {
                     "fd00:80::2/64",
                     "dev",
                     &self.veth_b,
+                    "nodad",
                 ]);
             }
             Family::V4 => {}
@@ -366,9 +368,23 @@ impl Proc {
         Self { child }
     }
 
+    fn daemon_pid(&self) -> u32 {
+        let children = fs::read_to_string(format!(
+            "/proc/{}/task/{}/children",
+            self.child.id(),
+            self.child.id()
+        ))
+        .unwrap_or_default();
+        children
+            .split_whitespace()
+            .next()
+            .and_then(|pid| pid.parse().ok())
+            .unwrap_or(self.child.id())
+    }
+
     fn wait_ready(&mut self) {
         let stderr = self.child.stderr.take().expect("stderr");
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut reader = BufReader::new(stderr);
         let mut seen = String::new();
         while Instant::now() < deadline {
@@ -388,6 +404,9 @@ impl Proc {
                 Err(_) => break,
             }
         }
+        let mut rest = String::new();
+        let _ = reader.read_to_string(&mut rest);
+        seen.push_str(&rest);
         panic!("daemon did not become ready:\n{seen}");
     }
 }
@@ -497,7 +516,7 @@ impl Pair {
         client.wait_ready();
         wait_metric(
             &client_metrics,
-            client.child.id(),
+            client.daemon_pid(),
             "path_state",
             WAIT,
             |value| value == 3.0,
@@ -511,7 +530,7 @@ impl Pair {
     }
 
     fn pid(&self) -> u32 {
-        self.client.child.id()
+        self.client.daemon_pid()
     }
 
     fn refresh(&self) {
