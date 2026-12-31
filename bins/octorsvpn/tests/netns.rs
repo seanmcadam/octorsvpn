@@ -55,6 +55,7 @@ fn netem_available() -> bool {
     if !run_ok(&["ip", "link", "add", "octo-netem-probe", "type", "dummy"]) {
         return false;
     }
+    let _ = run_ok(&["ip", "link", "set", "octo-netem-probe", "up"]);
     let ok = run_ok(&[
         "tc",
         "qdisc",
@@ -63,8 +64,8 @@ fn netem_available() -> bool {
         "octo-netem-probe",
         "root",
         "netem",
-        "delay",
-        "1ms",
+        "loss",
+        "1%",
     ]);
     let _ = run_ok(&["ip", "link", "del", "octo-netem-probe"]);
     ok
@@ -499,7 +500,7 @@ impl Pair {
 
 fn run_family(family: Family) {
     let pair = Pair::start(family);
-    pair._ns.netem(&["delay", "80ms"]);
+    pair._ns.netem(&["delay", "80ms", "limit", "1000"]);
     let rtt = wait_metric(
         &pair.metrics,
         pair.pid(),

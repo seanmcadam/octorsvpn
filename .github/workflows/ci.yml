@@ -168,7 +168,8 @@ jobs:
           sudo apt-get install -y iproute2
           sudo modprobe sch_netem || true
           sudo ip link add octo-netem-probe type dummy
-          sudo tc qdisc add dev octo-netem-probe root netem delay 1ms
+          sudo ip link set octo-netem-probe up
+          sudo tc qdisc add dev octo-netem-probe root netem loss 1%
           sudo ip link del octo-netem-probe
 
       - name: Build netns tests
