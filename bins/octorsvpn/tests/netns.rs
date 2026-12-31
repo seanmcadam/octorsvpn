@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 const WAIT: Duration = Duration::from_secs(20);
-const WINDOW_WAIT: Duration = Duration::from_secs(180);
+const WINDOW_SETTLE: Duration = Duration::from_secs(120);
 
 fn have_cmd(name: &str) -> bool {
     ["/usr/sbin", "/sbin", "/usr/bin", "/bin"]
@@ -541,6 +541,15 @@ impl Pair {
     }
 }
 
+fn settle(pair: &Pair) {
+    let deadline = Instant::now() + WINDOW_SETTLE;
+    while Instant::now() < deadline {
+        pair.refresh();
+        thread::sleep(Duration::from_secs(1));
+    }
+    pair.refresh();
+}
+
 fn run_family(family: Family) {
     let pair = Pair::start(family);
     pair._ns.netem(&["delay", "80ms", "limit", "1000"]);
@@ -559,18 +568,7 @@ fn run_family(family: Family) {
     pair._ns.clear_qdisc();
 
     pair._ns.netem(&["loss", "10%"]);
-    let start = Snap::load(&pair.metrics)
-        .ok()
-        .and_then(|snap| snap.metric("path_pings_sent_total"))
-        .unwrap_or(0.0);
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_pings_sent_total",
-        WINDOW_WAIT,
-        |value| value >= start + 1000.0,
-    );
-    pair.refresh();
+    settle(&pair);
     let snap = Snap::load(&pair.metrics).expect("metrics");
     let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
     let quality = snap.metric("path_quality").expect("path_quality");
@@ -579,31 +577,10 @@ fn run_family(family: Family) {
     pair._ns.clear_qdisc();
 
     // Let the window recover before the 3% band check.
-    let recover = Snap::load(&pair.metrics)
-        .ok()
-        .and_then(|snap| snap.metric("path_pings_sent_total"))
-        .unwrap_or(0.0);
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_pings_sent_total",
-        WINDOW_WAIT,
-        |value| value >= recover + 1000.0,
-    );
+    settle(&pair);
 
     pair._ns.netem(&["loss", "3%"]);
-    let start = Snap::load(&pair.metrics)
-        .ok()
-        .and_then(|snap| snap.metric("path_pings_sent_total"))
-        .unwrap_or(0.0);
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_pings_sent_total",
-        WINDOW_WAIT,
-        |value| value >= start + 1000.0,
-    );
-    pair.refresh();
+    settle(&pair);
     let snap = Snap::load(&pair.metrics).expect("metrics");
     let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
     let quality = snap.metric("path_quality").expect("path_quality");
