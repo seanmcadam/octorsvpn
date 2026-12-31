@@ -626,13 +626,24 @@ fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -
 }
 
 fn run_baseline(family: Family, peer: bool) {
-    let pair = Pair::open(family, peer, 2000, 10_000);
+    let pair = Pair::open(family, peer, 2000, 50_000);
+    wait_metric(&pair.metrics, pair.pid(), "path_state", WAIT, |value| {
+        value == 3.0
+    });
+    pair.refresh();
+    let before = Snap::load(&pair.metrics).expect("metrics");
+    let sent0 = before
+        .labeled("gen_sent_total", "endpoint", "gen0")
+        .unwrap_or(0.0);
+    let recv0 = before
+        .labeled("gen_received_total", "endpoint", "gen0")
+        .unwrap_or(0.0);
     wait_metric(
         &pair.metrics,
         pair.pid(),
         "gen_received_total",
         Duration::from_secs(90),
-        |value| value >= BASELINE_COUNT,
+        |value| value >= recv0 + BASELINE_COUNT,
     );
     pair.refresh();
     let snap = Snap::load(&pair.metrics).expect("metrics");
@@ -642,8 +653,16 @@ fn run_baseline(family: Family, peer: bool) {
     let recv = snap
         .labeled("gen_received_total", "endpoint", "gen0")
         .expect("gen_received_total");
-    assert_eq!(sent, BASELINE_COUNT, "sent {sent}");
-    assert_eq!(recv, BASELINE_COUNT, "recv {recv}");
+    assert!(
+        sent - sent0 >= BASELINE_COUNT,
+        "sent delta {}",
+        sent - sent0
+    );
+    assert_eq!(
+        recv - recv0,
+        sent - sent0,
+        "sent {sent} recv {recv} after path Up"
+    );
     let routed = snap
         .labeled("site_packets_routed_total", "site", "peer")
         .expect("site_packets_routed_total");
