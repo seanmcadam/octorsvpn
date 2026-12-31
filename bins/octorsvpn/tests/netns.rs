@@ -359,7 +359,7 @@ fn client_config(family: Family, state: &Path, rate: u64, count: u64) -> String 
     "name": "peer",
     "id": 200,
     "paths": [{{"name":"wan","role":"client","underlay":"udp","remote":"{}"}}],
-    "endpoints": [{{"name":"gen0","type":"generator","packet_size":64,"rate_pps":{rate},"count":{count},"family":"{}"}}]
+    "endpoints": [{{"name":"gen0","type":"generator","packet_size":128,"rate_pps":{rate},"count":{count},"family":"{}"}}]
   }}]
 }}
 "#,
@@ -472,6 +472,14 @@ impl Snap {
     fn require(&self, name: &str) -> f64 {
         self.metric(name)
             .unwrap_or_else(|| panic!("missing metric {name}"))
+    }
+
+    fn sum(&self, name: &str) -> f64 {
+        self.series
+            .iter()
+            .filter(|sample| sample["name"] == name)
+            .map(|sample| sample["value"].as_f64().unwrap_or(0.0))
+            .sum()
     }
 }
 
@@ -632,37 +640,31 @@ fn run_baseline(family: Family, peer: bool) {
     });
     pair.refresh();
     let before = Snap::load(&pair.metrics).expect("metrics");
-    let sent0 = before
-        .labeled("gen_sent_total", "endpoint", "gen0")
-        .unwrap_or(0.0);
-    let recv0 = before
-        .labeled("gen_received_total", "endpoint", "gen0")
-        .unwrap_or(0.0);
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "gen_received_total",
-        Duration::from_secs(90),
-        |value| value >= recv0 + BASELINE_COUNT,
-    );
+    let sent0 = before.sum("gen_sent_total");
+    let recv0 = before.sum("gen_received_total");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut sent = sent0;
+    let mut recv = recv0;
+    let _ = (sent, recv);
+    while Instant::now() < deadline {
+        pair.refresh();
+        let snap = Snap::load(&pair.metrics).expect("metrics");
+        sent = snap.sum("gen_sent_total");
+        recv = snap.sum("gen_received_total");
+        if recv >= recv0 + BASELINE_COUNT && recv == sent {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
     pair.refresh();
     let snap = Snap::load(&pair.metrics).expect("metrics");
-    let sent = snap
-        .labeled("gen_sent_total", "endpoint", "gen0")
-        .expect("gen_sent_total");
-    let recv = snap
-        .labeled("gen_received_total", "endpoint", "gen0")
-        .expect("gen_received_total");
+    sent = snap.sum("gen_sent_total");
+    recv = snap.sum("gen_received_total");
     assert!(
-        sent - sent0 >= BASELINE_COUNT,
-        "sent delta {}",
-        sent - sent0
+        recv >= recv0 + BASELINE_COUNT,
+        "recv {recv} sent {sent} before recv {recv0}"
     );
-    assert_eq!(
-        recv - recv0,
-        sent - sent0,
-        "sent {sent} recv {recv} after path Up"
-    );
+    assert_eq!(recv, sent, "sent {sent} recv {recv}");
     let routed = snap
         .labeled("site_packets_routed_total", "site", "peer")
         .expect("site_packets_routed_total");
