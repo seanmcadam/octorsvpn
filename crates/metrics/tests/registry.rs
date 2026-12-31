@@ -181,7 +181,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.22",
+  "protocol": "v1.0.0-draft.23",
   "entries": [
     {
       "name": "octovpn_build_info",

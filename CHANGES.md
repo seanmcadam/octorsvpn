@@ -8,6 +8,22 @@ tag, and a fresh Unreleased section stays at the top.
 ## Unreleased
 
 - Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.22` (tag object
+  `83e9db29bcb97ad9f95e42305b1404f05622444b`, commit
+  `ab3066f53c7ec45e702fde418989389043fbb0da`) to annotated tag
+  `v1.0.0-draft.23` (tag object
+  `45e611084bb9de64842ebd897cc1ab9730a56128`, commit
+  `6caf84a64326b1f47fec6bdafd6455daac7b6f2e`). Hello still declares
+  protocol release `1.0.0`. Wire format, CLI rules, and the
+  compatibility table are unchanged. Manifest `protocol` is
+  `v1.0.0-draft.23`. The vector harness claimed release is
+  `v1.0.0-draft.23` and still runs 45 vectors (25 decode, 20 reject).
+  Catalog still loads 61 codes. Metrics registry still loads 145
+  entries. Draft.23 records the conformance loss-band settle: wait
+  at least 100 s, then sample until 180 s. The netns harness already
+  does that. Draft.22 CLI and CONFIG adoption stays pending Sean
+  approval. The protocol conformance workflow is not wired.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.21` (tag object
   `73d2415aa15d09b0e46dc7434ace162ab8460cf5`, commit
   `7ccb0d50e2dd844997eaaf82b4376341a20fa0cb`) to annotated tag
