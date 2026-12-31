@@ -7,6 +7,18 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M14 path quality: 1000-completed-ping window, bands UP /
+  MINOR_LOSS / DEGRADED / MAJOR_LOSS / DOWN, ping rates 10/s, 20/s,
+  and 1 per 5 s, adaptive ranking band then SRTT then id, and
+  `site_state` with `OVPN-W5006`. A Probing path stays unselectable
+  and is not counted in `site_state`. Probe loss does not enter the
+  ping window. Consecutive-loss accounting follows send order, so a
+  later Pong does not reset the streak before an earlier Ping times
+  out. `path_loss_ratio` is the window ratio. Default in-flight cap
+  is 64 so 20 ping/s fits in the 3 s Pong timeout. Quality vectors
+  replay. A sudo netns CI job covers delay, 10% DOWN, 3% MAJOR_LOSS,
+  and loss restore on dual-stack, IPv4-only, and IPv6-only veth.
+  Adaptive raise of `m` stays deferred. MTU discovery stays M16.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.20` (tag object
   `8ce3d0f8ee047e527315809128617e46a3643094`, commit

@@ -20,7 +20,7 @@ fn registry() -> Registry {
 }
 
 fn path(id: u16, state: PathState, srtt_ms: Option<f64>) -> SchedPath {
-    SchedPath { id, state, srtt_ms }
+    SchedPath::new(id, state, srtt_ms)
 }
 
 fn parse_state(value: &str) -> PathState {
@@ -46,13 +46,15 @@ fn paths_from(value: &Value) -> Vec<SchedPath> {
         .as_array()
         .expect("paths")
         .iter()
-        .map(|row| SchedPath {
-            id: row["id"].as_u64().expect("id") as u16,
-            state: parse_state(row["state"].as_str().expect("state")),
-            srtt_ms: match &row["srtt_ms"] {
-                Value::Null => None,
-                other => Some(other.as_f64().expect("srtt_ms")),
-            },
+        .map(|row| {
+            SchedPath::new(
+                row["id"].as_u64().expect("id") as u16,
+                parse_state(row["state"].as_str().expect("state")),
+                match &row["srtt_ms"] {
+                    Value::Null => None,
+                    other => Some(other.as_f64().expect("srtt_ms")),
+                },
+            )
         })
         .collect()
 }

@@ -694,7 +694,7 @@ M4, matching Go.
 | M12 | Scheduler N / N+1 / N+m | M9 | v0.12.x |
 | fauxtun | Unprivileged in-process TUN stand-in | M12 | between M12 and M13 |
 | M13 | Multi-path in process | M10, M11, M12 | v0.14.x |
-| M14 | Loss adaptation | M13 | v0.14.x |
+| M14 | Path quality | M13 | v0.15.x |
 | M15 | Remote netns harness | M10 | v0.15.x |
 | M16 | Per-path MTU discovery | M9 | v0.16.x |
 | M17 | TCP underlay and fallback | M7, M15 | v0.17.x |
@@ -1047,20 +1047,19 @@ cargo test -p octorsvpn-core --test multipath
 
 Metrics: `sched_wasted_copies_total`, `sched_failovers_total{site}`.
 
-### M14 Loss adaptation
+### M14 Path quality
 
-Scope: demote a lossy path and raise `m`, with a hold time. Thresholds
-are TODO in `docs/CONFIG.md`. Do not ship numeric thresholds until that
-TODO is closed or Sean sets local values and the plan records them.
-Until then M14 can land the state machine with thresholds injected by
-the test, and the daemon keeps `adaptive` ineffective.
+Scope: 1000-completed-ping window, quality bands, ping rates, adaptive
+ranking, and `site_state`. Adaptive raise of `m` stays deferred. Notes
+are in [`docs/QUALITY.md`](QUALITY.md).
 
 ```bash
-cargo test -p octorsvpn-core --test adapt
+cargo test -p octorsvpn-core --test quality
+python3 third_party/octovpn-protocol/tools/check_quality.py
 ```
 
-Metrics: `sched_redundancy_changes_total{direction}`,
-`path_demotions_total`.
+Metrics: `path_quality{path}`, `path_quality_changes_total{path,from,to}`,
+`path_loss_ratio{path,family}`, `site_state{site}`.
 
 ### M15 Netns harness
 
@@ -1272,6 +1271,7 @@ Software version, protocol release, and wire version are independent.
   M12 is complete and tagged `v0.12.0`.
   fauxtun is complete and tagged `v0.13.0`.
   M13 is complete and tagged `v0.14.0`.
+  M14 is complete on `dev` and not yet tagged.
   Untagged builds report `v0.14.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
@@ -1437,7 +1437,7 @@ change logs `OVPN-N5007`. `path_mtu_state` is Unknown=0, Probing=1,
 Confirmed=2, Revalidating=3, Failed=4. Wire format and the
 compatibility table are unchanged. Manifest `protocol` is
 `v1.0.0-draft.21`. Scheduler replay follows the Probing-unselectable
-rule. Quality testdata replay stays pending M14. MTU testdata replay
+rule. Quality testdata replay is M14. MTU testdata replay
 stays pending M16.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm

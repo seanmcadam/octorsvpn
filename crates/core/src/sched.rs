@@ -2,13 +2,14 @@
 
 //! M12 scheduler selection. Spec §8.7 at pin draft.21.
 //!
-//! Rank eligible paths by SRTT only. Quality-band ranking stays M14.
+//! Rank eligible paths by quality band, then SRTT, when adaptive is true.
 //! The site loop owns the scheduler: methods take `&mut self` and use
 //! no lock. M13 wires the scheduler into the site loop.
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
 
 use crate::path::PathState;
+use crate::quality::QualityBand;
 
 /// Registry name: times fewer eligible paths existed than `1+m_extra`.
 pub const NAME_SHORTFALL: &str = "sched_shortfall_total";
@@ -82,6 +83,23 @@ pub struct SchedPath {
     pub state: PathState,
     /// Smoothed RTT in milliseconds. `None` means unsampled.
     pub srtt_ms: Option<f64>,
+    /// Quality band. Defaults to UP for M12 vectors.
+    pub quality: QualityBand,
+    /// Completed pings. Zero means unsampled.
+    pub completed: u32,
+}
+
+impl SchedPath {
+    /// M12 snapshot: Up/Probing quality defaults to UP.
+    pub fn new(id: u16, state: PathState, srtt_ms: Option<f64>) -> Self {
+        Self {
+            id,
+            state,
+            srtt_ms,
+            quality: QualityBand::Up,
+            completed: if srtt_ms.is_some() { 1 } else { 0 },
+        }
+    }
 }
 
 /// Scheduler construction or input error. `code` is an `OVPN-` catalog string.
@@ -137,6 +155,8 @@ struct PathSlot {
     id: u16,
     state: PathState,
     srtt_us: Option<u64>,
+    quality: QualityBand,
+    completed: u32,
 }
 
 /// Standalone path selector. Spec §8.7.
@@ -154,6 +174,7 @@ pub struct Scheduler {
     rank0: Option<u16>,
     failovers: u64,
     metrics: Option<SchedMetrics>,
+    adaptive: bool,
 }
 
 impl Scheduler {
@@ -163,7 +184,17 @@ impl Scheduler {
         m: Option<u32>,
         paths: Vec<SchedPath>,
     ) -> Result<Self, SchedError> {
-        Self::build(redundancy, m, paths, None)
+        Self::build(redundancy, m, paths, None, true)
+    }
+
+    /// Same as [`Scheduler::new`] with an explicit `adaptive` flag.
+    pub fn with_adaptive(
+        redundancy: Redundancy,
+        m: Option<u32>,
+        paths: Vec<SchedPath>,
+        adaptive: bool,
+    ) -> Result<Self, SchedError> {
+        Self::build(redundancy, m, paths, None, adaptive)
     }
 
     /// Same as [`Scheduler::new`], counting the pin series for `site`.
@@ -174,8 +205,20 @@ impl Scheduler {
         m: Option<u32>,
         paths: Vec<SchedPath>,
     ) -> Result<Self, String> {
+        Self::with_metrics_adaptive(registry, site, redundancy, m, paths, true)
+    }
+
+    /// Register metrics and take the first selection with `adaptive`.
+    pub fn with_metrics_adaptive(
+        registry: &Registry,
+        site: &str,
+        redundancy: Redundancy,
+        m: Option<u32>,
+        paths: Vec<SchedPath>,
+        adaptive: bool,
+    ) -> Result<Self, String> {
         let metrics = SchedMetrics::register(registry, site)?;
-        Self::build(redundancy, m, paths, Some(metrics)).map_err(|err| err.to_string())
+        Self::build(redundancy, m, paths, Some(metrics), adaptive).map_err(|err| err.to_string())
     }
 
     fn build(
@@ -183,6 +226,7 @@ impl Scheduler {
         m: Option<u32>,
         paths: Vec<SchedPath>,
         metrics: Option<SchedMetrics>,
+        adaptive: bool,
     ) -> Result<Self, SchedError> {
         let extra = m_extra(redundancy, m)?;
         let mut slots = Vec::with_capacity(paths.len());
@@ -197,6 +241,8 @@ impl Scheduler {
                 id: path.id,
                 state: path.state,
                 srtt_us: srtt_us(path.srtt_ms)?,
+                quality: path.quality,
+                completed: path.completed,
             });
         }
         let mut sched = Self {
@@ -212,6 +258,7 @@ impl Scheduler {
             rank0: None,
             failovers: 0,
             metrics,
+            adaptive,
         };
         sched.select_initial();
         Ok(sched)
@@ -234,7 +281,7 @@ impl Scheduler {
             .iter()
             .filter_map(|id| self.paths.iter().find(|path| path.id == *id))
             .collect();
-        chosen.sort_by_key(|path| rank_key(path));
+        chosen.sort_by_key(|path| self.rank_key(path));
         chosen.into_iter().map(|path| path.id).collect()
     }
 
@@ -302,6 +349,24 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Record quality and completed-ping count, then re-rank.
+    pub fn set_quality(
+        &mut self,
+        id: u16,
+        quality: QualityBand,
+        completed: u32,
+    ) -> Result<(), SchedError> {
+        let slot = self
+            .paths
+            .iter_mut()
+            .find(|path| path.id == id)
+            .ok_or_else(|| SchedError::invalid(format!("quality change for unknown path {id}")))?;
+        slot.quality = quality;
+        slot.completed = completed;
+        self.recompute();
+        Ok(())
+    }
+
     fn select_initial(&mut self) {
         let ranked = self.ranked_eligible();
         self.selected = ranked
@@ -345,8 +410,12 @@ impl Scheduler {
             self.publish_selected();
             return;
         }
-        let challenger = ranked(remaining).into_iter().next().expect("challenger");
+        let challenger = ranked(self.adaptive, remaining)
+            .into_iter()
+            .next()
+            .expect("challenger");
         let incumbent = ranked(
+            self.adaptive,
             self.selected
                 .iter()
                 .filter_map(|id| self.paths.iter().find(|path| path.id == *id).cloned())
@@ -355,6 +424,16 @@ impl Scheduler {
         .into_iter()
         .next_back()
         .expect("incumbent");
+        if self.adaptive && challenger.quality.rank() < incumbent.quality.rank() {
+            self.replace(incumbent.id, challenger.id);
+            self.publish_selected();
+            return;
+        }
+        if self.adaptive && challenger.quality != incumbent.quality {
+            self.reset_streak();
+            self.publish_selected();
+            return;
+        }
         if challenger.srtt_us.is_some() && incumbent.srtt_us.is_none() {
             self.replace(incumbent.id, challenger.id);
             self.publish_selected();
@@ -386,11 +465,14 @@ impl Scheduler {
 
     fn fill_vacancies(&mut self) -> bool {
         let mut changed = false;
-        self.selected.retain(|id| {
-            self.paths
-                .iter()
-                .any(|path| path.id == *id && eligible(path.state))
-        });
+        let adaptive = self.adaptive;
+        let eligible_ids: Vec<u16> = self
+            .paths
+            .iter()
+            .filter(|path| path.state == PathState::Up && (!adaptive || path.quality.usable()))
+            .map(|path| path.id)
+            .collect();
+        self.selected.retain(|id| eligible_ids.contains(id));
         while self.selected.len() < self.want {
             let remaining: Vec<PathSlot> = self
                 .eligible()
@@ -398,7 +480,7 @@ impl Scheduler {
                 .filter(|path| !self.selected.contains(&path.id))
                 .cloned()
                 .collect();
-            let Some(best) = ranked(remaining).into_iter().next() else {
+            let Some(best) = ranked(self.adaptive, remaining).into_iter().next() else {
                 break;
             };
             self.selected.push(best.id);
@@ -465,30 +547,49 @@ impl Scheduler {
     fn eligible(&self) -> Vec<&PathSlot> {
         self.paths
             .iter()
-            .filter(|path| eligible(path.state))
+            .filter(|path| self.eligible_slot(path))
             .collect()
+    }
+
+    fn eligible_slot(&self, path: &PathSlot) -> bool {
+        if path.state != PathState::Up {
+            return false;
+        }
+        !self.adaptive || path.quality.usable()
     }
 
     fn ranked_eligible(&self) -> Vec<&PathSlot> {
         let mut paths = self.eligible();
-        paths.sort_by_key(|path| rank_key(path));
+        paths.sort_by_key(|path| self.rank_key(path));
         paths
     }
-}
 
-fn eligible(state: PathState) -> bool {
-    matches!(state, PathState::Up)
-}
-
-fn rank_key(path: &PathSlot) -> (u8, u64, u16) {
-    match path.srtt_us {
-        Some(us) => (0, us, path.id),
-        None => (1, 0, path.id),
+    fn rank_key(&self, path: &PathSlot) -> (u8, u8, u64, u16) {
+        let band = if self.adaptive {
+            path.quality.rank()
+        } else {
+            0
+        };
+        let sampled = if path.completed > 0 && path.srtt_us.is_some() {
+            0
+        } else {
+            1
+        };
+        let srtt = path.srtt_us.unwrap_or(0);
+        (band, sampled, srtt, path.id)
     }
 }
 
-fn ranked(mut paths: Vec<PathSlot>) -> Vec<PathSlot> {
-    paths.sort_by_key(rank_key);
+fn ranked(adaptive: bool, mut paths: Vec<PathSlot>) -> Vec<PathSlot> {
+    paths.sort_by_key(|path| {
+        let band = if adaptive { path.quality.rank() } else { 0 };
+        let sampled = if path.completed > 0 && path.srtt_us.is_some() {
+            0
+        } else {
+            1
+        };
+        (band, sampled, path.srtt_us.unwrap_or(0), path.id)
+    });
     paths
 }
 
