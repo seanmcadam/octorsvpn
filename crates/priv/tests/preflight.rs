@@ -51,6 +51,15 @@ fn loop_sink_generator_need_no_caps() {
 }
 
 #[test]
+fn fauxtun_needs_no_caps() {
+    let config = load_path(config_examples_dir().join("valid-fauxtun.json")).expect("fauxtun");
+    let required = required_from_config(&config);
+    assert!(required.caps().is_empty(), "{required:?}");
+    let report = run_preflight(&config, &empty_caps()).expect("preflight");
+    assert!(report.ok, "{report:?}");
+}
+
+#[test]
 fn tun_without_precreated_needs_net_admin() {
     let config =
         load_path(config_examples_dir().join("valid-dual-stack.json")).expect("dual-stack");

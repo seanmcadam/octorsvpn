@@ -1019,6 +1019,8 @@ optional expect, default `mtu` 1500. Invalid injected frames are
 counted and dropped (`OVPN-W9004`). Replay every `vectors/faux/`
 script for `fauxtun` byte for byte. `tools/check_faux.py` checks those
 scripts. Do not implement this device before M12 lands.
+  Implemented after M12. Device replay of every `vectors/faux`
+  fauxtun script is enabled. fauxtap stays pending.
 
 ```bash
 cargo test -p octorsvpn-endpoint --test fauxtun
@@ -1261,6 +1263,7 @@ Software version, protocol release, and wire version are independent.
   M10 is complete and tagged `v0.10.0`.
   M11 is complete and tagged `v0.11.0`.
   M12 is complete and tagged `v0.12.0`.
+  fauxtun is implemented and untagged.
   Untagged builds report `v0.12.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased

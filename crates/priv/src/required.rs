@@ -87,11 +87,12 @@ fn consider_endpoint(required: &mut Required, endpoint: &Endpoint) {
     match endpoint.kind {
         EndpointKind::Loop | EndpointKind::Sink | EndpointKind::Generator => {}
         EndpointKind::Tun | EndpointKind::Tap => {
-            if endpoint.precreated {
+            // Spec §14: fauxtun and fauxtap need no CAP_NET_ADMIN.
+            if endpoint.faux.is_none() && endpoint.precreated {
                 required.degraded_candidates.push(DegradedEndpoint {
                     name: endpoint.name.clone(),
                 });
-            } else {
+            } else if endpoint.faux.is_none() {
                 required.requirements.push(Requirement {
                     cap: Capability::NetAdmin,
                     subject: endpoint.name.clone(),

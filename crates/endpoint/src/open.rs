@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Open loop, sink, and generator endpoints from a loaded config.
+//! Open loop, sink, generator, and fauxtun endpoints from a loaded config.
 
 use std::sync::Arc;
 
-use octorsvpn_config::{Config, Endpoint as ConfigEndpoint, EndpointKind};
+use octorsvpn_config::{Config, Endpoint as ConfigEndpoint, EndpointKind, FauxKind};
 use octorsvpn_core::Clock;
 use octorsvpn_metrics::Registry;
 
 use crate::Endpoint;
+use crate::fauxtun::FauxTun;
 use crate::generate::Generator;
 use crate::r#loop::Loop;
 use crate::sink::Sink;
 
-/// One opened M6 endpoint. TUN, TAP, and proxy stay closed until later
-/// milestones.
+/// One opened endpoint. OS TUN, TAP, and proxy stay closed until later
+/// milestones. A `tun` with `device.type: fauxtun` opens here.
 pub struct OpenedEndpoint {
     /// Config name.
     pub name: String,
@@ -24,7 +25,8 @@ pub struct OpenedEndpoint {
     pub endpoint: Box<dyn Endpoint>,
 }
 
-/// Open every loop, sink, and generator in `config`. Other types are skipped.
+/// Open every loop, sink, generator, and fauxtun in `config`. Other types
+/// are skipped.
 pub fn open_config_endpoints(
     config: &Config,
     clock: Arc<dyn Clock>,
@@ -73,7 +75,16 @@ fn open_one(
                 registry,
             )?)
         }
-        EndpointKind::Tun | EndpointKind::Tap | EndpointKind::Proxy => return Ok(None),
+        EndpointKind::Tun => {
+            let Some(faux) = endpoint.faux.as_ref() else {
+                return Ok(None);
+            };
+            if faux.kind != FauxKind::Tun {
+                return Ok(None);
+            }
+            Box::new(FauxTun::open(&endpoint.name, faux, clock, registry)?)
+        }
+        EndpointKind::Tap | EndpointKind::Proxy => return Ok(None),
     };
     Ok(Some(OpenedEndpoint {
         name: endpoint.name.clone(),

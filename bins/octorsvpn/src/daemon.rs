@@ -137,20 +137,26 @@ async fn run_async(
             } else {
                 None
             };
-            let mut runtime = Runtime::open(
+            let mut runtime = Runtime::open_with_logger(
                 config,
                 Arc::clone(&registry),
                 Arc::clone(&clock),
                 VERSION,
                 state_dir,
+                Some(logger.clone()),
             )?;
             for endpoint in config_endpoints(config) {
+                let faux_tun = endpoint
+                    .faux
+                    .as_ref()
+                    .is_some_and(|faux| faux.kind == octorsvpn_config::FauxKind::Tun);
                 if matches!(
                     endpoint.kind,
                     octorsvpn_config::EndpointKind::Loop
                         | octorsvpn_config::EndpointKind::Sink
                         | octorsvpn_config::EndpointKind::Generator
-                ) {
+                ) || faux_tun
+                {
                     logger.emit_catalog(
                         Level::Notice,
                         "OVPN-N9001",

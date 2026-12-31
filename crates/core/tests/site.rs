@@ -611,6 +611,14 @@ fn saturated_site_send_keeps_the_packet() {
 }
 
 #[test]
+fn finish_endpoints_uses_the_default_site_endpoint_hook() {
+    let registry = registry();
+    let mut site =
+        SiteLoop::new(&registry, "east", Vec::new(), vec![Box::new(Echo::new())]).expect("site");
+    site.finish_endpoints().expect("finish");
+}
+
+#[test]
 fn site_accessors_and_out_of_range_datagram() {
     let registry = registry();
     let clock = FakeClock::new();

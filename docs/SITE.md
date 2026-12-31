@@ -33,7 +33,7 @@ no CLI status command. The HTTP metrics API is O2.
 
 | Piece | Behaviour |
 | --- | --- |
-| `octorsvpn run [--metrics FILE] [PATH]` | Opens every configured UDP path and every loop, sink, and generator. |
+| `octorsvpn run [--metrics FILE] [PATH]` | Opens every configured UDP path and every loop, sink, generator, and fauxtun. |
 | `octorsvpn run` | No config: starts with no paths. |
 | `sd_notify` | If `NOTIFY_SOCKET` is set, send `READY=1` after paths and endpoints open and `STOPPING=1` on shutdown. Abstract `@` sockets are supported. |
 | `SIGHUP` | Reload config. Log settings apply live. TLS and allowlist changes are logged only. Any other change logs that a restart is required. A bad config logs the error and keeps the old config. |

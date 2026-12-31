@@ -30,6 +30,10 @@ impl SiteEndpoint for LiveEndpoint {
     fn write_packet(&mut self, packet: &[u8]) -> bool {
         self.inner.write_packet(packet).is_ok()
     }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.inner.finish()
+    }
 }
 
 struct BoundPath {
@@ -75,6 +79,19 @@ impl Runtime {
         clock: Arc<dyn Clock>,
         version: impl Into<String>,
         state_dir: Option<String>,
+    ) -> Result<Self, String> {
+        Self::open_with_logger(config, registry, clock, version, state_dir, None)
+    }
+
+    /// Open paths and endpoints, attaching `logger` to devices that emit
+    /// catalog records (`OVPN-W9004` for fauxtun).
+    pub fn open_with_logger(
+        config: &Config,
+        registry: Arc<Registry>,
+        clock: Arc<dyn Clock>,
+        version: impl Into<String>,
+        state_dir: Option<String>,
+        logger: Option<octorsvpn_log::Logger>,
     ) -> Result<Self, String> {
         let version = version.into();
         let mut runtime = Self::empty(Arc::clone(&registry), Arc::clone(&clock), version.clone());
@@ -170,7 +187,12 @@ impl Runtime {
                 endpoint_cfgs = config.endpoints.clone();
                 claimed_top = true;
             }
-            let endpoints = open_site_endpoints(&endpoint_cfgs, Arc::clone(&clock), &registry)?;
+            let endpoints = open_site_endpoints(
+                &endpoint_cfgs,
+                Arc::clone(&clock),
+                &registry,
+                logger.clone(),
+            )?;
             let site = SiteLoop::new(&registry, site_cfg.name.clone(), live_paths, endpoints)?;
             runtime.sites.push(site);
         }
@@ -179,6 +201,11 @@ impl Runtime {
             let mut loose_cfg = config.clone();
             loose_cfg.sites.clear();
             runtime.loose = open_config_endpoints(&loose_cfg, clock, &registry)?;
+            if let Some(logger) = logger {
+                for item in &mut runtime.loose {
+                    item.endpoint.attach_logger(logger.clone());
+                }
+            }
         }
 
         Ok(runtime)
@@ -278,6 +305,17 @@ impl Runtime {
                 }
             }
         }
+        self.finish_endpoints()
+    }
+
+    /// Flush fauxtun capture files and check optional expect files.
+    pub fn finish_endpoints(&mut self) -> Result<(), String> {
+        for site in &mut self.sites {
+            site.finish_endpoints()?;
+        }
+        for item in &mut self.loose {
+            item.endpoint.finish()?;
+        }
         Ok(())
     }
 
@@ -310,6 +348,7 @@ fn open_site_endpoints(
     list: &[ConfigEndpoint],
     clock: Arc<dyn Clock>,
     registry: &Registry,
+    logger: Option<octorsvpn_log::Logger>,
 ) -> Result<Vec<Box<dyn SiteEndpoint>>, String> {
     if list.is_empty() {
         return Ok(Vec::new());
@@ -319,7 +358,10 @@ fn open_site_endpoints(
     let opened = open_config_endpoints(&config, clock, registry)?;
     Ok(opened
         .into_iter()
-        .map(|item| {
+        .map(|mut item| {
+            if let Some(logger) = logger.clone() {
+                item.endpoint.attach_logger(logger);
+            }
             Box::new(LiveEndpoint {
                 inner: item.endpoint,
             }) as Box<dyn SiteEndpoint>
