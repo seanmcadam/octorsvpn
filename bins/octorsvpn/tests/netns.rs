@@ -438,7 +438,6 @@ impl Drop for Proc {
 }
 
 struct Snap {
-    generated_at: String,
     series: Vec<Value>,
 }
 
@@ -446,18 +445,11 @@ impl Snap {
     fn load(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path).map_err(|err| err.to_string())?;
         let value: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
-        let generated_at = value["generated_at"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
         let series = value["series"]
             .as_array()
             .cloned()
             .ok_or_else(|| "series missing".to_string())?;
-        Ok(Self {
-            generated_at,
-            series,
-        })
+        Ok(Self { series })
     }
 
     fn metric(&self, name: &str) -> Option<f64> {
@@ -617,20 +609,15 @@ impl Pair {
 }
 
 fn refresh_metrics(path: &Path, pid: u32) {
-    let before = Snap::load(path)
-        .ok()
-        .map(|snap| snap.generated_at)
-        .unwrap_or_default();
+    let before = fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let _ = Command::new("kill")
         .args(["-USR1", &pid.to_string()])
         .status();
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         thread::sleep(Duration::from_millis(40));
-        if let Ok(snap) = Snap::load(path)
-            && !snap.generated_at.is_empty()
-            && snap.generated_at != before
-        {
+        let after = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        if after.is_some() && after != before && Snap::load(path).is_ok() {
             return;
         }
     }
