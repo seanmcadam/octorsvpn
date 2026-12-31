@@ -166,11 +166,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y iproute2
-          sudo modprobe sch_netem || true
-          sudo ip link add octo-netem-probe type dummy
-          sudo ip link set octo-netem-probe up
-          sudo tc qdisc add dev octo-netem-probe root netem loss 1%
-          sudo ip link del octo-netem-probe
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || true
+          sudo modprobe sch_netem
+          sudo modprobe dummy || true
 
       - name: Build netns tests
         run: cargo test -p octorsvpn --test netns --no-run
