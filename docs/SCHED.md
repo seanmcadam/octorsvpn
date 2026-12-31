@@ -33,7 +33,8 @@ Invalid combinations are `OVPN-E2001`: `n` or `n+1` with `m` set,
 | Shortfall | Select every eligible path and increment `sched_shortfall_total`. |
 | Re-rank | Every RTT sample and every eligibility change. No ticker. |
 | Ownership | The site loop owns the scheduler. `Scheduler` has no `Mutex`. |
-| Site loop | Not wired in M12. M13 sends copies on the selected paths. |
+| Site loop | M13 observes path state and SRTT, then sends copies on the selected paths. |
+| Failover | `sched_failovers_total{site}` increments when the rank-0 path changes after the first selection. |
 
 Quality-band ranking from draft.19 stays M14. Until then ranking is
 SRTT only, matching `testdata/sched`.
@@ -53,3 +54,5 @@ and `ipv6` labels.
 - `sched_shortfall_total{site}`
 - `sched_reselect_total{site}`
 - `sched_selected_paths{site}`
+- `sched_failovers_total{site}`
+- `sched_wasted_copies_total{site}`

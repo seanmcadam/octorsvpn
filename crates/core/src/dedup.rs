@@ -4,8 +4,8 @@
 //!
 //! One [`Window`] tracks one origin Session. The site loop owns the
 //! window: [`Window::check`] takes `&mut self` and uses no lock. The
-//! per-remote-site table lands in M13. This module is not wired into
-//! the site receive path.
+//! M13 keeps one window per configured remote site and calls it on
+//! receive before endpoint delivery.
 
 use octorsvpn_metrics::{Counter, Labels, Registry};
 

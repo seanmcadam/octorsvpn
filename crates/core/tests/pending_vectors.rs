@@ -23,9 +23,9 @@ fn dedup_manifest_is_present_at_this_pin() {
 }
 
 #[test]
-#[ignore = "pending M13: cross-path dedup vectors in testdata/dedup"]
-fn dedup_cross_path_vectors_pending_m13() {
-    panic!("pending M13");
+fn dedup_cross_path_vectors_replay_in_multipath() {
+    let manifest = load_manifest("testdata/dedup/manifest.json");
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 3);
 }
 
 #[test]

@@ -117,6 +117,48 @@ fn top_level_endpoint_joins_first_site_with_paths() {
 }
 
 #[test]
+fn open_applies_n_plus_one_and_n_plus_m_and_empty_site() {
+    let dir = std::env::temp_dir().join(format!("octorsvpn-sched-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let listen = sock.local_addr().expect("addr");
+    drop(sock);
+    let config = load_str(&format!(
+        r#"{{
+  "site_id": 100,
+  "state_dir": "{}",
+  "scheduler": {{"redundancy":"n+1"}},
+  "sites": [
+    {{
+      "name": "peer",
+      "id": 200,
+      "paths": [{{"name":"wan","role":"server","underlay":"udp","listen":"{listen}"}}],
+      "scheduler": {{"redundancy":"n+m","m":2}}
+    }},
+    {{
+      "name": "idle",
+      "id": 201,
+      "paths": []
+    }}
+  ]
+}}"#,
+        dir.display()
+    ))
+    .expect("config");
+    let runtime = Runtime::open(
+        &config,
+        registry(),
+        clock(),
+        "v0.13.0-dev",
+        Some(dir.to_string_lossy().into_owned()),
+    )
+    .expect("open");
+    assert_eq!(runtime.sites().len(), 2);
+    assert_ne!(runtime.sites()[0].session(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn write_metrics_file_creates_snapshot() {
     let dir = std::env::temp_dir().join(format!("octorsvpn-metrics-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

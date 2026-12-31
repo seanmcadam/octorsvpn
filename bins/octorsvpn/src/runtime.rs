@@ -8,10 +8,14 @@
 use std::sync::Arc;
 
 use octorsvpn_compat::DenyRow;
-use octorsvpn_config::{Config, Endpoint as ConfigEndpoint, PathRole, UnderlayKind, load_str};
+use octorsvpn_config::{
+    Config, Endpoint as ConfigEndpoint, PathRole, Redundancy as ConfigRedundancy, UnderlayKind,
+    load_str,
+};
 use octorsvpn_core::{
     Clock, Family, Handshake, HandshakeConfig, HandshakePath, LivePath, LivenessConfig, Path,
-    PathError, PathIds, SiteEndpoint, SiteLoop, load_or_create, random_session, random_u64,
+    PathError, PathIds, Redundancy, SiteEndpoint, SiteLoop, load_or_create, random_session,
+    random_u64,
 };
 use octorsvpn_endpoint::{Endpoint, OpenedEndpoint, open_config_endpoints};
 use octorsvpn_metrics::Registry;
@@ -122,6 +126,11 @@ impl Runtime {
         for site_cfg in &config.sites {
             let mut live_paths = Vec::new();
             let site_index = runtime.sites.len();
+            let session = if site_cfg.paths.is_empty() {
+                1
+            } else {
+                random_session()?
+            };
             for path_cfg in &site_cfg.paths {
                 if path_cfg.underlay != UnderlayKind::Udp {
                     return Err(format!(
@@ -147,7 +156,6 @@ impl Runtime {
                     octorsvpn_underlay::Family::Ipv4 => Family::Ipv4,
                     octorsvpn_underlay::Family::Ipv6 => Family::Ipv6,
                 };
-                let session = random_session()?;
                 let path_id = ids.assign();
                 let path = Path::new(
                     &registry,
@@ -193,7 +201,16 @@ impl Runtime {
                 &registry,
                 logger.clone(),
             )?;
-            let site = SiteLoop::new(&registry, site_cfg.name.clone(), live_paths, endpoints)?;
+            let sched = config.scheduler_for_site(site_cfg);
+            let (redundancy, m) = site_redundancy(sched.redundancy, sched.m);
+            let site = SiteLoop::open(
+                &registry,
+                site_cfg.name.clone(),
+                live_paths,
+                endpoints,
+                redundancy,
+                m,
+            )?;
             runtime.sites.push(site);
         }
 
@@ -341,6 +358,14 @@ impl Runtime {
     /// Loose endpoints opened when no site claimed them.
     pub fn loose(&self) -> &[OpenedEndpoint] {
         &self.loose
+    }
+}
+
+fn site_redundancy(redundancy: ConfigRedundancy, m: u32) -> (Redundancy, Option<u32>) {
+    match redundancy {
+        ConfigRedundancy::N => (Redundancy::N, None),
+        ConfigRedundancy::NPlus1 => (Redundancy::NPlus1, None),
+        ConfigRedundancy::NPlusM => (Redundancy::NPlusM, Some(m)),
     }
 }
 

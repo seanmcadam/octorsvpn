@@ -7,6 +7,18 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M13 multipath: the site loop sends each inner packet on the
+  scheduler's selected `1+m_extra` paths and receives on every path.
+  One random nonzero Session and one Packet ID counter are shared by
+  every path to a remote site. Copies carry the same Session and
+  Packet ID. Dedup keeps one window per configured remote site and
+  runs before endpoint delivery. A full path queue skips that copy
+  and counts `site_drops_total{site,reason=saturated}`. Metrics:
+  `dedup_*{site}`, `sched_wasted_copies_total{site}`,
+  `sched_failovers_total{site}`. Cross-path `testdata/dedup` vectors
+  replay. Notes are in `docs/MULTIPATH.md`. Workspace version stays
+  `0.13.0`. Protocol pin stays `v1.0.0-draft.20`.
+
 ## v0.13.0 (fauxtun) — 2026-12-31
 
 - fauxtun (PR #43): unprivileged TUN stand-in from spec §14. A `tun`

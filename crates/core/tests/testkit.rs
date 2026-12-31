@@ -177,6 +177,28 @@ fn impairment_rejects_probability_outside_unit_interval() {
 }
 
 #[test]
+fn impairment_set_loss_is_read_on_the_next_send() {
+    let clock = FakeClock::new();
+    let shim = ImpairmentShim::new(
+        clock,
+        ImpairmentConfig {
+            loss: 0.0,
+            seed: 1,
+            ..ImpairmentConfig::default()
+        },
+    )
+    .expect("shim");
+    assert_eq!(shim.loss(), 0.0);
+    shim.set_loss(1.0).expect("loss");
+    assert_eq!(shim.loss(), 1.0);
+    shim.send(&payload(1));
+    assert!(shim.recv_ready().is_empty());
+    assert_eq!(shim.dropped(), 1);
+    let err = shim.set_loss(1.5).expect_err("bad loss");
+    assert!(err.contains("outside 0.0..=1.0"), "{err}");
+}
+
+#[test]
 fn impairment_reorder_swaps_delivery_order() {
     let clock = FakeClock::new();
     let shim = ImpairmentShim::new(
