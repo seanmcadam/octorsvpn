@@ -453,11 +453,11 @@ pub fn validate_fauxtun(frame: &[u8], mtu: u16) -> Option<InvalidReason> {
 
 fn ipv4_checksum(header: &[u8]) -> u16 {
     let mut sum = 0u32;
-    let mut chunks = header.chunks_exact(2);
-    for chunk in &mut chunks {
-        sum += u32::from(u16::from_be_bytes([chunk[0], chunk[1]]));
+    let (chunks, remainder) = header.as_chunks::<2>();
+    for chunk in chunks {
+        sum += u32::from(u16::from_be_bytes(*chunk));
     }
-    if let Some(&last) = chunks.remainder().first() {
+    if let Some(&last) = remainder.first() {
         sum += u32::from(last) << 8;
     }
     while sum > 0xffff {
@@ -526,7 +526,7 @@ pub fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(hex.len() / 2);
     let bytes = hex.as_bytes();
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         out.push((from_hex(pair[0])? << 4) | from_hex(pair[1])?);
     }
     Ok(out)
