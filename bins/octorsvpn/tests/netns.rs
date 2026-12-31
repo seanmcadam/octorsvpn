@@ -551,63 +551,68 @@ fn settle(pair: &Pair) {
 }
 
 fn run_family(family: Family) {
-    let pair = Pair::start(family);
-    pair._ns.netem(&["delay", "80ms", "limit", "1000"]);
-    let rtt = wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_rtt_seconds",
-        WAIT,
-        |value| (0.060..=0.150).contains(&value),
-    );
-    assert!(
-        (0.060..=0.150).contains(&rtt),
-        "{} delay rtt {rtt}",
-        family.tag()
-    );
-    pair._ns.clear_qdisc();
+    {
+        let pair = Pair::start(family);
+        pair._ns.netem(&["delay", "80ms", "limit", "1000"]);
+        let rtt = wait_metric(
+            &pair.metrics,
+            pair.pid(),
+            "path_rtt_seconds",
+            WAIT,
+            |value| (0.060..=0.150).contains(&value),
+        );
+        assert!(
+            (0.060..=0.150).contains(&rtt),
+            "{} delay rtt {rtt}",
+            family.tag()
+        );
+    }
 
-    pair._ns.netem(&["loss", "10%"]);
-    settle(&pair);
-    let snap = Snap::load(&pair.metrics).expect("metrics");
-    let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
-    let quality = snap.metric("path_quality").expect("path_quality");
-    assert!(loss >= 0.050, "{} loss {loss}", family.tag());
-    assert_eq!(quality, 4.0, "{} quality {quality}", family.tag());
-    pair._ns.clear_qdisc();
+    {
+        let pair = Pair::start(family);
+        pair._ns.netem(&["loss", "10%"]);
+        settle(&pair);
+        let snap = Snap::load(&pair.metrics).expect("metrics");
+        let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
+        let quality = snap.metric("path_quality").expect("path_quality");
+        assert!(loss >= 0.050, "{} loss {loss}", family.tag());
+        assert_eq!(quality, 4.0, "{} quality {quality}", family.tag());
+    }
 
-    // Let the window recover before the 3% band check.
-    settle(&pair);
+    {
+        let pair = Pair::start(family);
+        pair._ns.netem(&["loss", "3%"]);
+        settle(&pair);
+        let snap = Snap::load(&pair.metrics).expect("metrics");
+        let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
+        let quality = snap.metric("path_quality").expect("path_quality");
+        assert!(
+            (0.020..0.050).contains(&loss),
+            "{} major loss {loss}",
+            family.tag()
+        );
+        assert_eq!(quality, 3.0, "{} quality {quality}", family.tag());
+    }
 
-    pair._ns.netem(&["loss", "3%"]);
-    settle(&pair);
-    let snap = Snap::load(&pair.metrics).expect("metrics");
-    let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
-    let quality = snap.metric("path_quality").expect("path_quality");
-    assert!(
-        (0.020..0.050).contains(&loss),
-        "{} major loss {loss}",
-        family.tag()
-    );
-    assert_eq!(quality, 3.0, "{} quality {quality}", family.tag());
-    pair._ns.clear_qdisc();
-
-    pair._ns.netem(&["loss", "100%"]);
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_state",
-        Duration::from_secs(20),
-        |value| value == 0.0,
-    );
-    pair._ns.clear_qdisc();
-    wait_metric(
-        &pair.metrics,
-        pair.pid(),
-        "path_state",
-        Duration::from_secs(40),
-        |value| value == 3.0,
-    );
+    {
+        let pair = Pair::start(family);
+        pair._ns.netem(&["loss", "100%"]);
+        wait_metric(
+            &pair.metrics,
+            pair.pid(),
+            "path_state",
+            Duration::from_secs(20),
+            |value| value == 0.0,
+        );
+        pair._ns.clear_qdisc();
+        wait_metric(
+            &pair.metrics,
+            pair.pid(),
+            "path_state",
+            Duration::from_secs(40),
+            |value| value == 3.0,
+        );
+    }
 }
 
 #[test]
