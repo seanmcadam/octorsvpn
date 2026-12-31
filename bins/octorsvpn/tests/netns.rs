@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Netns delay, loss, and restore checks. Spec TESTING.md.
+//! M15 netns harness: baseline, delay, loss, and restore. Spec TESTING.md.
 //! Local runs skip without root, `ip`, or `tc`. CI runs this with sudo.
 
 use std::fs;
@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 const WAIT: Duration = Duration::from_secs(20);
-const WINDOW_SETTLE: Duration = Duration::from_secs(120);
+const LOSS_MIN: Duration = Duration::from_secs(100);
+const LOSS_MAX: Duration = Duration::from_secs(180);
+const BASELINE_COUNT: f64 = 10_000.0;
 
 fn have_cmd(name: &str) -> bool {
     ["/usr/sbin", "/sbin", "/usr/bin", "/bin"]
@@ -147,7 +149,7 @@ impl Netns {
             run(&["ip", "netns", "exec", ns, "ip", "link", "set", dev, "up"]);
         }
         match family {
-            Family::Dual | Family::V4 => {
+            Family::Dual | Family::Dual6 | Family::V4 => {
                 run(&[
                     "ip",
                     "netns",
@@ -176,7 +178,7 @@ impl Netns {
             Family::V6 => {}
         }
         match family {
-            Family::Dual | Family::V6 => {
+            Family::Dual | Family::Dual6 | Family::V6 => {
                 run(&[
                     "ip",
                     "netns",
@@ -260,6 +262,7 @@ impl Drop for Netns {
 #[derive(Clone, Copy)]
 enum Family {
     Dual,
+    Dual6,
     V4,
     V6,
 }
@@ -268,35 +271,51 @@ impl Family {
     fn tag(self) -> &'static str {
         match self {
             Self::Dual => "dual",
+            Self::Dual6 => "dual6",
             Self::V4 => "v4",
             Self::V6 => "v6",
+        }
+    }
+
+    fn link(self) -> Family {
+        match self {
+            Self::Dual6 => Self::Dual,
+            other => other,
         }
     }
 
     fn listen(self) -> &'static str {
         match self {
             Self::Dual | Self::V4 => "10.80.0.2:48000",
-            Self::V6 => "[fd00:80::2]:48000",
+            Self::Dual6 | Self::V6 => "[fd00:80::2]:48000",
         }
     }
 
     fn remote(self) -> &'static str {
-        match self {
-            Self::Dual | Self::V4 => "10.80.0.2:48000",
-            Self::V6 => "[fd00:80::2]:48000",
-        }
+        self.listen()
     }
 
     fn inner(self) -> &'static str {
         match self {
-            Self::V6 => "ipv6",
+            Self::Dual6 | Self::V6 => "ipv6",
             Self::Dual | Self::V4 => "ipv4",
         }
+    }
+
+    fn underlay(self) -> &'static str {
+        self.inner()
     }
 }
 
 fn daemon_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_octorsvpn"))
+}
+
+fn peer_bin() -> PathBuf {
+    daemon_bin()
+        .parent()
+        .expect("bin dir")
+        .join("octorsvpn-peer")
 }
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -331,7 +350,7 @@ fn server_config(family: Family, state: &Path) -> String {
     )
 }
 
-fn client_config(family: Family, state: &Path) -> String {
+fn client_config(family: Family, state: &Path, rate: u64, count: u64) -> String {
     format!(
         r#"{{
   "site_id": 100,
@@ -340,7 +359,7 @@ fn client_config(family: Family, state: &Path) -> String {
     "name": "peer",
     "id": 200,
     "paths": [{{"name":"wan","role":"client","underlay":"udp","remote":"{}"}}],
-    "endpoints": [{{"name":"gen0","type":"generator","packet_size":64,"rate_pps":20,"count":1000000,"family":"{}"}}]
+    "endpoints": [{{"name":"gen0","type":"generator","packet_size":128,"rate_pps":{rate},"count":{count},"family":"{}"}}]
   }}]
 }}
 "#,
@@ -393,7 +412,7 @@ impl Proc {
                 Ok(0) => break,
                 Ok(_) => {
                     seen.push_str(&line);
-                    if seen.contains("OVPN-N1001") {
+                    if seen.contains("OVPN-N1001") || seen.contains("octorsvpn-peer ready") {
                         thread::spawn(move || {
                             let mut rest = String::new();
                             let _ = std::io::Read::read_to_string(&mut reader, &mut rest);
@@ -439,6 +458,29 @@ impl Snap {
             .find(|sample| sample["name"] == name)
             .and_then(|sample| sample["value"].as_f64())
     }
+
+    fn labeled(&self, name: &str, label: &str, value: &str) -> Option<f64> {
+        self.series.iter().find_map(|sample| {
+            if sample["name"] == name && sample["labels"][label] == value {
+                sample["value"].as_f64()
+            } else {
+                None
+            }
+        })
+    }
+
+    fn require(&self, name: &str) -> f64 {
+        self.metric(name)
+            .unwrap_or_else(|| panic!("missing metric {name}"))
+    }
+
+    fn sum(&self, name: &str) -> f64 {
+        self.series
+            .iter()
+            .filter(|sample| sample["name"] == name)
+            .map(|sample| sample["value"].as_f64().unwrap_or(0.0))
+            .sum()
+    }
 }
 
 fn wait_metric(
@@ -476,11 +518,16 @@ struct Pair {
     _server: Proc,
     client: Proc,
     metrics: PathBuf,
+    server_metrics: Option<PathBuf>,
 }
 
 impl Pair {
     fn start(family: Family) -> Self {
-        let ns = Netns::open(family.tag(), family);
+        Self::open(family, false, 20, 1_000_000)
+    }
+
+    fn open(family: Family, peer: bool, rate: u64, count: u64) -> Self {
+        let ns = Netns::open(family.tag(), family.link());
         let dir = temp_dir(family.tag());
         let server_state = dir.join("server-state");
         let client_state = dir.join("client-state");
@@ -489,19 +536,41 @@ impl Pair {
         let server_cfg = dir.join("server.json");
         let client_cfg = dir.join("client.json");
         write_config(&server_cfg, &server_config(family, &server_state));
-        write_config(&client_cfg, &client_config(family, &client_state));
+        write_config(
+            &client_cfg,
+            &client_config(family, &client_state, rate, count),
+        );
         let server_metrics = dir.join("server.json.metrics");
         let client_metrics = dir.join("client.json.metrics");
-        let mut server = Proc::start(
-            &ns.b,
-            &daemon_bin(),
-            &[
-                "run",
-                "--metrics",
-                server_metrics.to_str().unwrap(),
-                server_cfg.to_str().unwrap(),
-            ],
-        );
+        let mut server = if peer {
+            let bin = peer_bin();
+            assert!(bin.is_file(), "missing {}", bin.display());
+            Proc::start(
+                &ns.b,
+                &bin,
+                &[
+                    "--mode",
+                    "loop",
+                    "--listen",
+                    family.listen(),
+                    "--site-id",
+                    "200",
+                    "--peer-site-id",
+                    "100",
+                ],
+            )
+        } else {
+            Proc::start(
+                &ns.b,
+                &daemon_bin(),
+                &[
+                    "run",
+                    "--metrics",
+                    server_metrics.to_str().unwrap(),
+                    server_cfg.to_str().unwrap(),
+                ],
+            )
+        };
         server.wait_ready();
         let mut client = Proc::start(
             &ns.a,
@@ -526,6 +595,7 @@ impl Pair {
             _server: server,
             client,
             metrics: client_metrics,
+            server_metrics: if peer { None } else { Some(server_metrics) },
         }
     }
 
@@ -541,13 +611,82 @@ impl Pair {
     }
 }
 
-fn settle(pair: &Pair) {
-    let deadline = Instant::now() + WINDOW_SETTLE;
+fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -> bool {
+    let start = Instant::now();
+    let deadline = start + LOSS_MAX;
     while Instant::now() < deadline {
         pair.refresh();
+        let snap = Snap::load(&pair.metrics).expect("metrics");
+        let state = snap.require("path_state");
+        let quality = snap.require("path_quality");
+        let ratio = snap.require("path_loss_ratio");
+        assert_eq!(state, 3.0, "path_state={state} during loss settle, want Up");
+        if start.elapsed() >= LOSS_MIN
+            && quality == want_quality
+            && ratio >= min_ratio
+            && ratio <= max_ratio
+        {
+            return true;
+        }
         thread::sleep(Duration::from_secs(1));
     }
+    false
+}
+
+fn run_baseline(family: Family, peer: bool) {
+    let pair = Pair::open(family, peer, 2000, 50_000);
+    wait_metric(&pair.metrics, pair.pid(), "path_state", WAIT, |value| {
+        value == 3.0
+    });
     pair.refresh();
+    let before = Snap::load(&pair.metrics).expect("metrics");
+    let sent0 = before.sum("gen_sent_total");
+    let recv0 = before.sum("gen_received_total");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut sent = sent0;
+    let mut recv = recv0;
+    let _ = (sent, recv);
+    while Instant::now() < deadline {
+        pair.refresh();
+        let snap = Snap::load(&pair.metrics).expect("metrics");
+        sent = snap.sum("gen_sent_total");
+        recv = snap.sum("gen_received_total");
+        if recv >= recv0 + BASELINE_COUNT && recv == sent {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    pair.refresh();
+    let snap = Snap::load(&pair.metrics).expect("metrics");
+    sent = snap.sum("gen_sent_total");
+    recv = snap.sum("gen_received_total");
+    assert!(
+        recv >= recv0 + BASELINE_COUNT,
+        "recv {recv} sent {sent} before recv {recv0}"
+    );
+    assert_eq!(recv, sent, "sent {sent} recv {recv}");
+    let routed = snap
+        .labeled("site_packets_routed_total", "site", "peer")
+        .expect("site_packets_routed_total");
+    assert!(routed >= BASELINE_COUNT, "routed {routed}");
+    let family_label = snap.series.iter().any(|sample| {
+        sample["name"] == "path_rtt_seconds" && sample["labels"]["family"] == family.underlay()
+    });
+    assert!(family_label, "missing family label {}", family.underlay());
+    if let Some(server_metrics) = &pair.server_metrics {
+        let _ = Command::new("kill")
+            .args(["-USR1", &pair._server.daemon_pid().to_string()])
+            .status();
+        thread::sleep(Duration::from_millis(150));
+        let server = Snap::load(server_metrics).expect("server metrics");
+        let server_routed = server
+            .labeled("site_packets_routed_total", "site", "peer")
+            .expect("server routed");
+        assert!(
+            server_routed >= BASELINE_COUNT,
+            "server routed {server_routed}"
+        );
+    }
 }
 
 fn run_family(family: Family) {
@@ -571,12 +710,11 @@ fn run_family(family: Family) {
     {
         let pair = Pair::start(family);
         pair._ns.netem(&["loss", "10%"]);
-        settle(&pair);
-        let snap = Snap::load(&pair.metrics).expect("metrics");
-        let loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
-        let quality = snap.metric("path_quality").expect("path_quality");
-        assert!(loss >= 0.050, "{} loss {loss}", family.tag());
-        assert_eq!(quality, 4.0, "{} quality {quality}", family.tag());
+        assert!(
+            settle_loss(&pair, 4.0, 0.050, 1.01),
+            "{} loss DOWN band",
+            family.tag()
+        );
     }
 
     {
@@ -586,13 +724,14 @@ fn run_family(family: Family) {
         for _ in 0..3 {
             let pair = Pair::start(family);
             pair._ns.netem(&["loss", "3%"]);
-            settle(&pair);
-            let snap = Snap::load(&pair.metrics).expect("metrics");
-            last_loss = snap.metric("path_loss_ratio").expect("path_loss_ratio");
-            last_quality = snap.metric("path_quality").expect("path_quality");
-            if (0.020..0.050).contains(&last_loss) && last_quality == 3.0 {
+            if settle_loss(&pair, 3.0, 0.020, 0.049999) {
                 matched = true;
                 break;
+            }
+            pair.refresh();
+            if let Ok(snap) = Snap::load(&pair.metrics) {
+                last_loss = snap.metric("path_loss_ratio").unwrap_or(last_loss);
+                last_quality = snap.metric("path_quality").unwrap_or(last_quality);
             }
         }
         assert!(
@@ -623,6 +762,59 @@ fn run_family(family: Family) {
     }
 }
 
+fn require_netns() -> bool {
+    if let Some(reason) = skip_reason() {
+        if std::env::var_os("OCTO_NETNS_REQUIRED").is_some() {
+            panic!("CI netns job must not skip: {reason}");
+        }
+        eprintln!("skip: {reason}");
+        return false;
+    }
+    true
+}
+
+#[test]
+fn netns_baseline_dual_ipv4() {
+    if require_netns() {
+        run_baseline(Family::Dual, false);
+    }
+}
+
+#[test]
+fn netns_baseline_dual_ipv6() {
+    if require_netns() {
+        run_baseline(Family::Dual6, false);
+    }
+}
+
+#[test]
+fn netns_baseline_ipv4_only() {
+    if require_netns() {
+        run_baseline(Family::V4, false);
+    }
+}
+
+#[test]
+fn netns_baseline_ipv6_only() {
+    if require_netns() {
+        run_baseline(Family::V6, false);
+    }
+}
+
+#[test]
+fn netns_baseline_peer_dual_ipv4() {
+    if require_netns() {
+        run_baseline(Family::Dual, true);
+    }
+}
+
+#[test]
+fn netns_baseline_peer_dual_ipv6() {
+    if require_netns() {
+        run_baseline(Family::Dual6, true);
+    }
+}
+
 #[test]
 fn netns_delay_loss_restore_dual_stack() {
     if let Some(reason) = skip_reason() {
@@ -633,6 +825,13 @@ fn netns_delay_loss_restore_dual_stack() {
         return;
     }
     run_family(Family::Dual);
+}
+
+#[test]
+fn netns_delay_loss_restore_dual_ipv6() {
+    if require_netns() {
+        run_family(Family::Dual6);
+    }
 }
 
 #[test]

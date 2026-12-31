@@ -32,7 +32,7 @@ sudo cargo test -p octorsvpn --test netns -- --test-threads=1
 ```
 
 Local netns runs skip without root, `ip`, or `tc`. CI runs a separate
-sudo job.
+sudo job. The M15 harness notes are in [`NETNS.md`](NETNS.md).
 
 ## Metrics
 
