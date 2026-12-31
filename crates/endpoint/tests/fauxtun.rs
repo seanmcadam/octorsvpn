@@ -607,7 +607,7 @@ fn invalid_frame_logs_w9004() {
     write(&inject, "{\"t_us\":0,\"hex\":\"00\"}\n");
     let registry = registry();
     let catalog = Catalog::load_pinned().expect("catalog");
-    let logger = LoggerBuilder::new(catalog, "v0.15.0-dev")
+    let logger = LoggerBuilder::new(catalog, "v0.16.0-dev")
         .buffer_sink()
         .build()
         .expect("logger");

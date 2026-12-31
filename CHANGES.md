@@ -7,14 +7,16 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
-- M15 netns harness: reusable two-namespace veth harness, baseline
+## v0.16.0 (2026-12-31)
+
+- M15 netns harness (PR #50): reusable two-namespace veth harness, baseline
   delivery of 10,000 generator packets on dual-stack, IPv4-only, and
   IPv6-only links, `octorsvpn-peer` as the far side, and delay, loss,
   and restore on both underlay families. Loss band checks keep
   `path_state` Up, wait at least 100 s, and sample until 180 s. Local
   runs skip without root, `ip`, or `tc`. The existing sudo netns CI
   job runs the harness. MTU discovery stays M16. Notes are in
-  `docs/NETNS.md`.
+  `docs/NETNS.md`. Protocol pin stays `v1.0.0-draft.21`.
 
 ## v0.15.0 (2026-12-31)
 

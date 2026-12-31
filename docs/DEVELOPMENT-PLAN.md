@@ -695,7 +695,7 @@ M4, matching Go.
 | fauxtun | Unprivileged in-process TUN stand-in | M12 | between M12 and M13 |
 | M13 | Multi-path in process | M10, M11, M12 | v0.14.x |
 | M14 | Path quality | M13 | v0.15.x |
-| M15 | Remote netns harness | M10 | v0.15.x |
+| M15 | Remote netns harness | M10 | v0.16.x |
 | M16 | Per-path MTU discovery | M9 | v0.16.x |
 | M17 | TCP underlay and fallback | M7, M15 | v0.17.x |
 | fauxtap | Unprivileged in-process TAP stand-in | M17 | before M18 |
@@ -770,7 +770,7 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT (`OVPN-E1003`, catalog severity `crit`).
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.15.0-dev`. Hello sends this string.
+  `v0.16.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
@@ -1034,6 +1034,11 @@ and the delay/loss/restore netns CI job are in place. Quality
 [`QUALITY.md`](QUALITY.md). Protocol pin is `v1.0.0-draft.21`. The
 compatibility table is unchanged.
 
+M15 is complete. The remote netns harness covers baseline delivery,
+delay, loss, and restore on dual-stack, IPv4-only, and IPv6-only
+links. Notes are in [`NETNS.md`](NETNS.md). Protocol pin stays
+`v1.0.0-draft.21`. The compatibility table is unchanged.
+
 ```bash
 cargo test -p octorsvpn-endpoint --test fauxtun
 python3 third_party/octovpn-protocol/tools/check_faux.py
@@ -1279,7 +1284,8 @@ Software version, protocol release, and wire version are independent.
   fauxtun is complete and tagged `v0.13.0`.
   M13 is complete and tagged `v0.14.0`.
   M14 is complete and tagged `v0.15.0`.
-  Untagged builds report `v0.15.0-dev`.
+  M15 is complete and tagged `v0.16.0`.
+  Untagged builds report `v0.16.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.
