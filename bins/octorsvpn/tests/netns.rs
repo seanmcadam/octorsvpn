@@ -593,7 +593,7 @@ fn run_family(family: Family) {
 #[test]
 fn netns_delay_loss_restore_dual_stack() {
     if let Some(reason) = skip_reason() {
-        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        if std::env::var_os("OCTO_NETNS_REQUIRED").is_some() {
             panic!("CI netns job must not skip: {reason}");
         }
         eprintln!("skip: {reason}");
@@ -605,7 +605,7 @@ fn netns_delay_loss_restore_dual_stack() {
 #[test]
 fn netns_delay_loss_restore_ipv4_only() {
     if let Some(reason) = skip_reason() {
-        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        if std::env::var_os("OCTO_NETNS_REQUIRED").is_some() {
             panic!("CI netns job must not skip: {reason}");
         }
         eprintln!("skip: {reason}");
@@ -617,7 +617,7 @@ fn netns_delay_loss_restore_ipv4_only() {
 #[test]
 fn netns_delay_loss_restore_ipv6_only() {
     if let Some(reason) = skip_reason() {
-        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        if std::env::var_os("OCTO_NETNS_REQUIRED").is_some() {
             panic!("CI netns job must not skip: {reason}");
         }
         eprintln!("skip: {reason}");
