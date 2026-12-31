@@ -21,6 +21,7 @@ pub mod limiter;
 pub mod liveness;
 pub mod nodeid;
 pub mod path;
+pub mod quality;
 pub mod sched;
 pub mod site;
 pub mod testkit;
@@ -47,13 +48,18 @@ pub use nodeid::{
     load_or_create_from, random_session, random_u64,
 };
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
+pub use quality::{
+    LivenessPing, PING_INTERVAL_DOWN, PING_INTERVAL_MAJOR, PING_INTERVAL_USABLE, QUALITY_WINDOW,
+    QualityBand, QualityWindow, SiteState, classify_lifecycle, classify_ratio, lifecycle_down,
+    site_state, usable_path_count,
+};
 pub use sched::{
     NAME_FAILOVERS, NAME_RESELECT, NAME_SELECTED, NAME_SHORTFALL, NAME_WASTED, Redundancy,
     SchedError, SchedMetrics, SchedPath, Scheduler, m_extra,
 };
 pub use site::{
     DropReason, NAME_DROPS, NAME_ROUTED, PathIo, RouteDecision, SchedulerStub, SiteEndpoint,
-    SiteLoop, SiteMetrics,
+    SiteLoop, SiteMetrics, SiteStateChange,
 };
 pub use testkit::{
     FakeClock, Family, FamilyCoverage, ImpairmentConfig, ImpairmentShim, MemEnd, MemPathConfig,

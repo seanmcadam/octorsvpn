@@ -22,13 +22,13 @@ Invalid combinations are `OVPN-E2001`: `n` or `n+1` with `m` set,
 
 | Piece | Behaviour |
 | --- | --- |
-| Eligible | Lifecycle Up. Probing reports `path_state` 3 and is not selectable until the first probe search completes. |
-| Rank | Sampled paths before unsampled paths, then lower SRTT, then lower path id. |
+| Eligible | Lifecycle Up. When `adaptive` is true, MAJOR_LOSS and quality DOWN are not eligible. Probing reports `path_state` 3 and is not selectable until the first probe search completes. |
+| Rank | When `adaptive` is true: usable band (UP, MINOR_LOSS, DEGRADED), then sampled before unsampled, then lower SRTT, then lower path id. When `adaptive` is false: sampled, SRTT, id. |
 | First selection | Fill immediately. Does not increment `sched_reselect_total`. |
 | Vacancy | Fill immediately from the current rank. No hysteresis on an empty slot. |
 | Challenger | Best eligible path that is not selected. |
 | Incumbent | Worst currently selected path. |
-| Hysteresis | A sampled challenger replaces a sampled incumbent only after winning by `max(10% of incumbent SRTT, 2 ms)` on 3 consecutive samples. A difference equal to the margin counts. A miss resets the streak. |
+| Hysteresis | A sampled challenger replaces a sampled incumbent only after winning by `max(10% of incumbent SRTT, 2 ms)` on 3 consecutive samples. A difference equal to the margin counts. A miss resets the streak. When `adaptive` is true, that SRTT rule applies within a band only. A better band replaces a worse band immediately. |
 | Unsampled incumbent | A sampled path replaces it immediately. |
 | Shortfall | Select every eligible path and increment `sched_shortfall_total`. |
 | Re-rank | Every RTT sample and every eligibility change. No ticker. |
@@ -36,8 +36,9 @@ Invalid combinations are `OVPN-E2001`: `n` or `n+1` with `m` set,
 | Site loop | M13 observes path state and SRTT, then sends copies on the selected paths. |
 | Failover | `sched_failovers_total{site}` increments when the rank-0 path changes after the first selection. |
 
-Quality-band ranking from draft.19 stays M14. Until then ranking is
-SRTT only, matching `testdata/sched`.
+M14 applies quality-band ranking when `scheduler.adaptive` is true.
+`testdata/sched` still ranks by SRTT because those vectors do not
+carry loss samples. Adaptive raise of `m` stays deferred.
 
 ## Tests
 

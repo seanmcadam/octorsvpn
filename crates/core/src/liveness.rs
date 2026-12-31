@@ -5,7 +5,7 @@
 //! The machine is synchronous. Tests drive it with [`crate::FakeClock`].
 //! Raw [`crate::Path`] values do not ping. Latency events wait for M12.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
@@ -17,9 +17,12 @@ use crate::handshake::{
 };
 use crate::limiter::{DEFAULT_INFLIGHT_CAP, InFlightLimiter, LimiterError};
 use crate::path::{PathError, PathState};
+use crate::quality::{
+    LivenessPing, PING_INTERVAL_USABLE, QualityBand, QualityWindow, lifecycle_down,
+};
 
-/// Ping interval default. Spec §8.3.
-pub const PING_INTERVAL: Duration = Duration::from_secs(1);
+/// Ping interval default while the band is usable. Spec §8.3 and §8.8.
+pub const PING_INTERVAL: Duration = PING_INTERVAL_USABLE;
 /// Pong timeout default. Spec §8.3.
 pub const PONG_TIMEOUT: Duration = Duration::from_secs(3);
 /// Consecutive lost Pings that take the path Down. Spec §8.3.
@@ -62,16 +65,32 @@ pub struct PendingPing {
     pub deadline_us: u64,
 }
 
-/// Tracks outstanding Pings, consecutive losses, SRTT, and loss EWMA.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PingOutcome {
+    Hit,
+    Miss,
+}
+
+#[derive(Clone, Debug)]
+struct SentPing {
+    pending: PendingPing,
+    outcome: Option<PingOutcome>,
+    pong_us: Option<u64>,
+}
+
+/// Tracks outstanding Pings, send-order completions, SRTT, and the quality window.
 #[derive(Clone, Debug)]
 pub struct PingTracker {
     next_seq: u32,
     pending: BTreeMap<u32, PendingPing>,
+    order: VecDeque<SentPing>,
+    history: Vec<LivenessPing>,
     consecutive_lost: u32,
     srtt: Duration,
     rttvar: Duration,
     rto: Duration,
     have_rtt: bool,
+    window: QualityWindow,
     loss: f64,
     have_loss: bool,
 }
@@ -82,11 +101,14 @@ impl PingTracker {
         Self {
             next_seq: 0,
             pending: BTreeMap::new(),
+            order: VecDeque::new(),
+            history: Vec::new(),
             consecutive_lost: 0,
             srtt: Duration::ZERO,
             rttvar: Duration::ZERO,
             rto: RTO_MIN,
             have_rtt: false,
+            window: QualityWindow::new(),
             loss: 0.0,
             have_loss: false,
         }
@@ -101,35 +123,122 @@ impl PingTracker {
 
     /// Record a Ping that holds a limiter slot.
     pub fn insert(&mut self, pending: PendingPing) {
+        self.history.push(LivenessPing {
+            sent_us: pending.timestamp_us,
+            pong_us: None,
+        });
+        self.order.push_back(SentPing {
+            pending,
+            outcome: None,
+            pong_us: None,
+        });
         self.pending.insert(pending.sequence, pending);
     }
 
     /// Match a Pong. Sequence and echoed Timestamp must both match.
+    ///
+    /// A later Pong does not update the consecutive-loss streak or the
+    /// quality window until every earlier Ping has completed.
     pub fn take_pong(&mut self, sequence: u32, timestamp_us: u64) -> Option<PendingPing> {
-        match self.pending.get(&sequence) {
-            Some(pending) if pending.timestamp_us == timestamp_us => self.pending.remove(&sequence),
-            _ => None,
-        }
+        self.take_pong_at(sequence, timestamp_us, timestamp_us)
     }
 
-    /// Drop Pings whose deadline is at or before `now_us`.
+    /// Match a Pong at `now_us`.
+    pub fn take_pong_at(
+        &mut self,
+        sequence: u32,
+        timestamp_us: u64,
+        now_us: u64,
+    ) -> Option<PendingPing> {
+        let pending = match self.pending.get(&sequence) {
+            Some(pending) if pending.timestamp_us == timestamp_us => {
+                self.pending.remove(&sequence)?
+            }
+            _ => return None,
+        };
+        if let Some(sent) = self
+            .order
+            .iter_mut()
+            .find(|item| item.pending.sequence == sequence)
+        {
+            sent.outcome = Some(PingOutcome::Hit);
+            sent.pong_us = Some(now_us);
+        }
+        if let Some(item) = self
+            .history
+            .iter_mut()
+            .find(|item| item.sent_us == pending.timestamp_us && item.pong_us.is_none())
+        {
+            item.pong_us = Some(now_us);
+        }
+        self.drain_completed();
+        Some(pending)
+    }
+
+    /// Drop Pings whose deadline is strictly before `now_us`.
+    /// A Pong that arrives at exactly 3 s is on time.
     pub fn expire(&mut self, now_us: u64) -> Vec<PendingPing> {
         let lost: Vec<u32> = self
             .pending
             .iter()
-            .filter(|(_, pending)| now_us >= pending.deadline_us)
+            .filter(|(_, pending)| now_us > pending.deadline_us)
             .map(|(seq, _)| *seq)
             .collect();
-        lost.into_iter()
-            .filter_map(|seq| self.pending.remove(&seq))
-            .collect()
+        let mut out = Vec::new();
+        for seq in lost {
+            if let Some(pending) = self.pending.remove(&seq) {
+                if let Some(sent) = self
+                    .order
+                    .iter_mut()
+                    .find(|item| item.pending.sequence == seq)
+                {
+                    sent.outcome = Some(PingOutcome::Miss);
+                }
+                out.push(pending);
+            }
+        }
+        self.drain_completed();
+        out
     }
 
     /// Drop every outstanding Ping. Returns how many slots to release.
     pub fn clear(&mut self) -> usize {
         let n = self.pending.len();
         self.pending.clear();
+        self.order.clear();
         n
+    }
+
+    fn drain_completed(&mut self) {
+        while self
+            .order
+            .front()
+            .is_some_and(|item| item.outcome.is_some())
+        {
+            let item = self.order.pop_front().expect("completed front");
+            match item.outcome {
+                Some(PingOutcome::Hit) => {
+                    self.consecutive_lost = 0;
+                    self.window.push(false);
+                }
+                Some(PingOutcome::Miss) => {
+                    self.consecutive_lost = self.consecutive_lost.saturating_add(1);
+                    self.window.push(true);
+                }
+                None => break,
+            }
+        }
+        self.loss = self.window.loss_ratio().unwrap_or(0.0);
+        self.have_loss = self.window.completed() > 0;
+        self.prune_history();
+    }
+
+    fn prune_history(&mut self) {
+        if self.history.len() <= 256 {
+            return;
+        }
+        let drop = self.history.len() - 256;
+        self.history.drain(..drop);
     }
 
     /// Outstanding Ping count.
@@ -196,9 +305,25 @@ impl PingTracker {
         self.rto
     }
 
-    /// Loss EWMA.
+    /// Window loss ratio. Zero when unsampled.
     pub fn loss(&self) -> f64 {
         self.loss
+    }
+
+    /// Completed pings in the quality window.
+    pub fn completed(&self) -> u32 {
+        self.window.completed()
+    }
+
+    /// Quality band for `state`.
+    pub fn band(&self, state: PathState) -> QualityBand {
+        self.window.band(state)
+    }
+
+    /// True when the lifecycle Down rule fires at `now_us`.
+    pub fn should_go_down(&self, now_us: u64, lost_limit: u32) -> bool {
+        let rate_down = self.window.band(PathState::Up) == QualityBand::Down;
+        lifecycle_down(&self.history, now_us, rate_down, lost_limit)
     }
 
     /// True after the first RTT sample.
@@ -247,7 +372,7 @@ pub struct PathStats {
     pub rttvar: Duration,
     /// RFC 6298 RTO.
     pub rto: Duration,
-    /// Ping-loss EWMA.
+    /// Window ping-loss ratio.
     pub loss_ratio: f64,
     /// Slots currently held.
     pub inflight: u32,
@@ -320,7 +445,7 @@ pub struct PathEvent {
 /// Ping, limiter, and timer settings.
 #[derive(Clone, Debug)]
 pub struct LivenessConfig {
-    /// In-flight cap. `0` selects the default 32. Minimum 3.
+    /// In-flight cap. `0` selects the default 64. Minimum 3.
     pub inflight_cap: u32,
     /// Ping interval.
     pub ping_interval: Duration,
@@ -380,6 +505,8 @@ pub struct LivePath {
     state_g: Gauge,
     rtt_g: Gauge,
     loss_g: Gauge,
+    quality_g: Gauge,
+    quality_band: QualityBand,
     inflight_g: Gauge,
     tx_bps_g: Gauge,
     rx_bps_g: Gauge,
@@ -412,6 +539,8 @@ impl LivePath {
         inflight_g.set(0.0);
         let state_g = registry.gauge("path_state", plain.clone())?;
         state_g.set(hs.path().state().as_metric());
+        let quality_g = registry.gauge("path_quality", plain.clone())?;
+        quality_g.set(QualityBand::Down.as_metric());
         Ok(Self {
             hs,
             config,
@@ -432,6 +561,8 @@ impl LivePath {
             inflight_g,
             rtt_g: registry.gauge("path_rtt_seconds", fam.clone())?,
             loss_g: registry.gauge("path_loss_ratio", fam.clone())?,
+            quality_g,
+            quality_band: QualityBand::Down,
             tx_bps_g: registry.gauge("path_tx_bits_per_second", fam.clone())?,
             rx_bps_g: registry.gauge("path_rx_bits_per_second", fam.clone())?,
             pings_sent: registry.counter("path_pings_sent_total", fam.clone())?,
@@ -524,6 +655,7 @@ impl LivePath {
             }
             out.extend(self.tick(registry, clock)?);
         }
+        self.publish_quality(registry);
         Ok(out)
     }
 
@@ -551,6 +683,7 @@ impl LivePath {
                 self.on_delivered(registry, clock, *frame, &mut io)?;
             }
         }
+        self.publish_quality(registry);
         Ok(io)
     }
 
@@ -731,7 +864,7 @@ impl LivePath {
             }
             self.next_ping_us = clock
                 .now_us()
-                .saturating_add(duration_us(self.config.ping_interval));
+                .saturating_add(duration_us(self.ping_interval()));
         }
         self.sample_rate(clock);
         Ok(out)
@@ -776,17 +909,19 @@ impl LivePath {
             self.limiter.release();
             self.sync_inflight();
             self.pings_lost.inc();
-            self.tracker.note_miss();
-            self.tracker.note_loss_sample(1.0);
             self.loss_g.set(self.tracker.loss());
             self.hs.path_mut().set_loss(self.tracker.loss());
             self.emit(registry, clock, PathEventKind::Loss);
-            if self.tracker.consecutive_lost() >= self.config.lost_limit {
-                self.hs.path_mut().set_state(PathState::Closing);
-                self.sync_state();
-                self.go_down(registry, clock, true);
-                return;
-            }
+        }
+        self.publish_quality(registry);
+        if self.hs.path().state() == PathState::Up
+            && self
+                .tracker
+                .should_go_down(clock.now_us(), self.config.lost_limit)
+        {
+            self.hs.path_mut().set_state(PathState::Closing);
+            self.sync_state();
+            self.go_down(registry, clock, true);
         }
     }
 
@@ -819,7 +954,7 @@ impl LivePath {
                 io.send.push(self.hs.path_mut().encode_frame(&pong)?);
             }
             Payload::Pong(ping) => {
-                self.on_pong(clock, ping.sequence, frame.header.timestamp_us);
+                self.on_pong(registry, clock, ping.sequence, frame.header.timestamp_us);
             }
             Payload::Data(_) => io.deliver.push(frame),
             _ => io.deliver.push(frame),
@@ -827,23 +962,62 @@ impl LivePath {
         Ok(())
     }
 
-    fn on_pong(&mut self, clock: &dyn Clock, sequence: u32, timestamp_us: u64) {
+    fn on_pong(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        sequence: u32,
+        timestamp_us: u64,
+    ) {
         if self.hs.path().state() != PathState::Up {
             return;
         }
-        let Some(pending) = self.tracker.take_pong(sequence, timestamp_us) else {
+        let Some(pending) = self
+            .tracker
+            .take_pong_at(sequence, timestamp_us, clock.now_us())
+        else {
             return;
         };
         self.limiter.release();
         self.sync_inflight();
-        self.tracker.note_hit();
         let rtt_us = clock.now_us().saturating_sub(pending.timestamp_us);
         self.tracker.note_rtt(Duration::from_micros(rtt_us));
-        self.tracker.note_loss_sample(0.0);
         self.rtt_g.set(self.tracker.srtt().as_secs_f64());
         self.loss_g.set(self.tracker.loss());
         self.hs.path_mut().set_srtt(self.tracker.srtt());
         self.hs.path_mut().set_loss(self.tracker.loss());
+        self.publish_quality(registry);
+    }
+
+    fn ping_interval(&self) -> Duration {
+        if self.config.ping_interval != PING_INTERVAL {
+            return self.config.ping_interval;
+        }
+        self.quality_band.ping_interval()
+    }
+
+    fn publish_quality(&mut self, registry: &Registry) {
+        let band = self.tracker.band(self.hs.path().state());
+        if band != self.quality_band {
+            let mut labels = path_label(self.hs.path().name());
+            labels.insert("from".to_string(), self.quality_band.as_str().to_string());
+            labels.insert("to".to_string(), band.as_str().to_string());
+            if let Ok(counter) = registry.counter("path_quality_changes_total", labels) {
+                counter.inc();
+            }
+            self.quality_band = band;
+        }
+        self.quality_g.set(band.as_metric());
+    }
+
+    /// Current quality band.
+    pub fn quality(&self) -> QualityBand {
+        self.tracker.band(self.hs.path().state())
+    }
+
+    /// Completed pings in the quality window.
+    pub fn quality_completed(&self) -> u32 {
+        self.tracker.completed()
     }
 
     fn go_down(&mut self, registry: &Registry, clock: &dyn Clock, from_ping: bool) {
@@ -1172,7 +1346,7 @@ mod tests {
             timestamp_us: 2,
             deadline_us: 20,
         });
-        let lost = tracker.expire(10);
+        let lost = tracker.expire(11);
         assert_eq!(lost.len(), 1);
         assert_eq!(tracker.pending_len(), 1);
         assert_eq!(tracker.clear(), 1);

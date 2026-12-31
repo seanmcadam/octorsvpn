@@ -36,9 +36,9 @@ fn quality_manifest_is_present_at_this_pin() {
 }
 
 #[test]
-#[ignore = "pending M14: path quality vectors in testdata/quality"]
-fn quality_vectors_pending_m14() {
-    panic!("pending M14");
+fn quality_vectors_replay_in_quality_suite() {
+    let manifest = load_manifest("testdata/quality/manifest.json");
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 22);
 }
 
 #[test]

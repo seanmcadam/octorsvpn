@@ -4,13 +4,13 @@
 //!
 //! One limiter covers Pings and Data. Hello and HelloAck take no slots.
 //! A Ping holds a slot until its Pong arrives or it times out. Data
-//! releases its slot after the write. Default capacity is 32; the
-//! minimum is 3.
+//! releases its slot after the write. Default capacity is 64 so the
+//! MAJOR_LOSS ping rate fits in the 3 s Pong timeout. The minimum is 3.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Default in-flight cap.
-pub const DEFAULT_INFLIGHT_CAP: u32 = 32;
+/// Default in-flight cap. 64 covers 20 ping/s across the 3 s Pong timeout.
+pub const DEFAULT_INFLIGHT_CAP: u32 = 64;
 /// Minimum in-flight cap.
 pub const MIN_INFLIGHT_CAP: u32 = 3;
 

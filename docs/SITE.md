@@ -17,7 +17,7 @@ It does not define a local wire layout.
 | `RouteDecision` | `Send { path }` or `Drop(reason)`. |
 | `DropReason` | `no_path`, `send`, `endpoint`, `not_data`, `saturated`, `not_ready`. Labels of `site_drops_total{site,reason}`. |
 | `Scheduler` | M12 ranking. M13 sends copies on the selected paths. |
-| `SiteMetrics` | `site_packets_routed_total{site}`, the drop series, and `sched_wasted_copies_total{site}`. |
+| `SiteMetrics` | `site_packets_routed_total{site}`, the drop series, `sched_wasted_copies_total{site}`, and `site_state{site}`. |
 | Metrics snapshot | Pretty JSON written only when `--metrics FILE` is given. |
 
 `octorsvpn run --metrics FILE` writes the snapshot at READY (right after

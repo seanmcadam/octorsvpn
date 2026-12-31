@@ -13,6 +13,7 @@ use crate::clock::Clock;
 use crate::dedup::{Verdict, Window};
 use crate::liveness::LivePath;
 use crate::path::{PathError, PathState};
+use crate::quality::{SiteState, site_state, usable_path_count};
 use crate::sched::{NAME_WASTED, Redundancy, SchedPath, Scheduler};
 
 /// Registry name: inner packets routed to the site.
@@ -158,6 +159,17 @@ pub struct PathIo {
 struct Observed {
     state: PathState,
     srtt_ms: Option<f64>,
+    quality: crate::quality::QualityBand,
+    completed: u32,
+}
+
+/// One `site_state` transition. Runtime logs this as `OVPN-W5006`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SiteStateChange {
+    /// Previous state text.
+    pub from: &'static str,
+    /// New state text.
+    pub to: &'static str,
 }
 
 /// One remote site: paths, endpoints, scheduler, dedup window, Session.
@@ -173,6 +185,10 @@ pub struct SiteLoop {
     scheduler: Scheduler,
     window: Window,
     observed: Vec<Observed>,
+    adaptive: bool,
+    site_state: SiteState,
+    site_state_g: octorsvpn_metrics::Gauge,
+    pending_state_change: Option<SiteStateChange>,
 }
 
 impl SiteLoop {
@@ -189,6 +205,19 @@ impl SiteLoop {
         Self::open(registry, name, paths, endpoints, Redundancy::N, None)
     }
 
+    /// Bind paths with scheduler redundancy and the `adaptive` flag.
+    pub fn open_adaptive(
+        registry: &Registry,
+        name: impl Into<String>,
+        paths: Vec<LivePath>,
+        endpoints: Vec<Box<dyn SiteEndpoint>>,
+        redundancy: Redundancy,
+        m: Option<u32>,
+        adaptive: bool,
+    ) -> Result<Self, String> {
+        Self::open_inner(registry, name, paths, endpoints, redundancy, m, adaptive)
+    }
+
     /// Bind paths and endpoints with an explicit scheduler redundancy.
     pub fn open(
         registry: &Registry,
@@ -197,6 +226,18 @@ impl SiteLoop {
         endpoints: Vec<Box<dyn SiteEndpoint>>,
         redundancy: Redundancy,
         m: Option<u32>,
+    ) -> Result<Self, String> {
+        Self::open_inner(registry, name, paths, endpoints, redundancy, m, true)
+    }
+
+    fn open_inner(
+        registry: &Registry,
+        name: impl Into<String>,
+        paths: Vec<LivePath>,
+        endpoints: Vec<Box<dyn SiteEndpoint>>,
+        redundancy: Redundancy,
+        m: Option<u32>,
+        adaptive: bool,
     ) -> Result<Self, String> {
         let name = name.into();
         if name.is_empty() {
@@ -209,20 +250,33 @@ impl SiteLoop {
             .map(|path| Observed {
                 state: path.state(),
                 srtt_ms: None,
+                quality: path.quality(),
+                completed: path.quality_completed(),
             })
             .collect();
         let sched_paths = paths
             .iter()
-            .map(|path| SchedPath {
-                id: path.id(),
-                state: path.state(),
-                srtt_ms: None,
+            .map(|path| {
+                let mut snap = SchedPath::new(path.id(), path.state(), None);
+                snap.quality = path.quality();
+                snap.completed = path.quality_completed();
+                snap
             })
             .collect();
-        let scheduler = Scheduler::with_metrics(registry, &name, redundancy, m, sched_paths)?;
+        let scheduler = Scheduler::with_metrics_adaptive(
+            registry,
+            &name,
+            redundancy,
+            m,
+            sched_paths,
+            adaptive,
+        )?;
         let window = Window::with_metrics(registry, &name)?;
         let metrics = SiteMetrics::register(registry, &name)?;
-        Ok(Self {
+        let mut site_label = Labels::new();
+        site_label.insert("site".to_string(), name.clone());
+        let site_state_g = registry.gauge("site_state", site_label)?;
+        let mut loop_ = Self {
             name,
             session,
             next_packet_id: 1,
@@ -234,7 +288,23 @@ impl SiteLoop {
             scheduler,
             window,
             observed,
-        })
+            adaptive,
+            site_state: SiteState::Down,
+            site_state_g,
+            pending_state_change: None,
+        };
+        loop_.publish_site_state();
+        Ok(loop_)
+    }
+
+    /// Current site state.
+    pub fn site_state(&self) -> SiteState {
+        self.site_state
+    }
+
+    /// Take the latest site-state transition, if any.
+    pub fn take_site_state_change(&mut self) -> Option<SiteStateChange> {
+        self.pending_state_change.take()
     }
 
     /// Config site name. Metric label `site`.
@@ -459,15 +529,47 @@ impl SiteLoop {
             } else {
                 None
             };
+            let quality = self.paths[index].quality();
+            let completed = self.paths[index].quality_completed();
             let prev = self.observed[index];
-            if prev.state == state && prev.srtt_ms == srtt_ms {
+            if prev.state == state
+                && prev.srtt_ms == srtt_ms
+                && prev.quality == quality
+                && prev.completed == completed
+            {
                 continue;
             }
             let id = self.paths[index].id();
-            if self.scheduler.observe(id, state, srtt_ms).is_ok() {
-                self.observed[index] = Observed { state, srtt_ms };
+            if self.scheduler.observe(id, state, srtt_ms).is_ok()
+                && self.scheduler.set_quality(id, quality, completed).is_ok()
+            {
+                self.observed[index] = Observed {
+                    state,
+                    srtt_ms,
+                    quality,
+                    completed,
+                };
             }
         }
+        self.publish_site_state();
+    }
+
+    fn publish_site_state(&mut self) {
+        let rows: Vec<(PathState, crate::quality::QualityBand)> = self
+            .paths
+            .iter()
+            .map(|path| (path.state(), path.quality()))
+            .collect();
+        let usable = usable_path_count(&rows, self.adaptive);
+        let next = site_state(usable, self.scheduler.want());
+        if next != self.site_state {
+            self.pending_state_change = Some(SiteStateChange {
+                from: self.site_state.as_str(),
+                to: next.as_str(),
+            });
+            self.site_state = next;
+        }
+        self.site_state_g.set(self.site_state.as_metric());
     }
 
     fn send_packet(

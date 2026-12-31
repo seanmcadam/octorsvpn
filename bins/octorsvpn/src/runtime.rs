@@ -54,6 +54,7 @@ pub struct Runtime {
     clock: Arc<dyn Clock>,
     registry: Arc<Registry>,
     state_dir: Option<String>,
+    logger: Option<octorsvpn_log::Logger>,
 }
 
 impl Runtime {
@@ -70,6 +71,7 @@ impl Runtime {
             clock,
             registry,
             state_dir: None,
+            logger: None,
         }
     }
 
@@ -100,6 +102,7 @@ impl Runtime {
         let version = version.into();
         let mut runtime = Self::empty(Arc::clone(&registry), Arc::clone(&clock), version.clone());
         runtime.state_dir = state_dir.clone();
+        runtime.logger = logger.clone();
 
         let needs_paths = config.sites.iter().any(|site| !site.paths.is_empty());
         let node_id = if needs_paths {
@@ -203,13 +206,14 @@ impl Runtime {
             )?;
             let sched = config.scheduler_for_site(site_cfg);
             let (redundancy, m) = site_redundancy(sched.redundancy, sched.m);
-            let site = SiteLoop::open(
+            let site = SiteLoop::open_adaptive(
                 &registry,
                 site_cfg.name.clone(),
                 live_paths,
                 endpoints,
                 redundancy,
                 m,
+                sched.adaptive,
             )?;
             runtime.sites.push(site);
         }
@@ -287,6 +291,7 @@ impl Runtime {
                     Err(PathError::Decode(_)) => {}
                     Err(err) => return Err(format!("path datagram: {err:?}")),
                 }
+                self.log_site_state(site);
             }
         }
         for site_index in 0..self.sites.len() {
@@ -302,8 +307,27 @@ impl Runtime {
                     send_underlay_best_effort(&bound.underlay, &io.datagrams);
                 }
             }
+            self.log_site_state(site_index);
         }
         Ok(())
+    }
+
+    fn log_site_state(&mut self, site_index: usize) {
+        let Some(change) = self.sites[site_index].take_site_state_change() else {
+            return;
+        };
+        let Some(logger) = &self.logger else {
+            return;
+        };
+        let site = self.sites[site_index].name().to_string();
+        let _ = logger.emit_catalog(
+            octorsvpn_log::Level::Warning,
+            "OVPN-W5006",
+            octorsvpn_log::Fields::new()
+                .site(site)
+                .extra("from", change.from)
+                .extra("to", change.to),
+        );
     }
 
     /// Close catalog 0 once per Up, Hello, or Connecting path.

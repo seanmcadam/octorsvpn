@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use octorsvpn_core::{
     DEFAULT_INFLIGHT_CAP, FakeClock, Family, FamilyCoverage, Handshake, HandshakeConfig,
-    HandshakePath, HandshakeState, ImpairmentConfig, LOST_PING_LIMIT, LivePath, LivenessConfig,
-    MIN_INFLIGHT_CAP, MemEnd, MemPathConfig, MemPathPair, MetricsAsserter, PING_INTERVAL,
-    PONG_TIMEOUT, Path, PathError, PathEventKind, PathIds, PathState, compute_rto,
+    HandshakePath, HandshakeState, ImpairmentConfig, LivePath, LivenessConfig, MIN_INFLIGHT_CAP,
+    MemEnd, MemPathConfig, MemPathPair, MetricsAsserter, PING_INTERVAL, PONG_TIMEOUT, Path,
+    PathError, PathEventKind, PathIds, PathState, compute_rto,
 };
 use octorsvpn_metrics::Registry;
 use octorsvpn_underlay::{Family as UnderlayFamily, PlainProtector, UdpUnderlay};
@@ -488,7 +488,7 @@ fn slot_release_on_timeout_and_close() {
     let sent = pair.a.poll(&registry, &clock).expect("ping");
     assert_eq!(sent.len(), 1);
     assert_eq!(pair.a.limiter().inflight(), 1);
-    clock.advance(PONG_TIMEOUT);
+    clock.advance(PONG_TIMEOUT + Duration::from_millis(1));
     let after = pair.a.poll(&registry, &clock).expect("timeout");
     // Timeout releases the lost Ping slot; poll may send the next Ping.
     assert!(pair.a.limiter().inflight() <= 1);
@@ -523,20 +523,14 @@ fn third_consecutive_loss_goes_down_second_does_not() {
     let mut pair = open_mem(&registry, clock.clone(), None, 32);
     handshake_up(&mut pair, &registry, &clock);
 
-    for i in 0..2 {
+    for _ in 0..2 {
         let _ = pair.a.poll(&registry, &clock).expect("ping");
         clock.advance(PING_INTERVAL);
-        if i == 0 {
-            // first ping still outstanding until 3s
-        }
     }
-    // Two pings sent at t=0 and t=1. Advance to t=3 so the first expires.
-    clock.advance(PONG_TIMEOUT - PING_INTERVAL);
+    clock.advance(PONG_TIMEOUT);
     let _ = pair.a.poll(&registry, &clock).expect("expire");
     assert_eq!(pair.a.state(), PathState::Up);
-    assert!(pair.a.tracker().consecutive_lost() < LOST_PING_LIMIT);
 
-    // Drive three timeouts with no Pongs.
     let registry = pinned_registry();
     let clock = FakeClock::new();
     let mut pair = open_mem(&registry, clock.clone(), None, 32);
@@ -1012,6 +1006,10 @@ fn drive_three_lost_pings(pair: &mut Pair, registry: &Registry, clock: &FakeCloc
     }
     clock.advance(PONG_TIMEOUT);
     let _ = pair.b.poll(registry, clock).expect("timeouts");
+    if pair.b.state() != PathState::Down {
+        clock.advance(PONG_TIMEOUT);
+        let _ = pair.b.poll(registry, clock).expect("silence");
+    }
 }
 
 #[test]
@@ -1429,4 +1427,21 @@ fn data_before_up_on_live_path_is_dropped_by_handshake() {
         .expect("data");
     let io = pair.a.on_datagram(&registry, &clock, &data).expect("drop");
     assert!(io.deliver.is_empty());
+}
+
+#[test]
+fn ping_history_prunes_after_many_completed_pings() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 0);
+    handshake_up(&mut pair, &registry, &clock);
+    for _ in 0..270 {
+        let sent = pair.a.poll(&registry, &clock).expect("ping");
+        send_all(&pair.a_end, &sent);
+        clock.advance(Duration::from_millis(20));
+        pump(&mut pair, &registry, &clock);
+        clock.advance(PING_INTERVAL);
+    }
+    assert_eq!(pair.a.state(), PathState::Up);
+    assert!(pair.a.quality_completed() > 0);
 }
