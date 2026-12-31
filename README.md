@@ -3,7 +3,7 @@
 Rust implementation of octovpn: route network traffic over multiple
 simultaneous paths, following the octovpn-protocol wire spec.
 
-M14 is complete and tagged `v0.15.0`: JSON config load, schema
+M15 is complete and tagged `v0.16.0`: JSON config load, schema
 validation, the `octorsvpncfg` tool, Linux capability
 preflight, the wire codec, pin-vector decode, a
 `decode_frame` fuzz target, the `crates/core` test kit:
@@ -235,7 +235,7 @@ cargo run -p octorsvpn-peer -- --mode loop
 cargo run -p octorsvpn-peer -- --mode loop --listen 127.0.0.1:4500 --site-id 200 --peer-site-id 100
 ```
 
-`octorsvpn version` prints `git describe --tags --dirty`, or `v0.15.0-dev`
+`octorsvpn version` prints `git describe --tags --dirty`, or `v0.16.0-dev`
 when no software tag is available. `check-config` loads and validates a
 config file. `check-privileges [PATH]` reports whether the process holds
 the capabilities the config needs and prints a `setcap` fix on failure.
