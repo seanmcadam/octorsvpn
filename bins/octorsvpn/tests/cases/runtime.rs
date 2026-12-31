@@ -315,7 +315,7 @@ fn open_fauxtun_endpoint_without_paths() {
     .unwrap();
     let config = octorsvpn_config::load_path(&config_path).expect("fauxtun config");
     let mut runtime =
-        Runtime::open(&config, registry(), clock(), "v0.12.0-dev", None).expect("open");
+        Runtime::open(&config, registry(), clock(), "v0.13.0-dev", None).expect("open");
     assert_eq!(runtime.loose().len(), 1);
     assert_eq!(runtime.loose()[0].name, "ft0");
     runtime.finish_endpoints().expect("finish");
