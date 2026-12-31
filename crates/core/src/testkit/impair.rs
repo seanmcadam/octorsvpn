@@ -46,13 +46,17 @@ impl ImpairmentConfig {
 }
 
 /// One direction of impairment in front of a receive queue.
+///
+/// Loss and the other probabilities live behind the same lock as the
+/// send path. A caller that changes loss does so only while no sender
+/// is running, matching the M13 test rule.
 pub struct ImpairmentShim<C: Clock> {
     clock: C,
-    config: ImpairmentConfig,
     inner: Mutex<Inner>,
 }
 
 struct Inner {
+    config: ImpairmentConfig,
     rng: Rng,
     next_seq: u64,
     queue: Vec<Queued>,
@@ -75,14 +79,27 @@ impl<C: Clock> ImpairmentShim<C> {
             clock,
             inner: Mutex::new(Inner {
                 rng: Rng::new(config.seed),
+                config,
                 next_seq: 1,
                 queue: Vec::new(),
                 dropped: 0,
                 duplicated: 0,
                 reordered: 0,
             }),
-            config,
         })
+    }
+
+    /// Replace the send-loss probability. Call this only while no sender
+    /// is running. The value is read under the same lock as [`Self::send`].
+    pub fn set_loss(&self, loss: f64) -> Result<(), String> {
+        check_prob("loss", loss)?;
+        self.inner.lock().expect("impairment lock").config.loss = loss;
+        Ok(())
+    }
+
+    /// Current send-loss probability.
+    pub fn loss(&self) -> f64 {
+        self.inner.lock().expect("impairment lock").config.loss
     }
 
     /// Offer one datagram. Loss drops it. Delay holds it until the clock
@@ -90,16 +107,19 @@ impl<C: Clock> ImpairmentShim<C> {
     /// may swap delivery order with the previous queued datagram.
     pub fn send(&self, datagram: &[u8]) {
         let now = self.clock.now_us();
-        let delay_us = duration_us(self.config.delay);
         let mut inner = self.inner.lock().expect("impairment lock");
-        if inner.rng.chance(self.config.loss) {
+        let delay_us = duration_us(inner.config.delay);
+        let loss = inner.config.loss;
+        let duplicate = inner.config.duplicate;
+        let reorder = inner.config.reorder;
+        if inner.rng.chance(loss) {
             inner.dropped += 1;
             return;
         }
-        inner.enqueue(datagram, now, delay_us, self.config.reorder);
-        if inner.rng.chance(self.config.duplicate) {
+        inner.enqueue(datagram, now, delay_us, reorder);
+        if inner.rng.chance(duplicate) {
             inner.duplicated += 1;
-            inner.enqueue(datagram, now, delay_us, self.config.reorder);
+            inner.enqueue(datagram, now, delay_us, reorder);
         }
     }
 

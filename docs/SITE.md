@@ -5,8 +5,9 @@ Normative rules are the pinned protocol
 and `registry/metrics.json`. Operator behaviour for `run --metrics FILE`,
 signals, `sd_notify`, and `state_dir` follows the informative pin
 [`docs/OPERATIONS.md`](../third_party/octovpn-protocol/docs/OPERATIONS.md).
-This file records how octorsvpn implements M10. It does not define a
-local wire layout.
+This file records how octorsvpn implements the site loop. M13 multipath
+send, Session, Packet ID, and dedup are in [`MULTIPATH.md`](MULTIPATH.md).
+It does not define a local wire layout.
 
 ## Data shapes
 
@@ -14,9 +15,9 @@ local wire layout.
 | --- | --- |
 | `SiteLoop` | Owns one remote site's paths and endpoints and moves inner packets. |
 | `RouteDecision` | `Send { path }` or `Drop(reason)`. |
-| `DropReason` | `no_path`, `send`, `endpoint`, `not_data`. Labels of `site_drops_total{site,reason}`. |
-| `SchedulerStub` | First path that is Up, in config order. M12 ranking lives in `Scheduler` and is not wired until M13. |
-| `SiteMetrics` | `site_packets_routed_total{site}` and the four drop series. |
+| `DropReason` | `no_path`, `send`, `endpoint`, `not_data`, `saturated`, `not_ready`. Labels of `site_drops_total{site,reason}`. |
+| `Scheduler` | M12 ranking. M13 sends copies on the selected paths. |
+| `SiteMetrics` | `site_packets_routed_total{site}`, the drop series, and `sched_wasted_copies_total{site}`. |
 | Metrics snapshot | Pretty JSON written only when `--metrics FILE` is given. |
 
 `octorsvpn run --metrics FILE` writes the snapshot at READY (right after
@@ -43,8 +44,8 @@ no CLI status command. The HTTP metrics API is O2.
 | Top-level endpoints | Join the first site that has paths and no site endpoints of its own. Otherwise they stay loose, as in M6. |
 | Handshake hold | Endpoint reads wait while a started path is still Connecting or Hello, so generator packets are not dropped as `no_path` during handshake. |
 | No path Up | A packet read while every path is Down, or when the site has no paths, is dropped as `no_path`. |
-| Send | Data Packet ID is the path's per-Session counter starting at 1. A hard send error is `send`. A full limiter keeps the packet and retries on the next poll. |
-| Receive | Data frames go to the first endpoint that accepts them. Any other delivered frame is `not_data`. An endpoint refusal is `endpoint`. |
+| Send | One Session and one Packet ID counter per remote site. Copies go out on the scheduler selection. A full limiter skips that copy as `saturated`. A hard send error is `send`. |
+| Receive | Every path is received. Dedup runs before delivery. The first complete copy goes to the first endpoint that accepts it. Any other delivered frame is `not_data`. An endpoint refusal is `endpoint`. |
 | Close | SIGTERM and SIGINT drive M9 Close catalog 0 once on each Up, Hello, or Connecting path. |
 | TCP | A TCP path is refused until M17. |
 

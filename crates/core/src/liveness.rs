@@ -455,6 +455,16 @@ impl LivePath {
         self.hs.path().state()
     }
 
+    /// Sender-local path id.
+    pub fn id(&self) -> u16 {
+        self.hs.path().id()
+    }
+
+    /// Local Session written into frames on this path.
+    pub fn session(&self) -> u32 {
+        self.hs.path().session()
+    }
+
     /// Shared limiter.
     pub fn limiter(&self) -> &InFlightLimiter {
         &self.limiter
@@ -569,6 +579,57 @@ impl LivePath {
             self.hs.path().id(),
             self.hs.path().session(),
             clock.now_us(),
+            0,
+            0,
+            payload,
+        );
+        let encoded = self.hs.path_mut().encode_frame(&frame);
+        self.limiter.release();
+        self.sync_inflight();
+        encoded
+    }
+
+    /// Send one Data copy with a site-assigned Session and Packet ID.
+    ///
+    /// `redundant` sets Flags bit 2. The site loop assigns the same
+    /// Session and Packet ID to every copy of one inner packet.
+    pub fn send_data_copy(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        session: u32,
+        packet_id: u64,
+        redundant: bool,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, PathError> {
+        if packet_id == 0 {
+            return Err(PathError::PacketIdExhausted);
+        }
+        if self.hs.path().state() != PathState::Up {
+            return Err(
+                if matches!(self.hs.path().state(), PathState::Down | PathState::Closing) {
+                    PathError::Closed
+                } else {
+                    PathError::NotReady
+                },
+            );
+        }
+        if !self.limiter.try_acquire() {
+            self.note_saturated(registry, clock);
+            return Err(PathError::Saturated);
+        }
+        self.sync_inflight();
+        let flags = if redundant {
+            octorsvpn_wire::FLAG_REDUNDANT
+        } else {
+            0
+        };
+        let frame = data_frame(
+            self.hs.path().id(),
+            session,
+            clock.now_us(),
+            packet_id,
+            flags,
             payload,
         );
         let encoded = self.hs.path_mut().encode_frame(&frame);
@@ -951,15 +1012,22 @@ fn close_frame(path_id: u16, session: u32, timestamp_us: u64) -> Frame {
     }
 }
 
-fn data_frame(path_id: u16, session: u32, timestamp_us: u64, payload: &[u8]) -> Frame {
+fn data_frame(
+    path_id: u16,
+    session: u32,
+    timestamp_us: u64,
+    packet_id: u64,
+    flags: u16,
+    payload: &[u8],
+) -> Frame {
     Frame {
         header: Header {
             version: WIRE_VERSION,
             frame_type: FrameType::Data.code(),
-            flags: 0,
+            flags,
             path_id,
             header_len: HEADER_LEN,
-            packet_id: 0,
+            packet_id,
             timestamp_us,
             session,
             payload_len: payload.len() as u16,

@@ -48,6 +48,7 @@ jobs:
           (cd third_party/octovpn-protocol && python3 tools/check_vectors.py)
           (cd third_party/octovpn-protocol && python3 tools/check_faux.py)
           (cd third_party/octovpn-protocol && python3 tools/check_faux_paths.py)
+          (cd third_party/octovpn-protocol && python3 tools/check_dedup.py)
 
   coverage:
     runs-on: ubuntu-latest

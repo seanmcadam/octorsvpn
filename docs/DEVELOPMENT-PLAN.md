@@ -693,7 +693,7 @@ M4, matching Go.
 | M11 | Dedup window | M4 | v0.11.x |
 | M12 | Scheduler N / N+1 / N+m | M9 | v0.12.x |
 | fauxtun | Unprivileged in-process TUN stand-in | M12 | between M12 and M13 |
-| M13 | Multi-path in process | M10, M11, M12 | v0.13.x |
+| M13 | Multi-path in process | M10, M11, M12 | v0.14.x |
 | M14 | Loss adaptation | M13 | v0.14.x |
 | M15 | Remote netns harness | M10 | v0.15.x |
 | M16 | Per-path MTU discovery | M9 | v0.16.x |
@@ -1022,6 +1022,11 @@ scripts. Do not implement this device before M12 lands.
   Implemented after M12. Device replay of every `vectors/faux`
   fauxtun script is enabled. fauxtap stays pending.
 
+M13 is implemented and untagged. The site loop sends copies on the
+scheduler selection, dedups on receive, and uses one Session and one
+Packet ID counter per remote site. Cross-path `testdata/dedup` replay
+is enabled. Notes are in [`MULTIPATH.md`](MULTIPATH.md).
+
 ```bash
 cargo test -p octorsvpn-endpoint --test fauxtun
 python3 third_party/octovpn-protocol/tools/check_faux.py
@@ -1264,6 +1269,7 @@ Software version, protocol release, and wire version are independent.
   M11 is complete and tagged `v0.11.0`.
   M12 is complete and tagged `v0.12.0`.
   fauxtun is complete and tagged `v0.13.0`.
+  M13 is implemented and untagged.
   Untagged builds report `v0.13.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased

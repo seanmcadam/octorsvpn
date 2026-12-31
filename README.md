@@ -32,15 +32,17 @@ follow the pin [`docs/OPERATIONS.md`](third_party/octovpn-protocol/docs/OPERATIO
 Notes are in [`docs/SITE.md`](docs/SITE.md). M11 adds the per-Session
 dedup window in `crates/core`: 4096 Packet IDs, Packet ID 0 invalid,
 Session reset, and a jump more than 4096 ahead that clears the window.
-The window is not wired into the site receive path until M13. Notes
-are in [`docs/DEDUP.md`](docs/DEDUP.md). M12 adds the standalone
+Notes are in [`docs/DEDUP.md`](docs/DEDUP.md). M12 adds the
 scheduler in `crates/core`: `n` / `n+1` / `n+m` select `1+m_extra`
-paths ranked by SRTT, with the draft.15 hysteresis. The scheduler is
-not wired into the site loop until M13. Notes are in
-[`docs/SCHED.md`](docs/SCHED.md). fauxtun is the unprivileged TUN
+paths ranked by SRTT, with the draft.15 hysteresis. Notes are in
+[`docs/SCHED.md`](docs/SCHED.md). M13 wires both into the site loop. fauxtun is the unprivileged TUN
 stand-in from spec §14: config `device.type: fauxtun`, inject and
 capture scripts, and pin `vectors/faux` replay. Notes are in
-[`docs/FAUXTUN.md`](docs/FAUXTUN.md). The development plan is in
+[`docs/FAUXTUN.md`](docs/FAUXTUN.md). M13 wires the scheduler and
+dedup window into the site loop: copies go out on the selected paths,
+one Session and Packet ID counter per remote site, and the first
+complete copy wins. Notes are in [`docs/MULTIPATH.md`](docs/MULTIPATH.md).
+The development plan is in
 [`docs/DEVELOPMENT-PLAN.md`](docs/DEVELOPMENT-PLAN.md). Feature PRs
 target `dev`.
 
@@ -125,6 +127,12 @@ redundancy mapping, SRTT rank, ties, unsampled paths, hysteresis,
 shortfall, Probing eligibility, and every pin `testdata/sched`
 vector. Ranking is family-independent; the vectors also run under
 `ipv4` and `ipv6` labels. Notes are in [`docs/SCHED.md`](docs/SCHED.md).
+
+`cargo test -p octorsvpn-core --test multipath` checks M13: shared
+Session and Packet ID, redundant copies, dedup across paths, saturated
+skip, failover, mixed IPv4/IPv6 paths, pin `testdata/dedup` replay,
+registry labels, and a three-path UDP run with 50% loss on one path.
+Notes are in [`docs/MULTIPATH.md`](docs/MULTIPATH.md).
 
 `cargo test -p octorsvpn-core --test dedup` checks the M11 window:
 Packet ID 0, first packet, edges 4095/4096/4097, jumps, Session reset,

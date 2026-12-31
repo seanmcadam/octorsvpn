@@ -4,7 +4,7 @@
 //!
 //! Rank eligible paths by SRTT only. Quality-band ranking stays M14.
 //! The site loop owns the scheduler: methods take `&mut self` and use
-//! no lock. This module is not wired into the site loop (M13).
+//! no lock. M13 wires the scheduler into the site loop.
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
 
@@ -16,6 +16,10 @@ pub const NAME_SHORTFALL: &str = "sched_shortfall_total";
 pub const NAME_RESELECT: &str = "sched_reselect_total";
 /// Registry name: number of paths currently selected.
 pub const NAME_SELECTED: &str = "sched_selected_paths";
+/// Registry name: times the rank-0 selected path changed after the first selection.
+pub const NAME_FAILOVERS: &str = "sched_failovers_total";
+/// Registry name: redundant copies that arrived after the first complete copy.
+pub const NAME_WASTED: &str = "sched_wasted_copies_total";
 
 const HYSTERESIS_FLOOR_US: u64 = 2_000;
 const HYSTERESIS_STREAK: u8 = 3;
@@ -112,16 +116,18 @@ pub struct SchedMetrics {
     shortfall: Counter,
     reselect: Counter,
     selected: Gauge,
+    failovers: Counter,
 }
 
 impl SchedMetrics {
-    /// Register the three M12 series for one remote site name.
+    /// Register the M12 series and `sched_failovers_total` for one remote site.
     pub fn register(registry: &Registry, site: &str) -> Result<Self, String> {
         let labels = site_labels(site);
         Ok(Self {
             shortfall: registry.counter(NAME_SHORTFALL, labels.clone())?,
             reselect: registry.counter(NAME_RESELECT, labels.clone())?,
-            selected: registry.gauge(NAME_SELECTED, labels)?,
+            selected: registry.gauge(NAME_SELECTED, labels.clone())?,
+            failovers: registry.counter(NAME_FAILOVERS, labels)?,
         })
     }
 }
@@ -144,6 +150,9 @@ pub struct Scheduler {
     reselect: u64,
     streak: u8,
     streak_pair: Option<(u16, u16)>,
+    started: bool,
+    rank0: Option<u16>,
+    failovers: u64,
     metrics: Option<SchedMetrics>,
 }
 
@@ -199,6 +208,9 @@ impl Scheduler {
             reselect: 0,
             streak: 0,
             streak_pair: None,
+            started: false,
+            rank0: None,
+            failovers: 0,
             metrics,
         };
         sched.select_initial();
@@ -236,6 +248,11 @@ impl Scheduler {
         self.reselect
     }
 
+    /// Rank-0 changes after the first selection.
+    pub fn failovers(&self) -> u64 {
+        self.failovers
+    }
+
     /// Number of paths currently selected.
     pub fn selected_paths(&self) -> usize {
         self.selected.len()
@@ -266,6 +283,25 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Record state and optional SRTT, then re-rank once.
+    pub fn observe(
+        &mut self,
+        id: u16,
+        state: PathState,
+        srtt_ms: Option<f64>,
+    ) -> Result<(), SchedError> {
+        let us = srtt_us(srtt_ms)?;
+        let slot = self
+            .paths
+            .iter_mut()
+            .find(|path| path.id == id)
+            .ok_or_else(|| SchedError::invalid(format!("observe for unknown path {id}")))?;
+        slot.state = state;
+        slot.srtt_us = us;
+        self.recompute();
+        Ok(())
+    }
+
     fn select_initial(&mut self) {
         let ranked = self.ranked_eligible();
         self.selected = ranked
@@ -275,9 +311,17 @@ impl Scheduler {
             .collect();
         self.note_shortfall();
         self.publish_selected();
+        self.started = true;
+        self.rank0 = self.selected().first().copied();
     }
 
     fn recompute(&mut self) {
+        let prev_rank0 = self.selected().first().copied();
+        self.recompute_inner();
+        self.note_failover(prev_rank0);
+    }
+
+    fn recompute_inner(&mut self) {
         let before: std::collections::BTreeSet<u16> = self.selected.iter().copied().collect();
         let filled = self.fill_vacancies();
         self.note_shortfall();
@@ -386,6 +430,24 @@ impl Scheduler {
         self.reselect += 1;
         if let Some(metrics) = &self.metrics {
             metrics.reselect.inc();
+        }
+    }
+
+    fn note_failover(&mut self, prev_rank0: Option<u16>) {
+        let next_rank0 = self.selected().first().copied();
+        self.rank0 = next_rank0;
+        if !self.started {
+            return;
+        }
+        let (Some(prev), Some(next)) = (prev_rank0, next_rank0) else {
+            return;
+        };
+        if prev == next {
+            return;
+        }
+        self.failovers += 1;
+        if let Some(metrics) = &self.metrics {
+            metrics.failovers.inc();
         }
     }
 

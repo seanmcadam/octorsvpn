@@ -332,7 +332,12 @@ fn metrics_count_reselect_after_vacancy() {
     let labels = [("site", TEST_SITE)];
     metrics.assert_eq(NAME_RESELECT, &labels, 1.0);
     metrics.assert_eq(NAME_SELECTED, &labels, 1.0);
+    metrics.assert_eq("sched_failovers_total", &labels, 1.0);
     assert_eq!(sched.selected(), vec![2]);
+    assert!(sched.failovers() >= 1);
+    sched.observe(2, PathState::Up, Some(20.0)).unwrap();
+    let err = sched.observe(9, PathState::Up, None).unwrap_err();
+    assert!(err.to_string().contains("unknown path"));
 }
 
 #[test]

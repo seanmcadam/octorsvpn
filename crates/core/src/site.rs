@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! M10 site loop: join endpoints to paths and route inner packets.
+//! M13 site loop: scheduler copies, per-site Session and Packet ID, dedup.
 //!
-//! The scheduler stub picks the first path that is Up. Real ranking is
-//! M12. Dedup is M11. This module has no sockets and no async runtime.
+//! One [`SiteLoop`] owns one remote site. The scheduler, dedup window,
+//! Session, and Packet ID counter are lock-free and owned by this loop.
+//! This module has no sockets and no async runtime.
 
 use octorsvpn_metrics::{Counter, Labels, Registry};
 use octorsvpn_wire::{FrameType, Payload};
 
 use crate::clock::Clock;
+use crate::dedup::{Verdict, Window};
 use crate::liveness::LivePath;
 use crate::path::{PathError, PathState};
+use crate::sched::{NAME_WASTED, Redundancy, SchedPath, Scheduler};
 
 /// Registry name: inner packets routed to the site.
 pub const NAME_ROUTED: &str = "site_packets_routed_total";
@@ -28,6 +31,10 @@ pub enum DropReason {
     Endpoint,
     /// Delivered frame was not Data.
     NotData,
+    /// Selected path write queue was full. That copy was skipped.
+    Saturated,
+    /// Selected path was not ready to send.
+    NotReady,
 }
 
 impl DropReason {
@@ -38,14 +45,23 @@ impl DropReason {
             Self::Send => "send",
             Self::Endpoint => "endpoint",
             Self::NotData => "not_data",
+            Self::Saturated => "saturated",
+            Self::NotReady => "not_ready",
         }
     }
 
     /// Every reason registered at site start so a snapshot lists them.
-    pub const ALL: [DropReason; 4] = [Self::NoPath, Self::Send, Self::Endpoint, Self::NotData];
+    pub const ALL: [DropReason; 6] = [
+        Self::NoPath,
+        Self::Send,
+        Self::Endpoint,
+        Self::NotData,
+        Self::Saturated,
+        Self::NotReady,
+    ];
 }
 
-/// Scheduler stub result. M12 replaces the stub with ranked selection.
+/// Scheduler stub result. Kept so M10 tests can still name the shape.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouteDecision {
     /// Send on this path index.
@@ -74,34 +90,37 @@ impl SchedulerStub {
 #[derive(Clone, Debug)]
 pub struct SiteMetrics {
     routed: Counter,
-    no_path: Counter,
-    send: Counter,
-    endpoint: Counter,
-    not_data: Counter,
+    drops: [Counter; 6],
+    wasted: Counter,
 }
 
 impl SiteMetrics {
-    /// Register routed and drop series for `site` (the config site name).
+    /// Register routed, drop, and wasted-copy series for `site`.
     pub fn register(registry: &Registry, site: &str) -> Result<Self, String> {
         let mut site_label = Labels::new();
         site_label.insert("site".to_string(), site.to_string());
         let routed = registry.counter(NAME_ROUTED, site_label.clone())?;
+        let wasted = registry.counter(NAME_WASTED, site_label)?;
+        let mut drops = Vec::with_capacity(DropReason::ALL.len());
+        for reason in DropReason::ALL {
+            drops.push(drop_counter(registry, site, reason)?);
+        }
+        let drops: [Counter; 6] = drops
+            .try_into()
+            .map_err(|_| "site: drop counter count".to_string())?;
         Ok(Self {
             routed,
-            no_path: drop_counter(registry, site, DropReason::NoPath)?,
-            send: drop_counter(registry, site, DropReason::Send)?,
-            endpoint: drop_counter(registry, site, DropReason::Endpoint)?,
-            not_data: drop_counter(registry, site, DropReason::NotData)?,
+            drops,
+            wasted,
         })
     }
 
     fn drop(&self, reason: DropReason) {
-        match reason {
-            DropReason::NoPath => self.no_path.inc(),
-            DropReason::Send => self.send.inc(),
-            DropReason::Endpoint => self.endpoint.inc(),
-            DropReason::NotData => self.not_data.inc(),
-        }
+        let index = DropReason::ALL
+            .iter()
+            .position(|item| *item == reason)
+            .expect("registered drop reason");
+        self.drops[index].inc();
     }
 }
 
@@ -135,45 +154,107 @@ pub struct PathIo {
     pub datagrams: Vec<Vec<u8>>,
 }
 
-/// One remote site: paths, endpoints, scheduler stub, and drop counters.
+#[derive(Clone, Copy, Debug)]
+struct Observed {
+    state: PathState,
+    srtt_ms: Option<f64>,
+}
+
+/// One remote site: paths, endpoints, scheduler, dedup window, Session.
 pub struct SiteLoop {
     name: String,
+    session: u32,
+    next_packet_id: u64,
     paths: Vec<LivePath>,
     started: Vec<bool>,
     endpoints: Vec<Box<dyn SiteEndpoint>>,
     pending: Vec<Vec<u8>>,
     metrics: SiteMetrics,
-    stub: SchedulerStub,
+    scheduler: Scheduler,
+    window: Window,
+    observed: Vec<Observed>,
 }
 
 impl SiteLoop {
-    /// Bind paths and endpoints. `name` is the config site name.
+    /// Bind paths and endpoints. Default redundancy is `n`.
+    ///
+    /// Every path MUST share one nonzero Session. That Session is the
+    /// site sender Session chosen at start.
     pub fn new(
         registry: &Registry,
         name: impl Into<String>,
         paths: Vec<LivePath>,
         endpoints: Vec<Box<dyn SiteEndpoint>>,
     ) -> Result<Self, String> {
+        Self::open(registry, name, paths, endpoints, Redundancy::N, None)
+    }
+
+    /// Bind paths and endpoints with an explicit scheduler redundancy.
+    pub fn open(
+        registry: &Registry,
+        name: impl Into<String>,
+        paths: Vec<LivePath>,
+        endpoints: Vec<Box<dyn SiteEndpoint>>,
+        redundancy: Redundancy,
+        m: Option<u32>,
+    ) -> Result<Self, String> {
         let name = name.into();
         if name.is_empty() {
             return Err("site: empty name".to_string());
         }
+        let session = site_session(&paths)?;
         let started = vec![false; paths.len()];
+        let observed = paths
+            .iter()
+            .map(|path| Observed {
+                state: path.state(),
+                srtt_ms: None,
+            })
+            .collect();
+        let sched_paths = paths
+            .iter()
+            .map(|path| SchedPath {
+                id: path.id(),
+                state: path.state(),
+                srtt_ms: None,
+            })
+            .collect();
+        let scheduler = Scheduler::with_metrics(registry, &name, redundancy, m, sched_paths)?;
+        let window = Window::with_metrics(registry, &name)?;
         let metrics = SiteMetrics::register(registry, &name)?;
         Ok(Self {
             name,
+            session,
+            next_packet_id: 1,
             paths,
             started,
             endpoints,
             pending: Vec::new(),
             metrics,
-            stub: SchedulerStub,
+            scheduler,
+            window,
+            observed,
         })
     }
 
     /// Config site name. Metric label `site`.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Sender Session shared by every path of this site.
+    pub fn session(&self) -> u32 {
+        self.session
+    }
+
+    /// Next Packet ID the site will assign.
+    pub fn next_packet_id(&self) -> u64 {
+        self.next_packet_id
+    }
+
+    /// Test helper: set the next site Packet ID. `0` means exhausted.
+    pub fn set_next_packet_id(&mut self, id: u64) {
+        self.next_packet_id = id;
     }
 
     /// Live paths in config order.
@@ -184,6 +265,11 @@ impl SiteLoop {
     /// Live paths, mutably.
     pub fn paths_mut(&mut self) -> &mut [LivePath] {
         &mut self.paths
+    }
+
+    /// Selected path ids in rank order.
+    pub fn selected(&self) -> Vec<u16> {
+        self.scheduler.selected()
     }
 
     /// Finish every endpoint: flush capture and check expect.
@@ -207,6 +293,7 @@ impl SiteLoop {
                 out.push(io);
             }
         }
+        self.observe_paths();
         Ok(out)
     }
 
@@ -221,6 +308,7 @@ impl SiteLoop {
         }
         let datagrams = self.paths[index].start(clock)?;
         self.started[index] = true;
+        self.observe_paths();
         Ok(Some(PathIo {
             path: index,
             datagrams,
@@ -255,6 +343,7 @@ impl SiteLoop {
                 });
             }
         }
+        self.observe_paths();
         // Hold endpoint reads while a path is still handshaking so
         // generator packets are not consumed as no_path drops. No paths,
         // or every path Down, still pumps and counts no_path.
@@ -282,18 +371,20 @@ impl SiteLoop {
         for frame in io.deliver {
             self.deliver_frame(frame);
         }
+        self.observe_paths();
         Ok(PathIo {
             path: index,
             datagrams: io.send,
         })
     }
 
-    /// Read endpoints and send on the stub-selected path.
+    /// Read endpoints and send copies on the scheduler selection.
     pub fn pump_endpoints(
         &mut self,
         registry: &Registry,
         clock: &dyn Clock,
     ) -> Result<Vec<PathIo>, PathError> {
+        self.observe_paths();
         let mut queued = std::mem::take(&mut self.pending);
         for endpoint in &mut self.endpoints {
             while let Some(packet) = endpoint.read_packet() {
@@ -302,19 +393,7 @@ impl SiteLoop {
         }
         let mut by_path: Vec<Vec<Vec<u8>>> = vec![Vec::new(); self.paths.len()];
         for packet in queued {
-            match self.route() {
-                RouteDecision::Drop(reason) => self.metrics.drop(reason),
-                RouteDecision::Send { path } => {
-                    match self.paths[path].send_data(registry, clock, &packet) {
-                        Ok(bytes) => {
-                            self.metrics.routed.inc();
-                            by_path[path].push(bytes);
-                        }
-                        Err(PathError::Saturated) => self.pending.push(packet),
-                        Err(_) => self.metrics.drop(DropReason::Send),
-                    }
-                }
-            }
+            self.send_packet(registry, clock, &packet, &mut by_path)?;
         }
         let mut out = Vec::new();
         for (path, datagrams) in by_path.into_iter().enumerate() {
@@ -341,14 +420,16 @@ impl SiteLoop {
         })
     }
 
-    /// Scheduler stub over current path states.
+    /// Rank-0 selected path, or [`DropReason::NoPath`].
     pub fn route(&self) -> RouteDecision {
-        let up: Vec<bool> = self
-            .paths
-            .iter()
-            .map(|path| path.state() == PathState::Up)
-            .collect();
-        self.stub.pick(&up)
+        let selected = self.scheduler.selected();
+        let Some(id) = selected.first().copied() else {
+            return RouteDecision::Drop(DropReason::NoPath);
+        };
+        match self.paths.iter().position(|path| path.id() == id) {
+            Some(path) => RouteDecision::Send { path },
+            None => RouteDecision::Drop(DropReason::NoPath),
+        }
     }
 
     /// Graceful close: Close catalog 0 once per Up, Hello, or Connecting path.
@@ -366,7 +447,80 @@ impl SiteLoop {
                 });
             }
         }
+        self.observe_paths();
         Ok(out)
+    }
+
+    fn observe_paths(&mut self) {
+        for index in 0..self.paths.len() {
+            let state = self.paths[index].state();
+            let srtt_ms = if self.paths[index].tracker().have_rtt() {
+                Some(self.paths[index].tracker().srtt().as_secs_f64() * 1000.0)
+            } else {
+                None
+            };
+            let prev = self.observed[index];
+            if prev.state == state && prev.srtt_ms == srtt_ms {
+                continue;
+            }
+            let id = self.paths[index].id();
+            if self.scheduler.observe(id, state, srtt_ms).is_ok() {
+                self.observed[index] = Observed { state, srtt_ms };
+            }
+        }
+    }
+
+    fn send_packet(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        packet: &[u8],
+        by_path: &mut [Vec<Vec<u8>>],
+    ) -> Result<(), PathError> {
+        let selected = self.scheduler.selected();
+        if selected.is_empty() {
+            self.metrics.drop(DropReason::NoPath);
+            return Ok(());
+        }
+        if self.next_packet_id == 0 {
+            self.metrics.drop(DropReason::Send);
+            return Ok(());
+        }
+        let packet_id = self.next_packet_id;
+        self.next_packet_id = if packet_id == u64::MAX {
+            0
+        } else {
+            packet_id + 1
+        };
+        let redundant = selected.len() > 1;
+        let mut sent = 0usize;
+        for path_id in selected {
+            let Some(index) = self.paths.iter().position(|path| path.id() == path_id) else {
+                self.metrics.drop(DropReason::Send);
+                continue;
+            };
+            match self.paths[index].send_data_copy(
+                registry,
+                clock,
+                self.session,
+                packet_id,
+                redundant,
+                packet,
+            ) {
+                Ok(bytes) => {
+                    sent += 1;
+                    by_path[index].push(bytes);
+                }
+                Err(PathError::Saturated) => self.metrics.drop(DropReason::Saturated),
+                Err(PathError::NotReady) => self.metrics.drop(DropReason::NotReady),
+                Err(PathError::Closed) => self.metrics.drop(DropReason::Send),
+                Err(_) => self.metrics.drop(DropReason::Send),
+            }
+        }
+        if sent > 0 {
+            self.metrics.routed.inc();
+        }
+        Ok(())
     }
 
     fn deliver_frame(&mut self, frame: octorsvpn_wire::Frame) {
@@ -381,6 +535,17 @@ impl SiteLoop {
                 return;
             }
         };
+        match self
+            .window
+            .check(frame.header.session, frame.header.packet_id)
+        {
+            Verdict::New | Verdict::SessionReset => {}
+            Verdict::Duplicate => {
+                self.metrics.wasted.inc();
+                return;
+            }
+            Verdict::TooOld | Verdict::Invalid => return,
+        }
         if self.endpoints.is_empty() {
             self.metrics.drop(DropReason::Endpoint);
             return;
@@ -392,4 +557,18 @@ impl SiteLoop {
         }
         self.metrics.drop(DropReason::Endpoint);
     }
+}
+
+fn site_session(paths: &[LivePath]) -> Result<u32, String> {
+    let Some(first) = paths.first() else {
+        return Ok(1);
+    };
+    let session = first.session();
+    if session == 0 {
+        return Err("site: Session 0 is malformed".to_string());
+    }
+    if paths.iter().any(|path| path.session() != session) {
+        return Err("site: paths must share one Session".to_string());
+    }
+    Ok(session)
 }

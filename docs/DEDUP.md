@@ -14,9 +14,10 @@ octorsvpn implements M11. It does not define a local wire layout.
 | `DedupMetrics` | `dedup_*` counters labeled `{site}` from the pin registry. |
 | `WINDOW_SIZE` | 4096. |
 
-One `Window` tracks one Session. The per-remote-site table comes in
-M13. The window covers the highest accepted ID and the 4095 IDs below
-it.
+One `Window` tracks one Session. The site loop keeps one window per
+configured remote site and tracks that peer's current Session. The
+window is not keyed by Hello Node ID. The window covers the highest
+accepted ID and the 4095 IDs below it.
 
 ## Implementation
 
@@ -31,7 +32,7 @@ it.
 | Jump of 4096 | Slide the window by 4096. The previous highest ID becomes too old. |
 | Jump more than 4096 | Clear the window and accept the new ID. |
 | Ownership | The site loop owns the window. `Window` has no `Mutex`. `check` takes `&mut self`. |
-| Site receive path | Not wired in M11. M13 calls the window on receive. |
+| Site receive path | M13 calls the window on every completed Data copy before endpoint delivery. |
 
 Flags bit 2 is not a dedup key. Dedup keys on Session plus Packet ID.
 Pin vectors `data-valid`, `data-redundant-copy`, and `fragment-valid`
@@ -41,15 +42,16 @@ carry Packet ID 1. Pin vector `data-packet-id-zero` is a codec reject.
 
 ```bash
 cargo test -p octorsvpn-core --test dedup
+cargo test -p octorsvpn-core --test multipath
+python3 third_party/octovpn-protocol/tools/check_dedup.py
 ```
 
 Family-independent.
 
 ## Metrics
 
-Draft.18 requires the `site` label. The standalone M11 window registers
-each series with a caller-supplied remote site name. The window is still
-not wired into the site receive path until M13.
+Draft.18 requires the `site` label. The site receive path registers
+each series with the configured remote site name.
 
 - `dedup_accepted_total{site}`
 - `dedup_duplicates_total{site}`

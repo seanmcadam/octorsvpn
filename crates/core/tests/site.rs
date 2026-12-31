@@ -169,7 +169,9 @@ fn drop_reason_labels_match_the_ruling() {
     assert_eq!(DropReason::Send.as_str(), "send");
     assert_eq!(DropReason::Endpoint.as_str(), "endpoint");
     assert_eq!(DropReason::NotData.as_str(), "not_data");
-    assert_eq!(DropReason::ALL.len(), 4);
+    assert_eq!(DropReason::Saturated.as_str(), "saturated");
+    assert_eq!(DropReason::NotReady.as_str(), "not_ready");
+    assert_eq!(DropReason::ALL.len(), 6);
 }
 
 #[test]
@@ -422,11 +424,8 @@ fn non_data_frame_counts_not_data() {
 fn send_error_counts_send_drop() {
     let registry = registry();
     let clock = FakeClock::new();
-    let mut path = live(&registry, "wan", 100, 1, 10, 0x1111_1111, 1);
-    path.handshake_path_mut()
-        .path_mut()
-        .set_next_data_packet_id(0);
-    // Force Up so route picks the path, then exhaust Packet IDs.
+    let path = live(&registry, "wan", 100, 1, 10, 0x1111_1111, 1);
+    // Force Up so the scheduler picks the path, then exhaust Packet IDs.
     let clock2 = clock.clone();
     let mut site = SiteLoop::new(
         &registry,
@@ -441,6 +440,7 @@ fn send_error_counts_send_drop() {
         .handshake_path_mut()
         .path_mut()
         .set_state(PathState::Up);
+    site.set_next_packet_id(0);
     site.pump_endpoints(&registry, &clock2).expect("pump");
     MetricsAsserter::new(&registry).assert_eq(
         "site_drops_total",
@@ -540,7 +540,7 @@ fn saturated_send_is_retried() {
 }
 
 #[test]
-fn saturated_site_send_keeps_the_packet() {
+fn saturated_site_send_skips_the_copy() {
     let registry = registry();
     let clock = FakeClock::new();
     let (a_end, b_end) = MemPathPair::open();
@@ -593,19 +593,9 @@ fn saturated_site_send_keeps_the_packet() {
         &[("site", "east")],
         0.0,
     );
-    // Deliver Pongs so slots free, then the kept packet routes.
-    for datagram in b_end.recv_ready() {
-        let io = b.on_datagram(&registry, &clock, 0, &datagram).expect("b");
-        send_io_bytes(&b_end, &io.datagrams);
-    }
-    for datagram in a_end.recv_ready() {
-        let io = a.on_datagram(&registry, &clock, 0, &datagram).expect("a");
-        send_io_bytes(&a_end, &io.datagrams);
-    }
-    a.pump_endpoints(&registry, &clock).expect("retry pump");
     MetricsAsserter::new(&registry).assert_eq(
-        "site_packets_routed_total",
-        &[("site", "east")],
+        "site_drops_total",
+        &[("site", "east"), ("reason", "saturated")],
         1.0,
     );
 }
