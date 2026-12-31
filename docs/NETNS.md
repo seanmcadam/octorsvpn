@@ -31,7 +31,7 @@ skip.
 
 | Scenario | Check |
 | --- | --- |
-| Baseline | 10,000 generator packets, 0 lost, snapshot counters match |
+| Baseline | 10,000 generator packets, sender stopped, drain until `gen_received_total` equals `gen_sent_total`, 0 lost |
 | Delay | `tc netem` 80 ms one way; `path_rtt_seconds` in `[0.060, 0.150]` |
 | Loss DOWN | 10% loss on client veth egress; `path_loss_ratio >= 0.050` and `path_quality` 4 |
 | Loss MAJOR | 3% loss on client veth egress; `path_loss_ratio` in `[0.020, 0.050)` and `path_quality` 3 |

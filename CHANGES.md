@@ -25,6 +25,10 @@ tag, and a fresh Unreleased section stays at the top.
   `version --json`, peer `--metrics`, snapshot `"labels": {}`,
   exit codes, and the `state_dir` default. The protocol conformance
   workflow is not wired.
+- Netns baseline waits for the 10,000-packet generator to stop, then
+  drains until `gen_received_total` equals `gen_sent_total`. The
+  previous check could sample while packets were still in flight and
+  fail a zero-impairment run. Equality stays exact.
 
 ## v0.16.0 (2026-12-31)
 
