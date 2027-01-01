@@ -777,8 +777,8 @@ fn node_id_corrupt_file_is_an_error_and_is_not_regenerated() {
 }
 
 #[test]
-fn node_id_system_default_state_dir_is_octovpn() {
-    assert_eq!(octorsvpn_core::DEFAULT_STATE_DIR, "/var/lib/octovpn");
+fn node_id_system_default_state_dir_is_octorsvpn() {
+    assert_eq!(octorsvpn_core::DEFAULT_STATE_DIR, "/var/lib/octorsvpn");
 }
 
 #[test]

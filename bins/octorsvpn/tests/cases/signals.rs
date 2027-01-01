@@ -115,7 +115,7 @@ fn metrics_absent_writes_nothing_and_sigusr1_is_noop() {
     let dir = temp_dir("nometrics");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     child.wait_ready();
     child.signal("-USR1");
     thread::sleep(Duration::from_millis(80));
@@ -140,6 +140,7 @@ fn metrics_written_at_ready_sigusr1_and_shutdown() {
             "run",
             "--metrics",
             metrics.to_str().unwrap(),
+            "--config",
             cfg.to_str().unwrap(),
         ],
         &[],
@@ -179,7 +180,7 @@ fn sighup_log_level_applies_live() {
         &cfg,
         "{\n  \"site_id\": 100,\n  \"log\": {\"level\": \"INFO\"}\n}\n",
     );
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     child.wait_ready();
     write_cfg(
         &cfg,
@@ -200,7 +201,7 @@ fn sighup_other_change_logs_restart_required() {
     let dir = temp_dir("hup-restart");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     child.wait_ready();
     write_cfg(
         &cfg,
@@ -218,7 +219,7 @@ fn sighup_invalid_config_keeps_running() {
     let dir = temp_dir("hup-bad");
     let cfg = dir.join("cfg.json");
     write_cfg(&cfg, "{\n  \"site_id\": 100\n}\n");
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     child.wait_ready();
     write_cfg(&cfg, "{ not json\n");
     child.signal("-HUP");
@@ -244,6 +245,7 @@ fn sigterm_notifies_stopping_writes_snapshot_and_exits_zero() {
             "run",
             "--metrics",
             metrics.to_str().unwrap(),
+            "--config",
             cfg.to_str().unwrap(),
         ],
         &[("NOTIFY_SOCKET", sock_path.to_str().unwrap())],
@@ -292,7 +294,10 @@ fn sd_notify_noop_when_unset_and_abstract_socket_works() {
 #[test]
 fn sighup_without_config_and_subsystem_reload() {
     let _guard = super::loopback::loopback_guard();
-    let mut bare = Proc::start(&["run"], &[]);
+    let bare_dir = temp_dir("hup-bare");
+    let bare_cfg = bare_dir.join("cfg.json");
+    write_cfg(&bare_cfg, "{\n  \"site_id\": 100\n}\n");
+    let mut bare = Proc::start(&["run", "--config", bare_cfg.to_str().unwrap()], &[]);
     bare.wait_ready();
     bare.signal("-HUP");
     thread::sleep(Duration::from_millis(80));
@@ -316,7 +321,7 @@ fn sighup_without_config_and_subsystem_reload() {
         &cfg,
         "{\n  \"site_id\": 100,\n  \"log\": {\"level\": \"INFO\", \"subsystems\": {\"core\": \"DEBUG\"}}\n}\n",
     );
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     child.wait_ready();
     write_cfg(
         &cfg,
@@ -338,7 +343,7 @@ fn run_tun_without_admin_fails_preflight() {
         "{\n  \"site_id\": 100,\n  \"endpoints\": [{\"name\": \"octo0\", \"type\": \"tun\"}]\n}\n",
     );
     let output = bin()
-        .args(["run", cfg.to_str().unwrap()])
+        .args(["run", "--config", cfg.to_str().unwrap()])
         .output()
         .expect("tun run");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -358,7 +363,7 @@ fn run_precreated_tun_warns_and_starts() {
         &cfg,
         "{\n  \"site_id\": 100,\n  \"endpoints\": [{\"name\": \"octo0\", \"type\": \"tun\", \"device\": \"octo0\", \"precreated\": true}]\n}\n",
     );
-    let mut child = Proc::start(&["run", cfg.to_str().unwrap()], &[]);
+    let mut child = Proc::start(&["run", "--config", cfg.to_str().unwrap()], &[]);
     let lines = child.wait_ready();
     assert!(
         lines.contains("OVPN-W6003") || lines.contains("OVPN-N1001"),
@@ -370,7 +375,13 @@ fn run_precreated_tun_warns_and_starts() {
 #[test]
 fn empty_notify_socket_is_a_noop_for_run() {
     let _guard = super::loopback::loopback_guard();
-    let mut child = Proc::start(&["run"], &[("NOTIFY_SOCKET", "")]);
+    let notify_dir = temp_dir("notify-empty");
+    let notify_cfg = notify_dir.join("cfg.json");
+    write_cfg(&notify_cfg, "{\n  \"site_id\": 100\n}\n");
+    let mut child = Proc::start(
+        &["run", "--config", notify_cfg.to_str().unwrap()],
+        &[("NOTIFY_SOCKET", "")],
+    );
     child.wait_ready();
     child.stop();
 }

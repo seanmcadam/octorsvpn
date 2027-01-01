@@ -14,7 +14,7 @@ pub const NODE_ID_FILE: &str = "node.id";
 
 /// System-level default state directory. Non-root callers pass an
 /// explicit directory from config `state_dir`.
-pub const DEFAULT_STATE_DIR: &str = "/var/lib/octovpn";
+pub const DEFAULT_STATE_DIR: &str = "/var/lib/octorsvpn";
 
 /// Fill a buffer with random bytes. Production uses [`OsUrandom`].
 pub trait RngSource {

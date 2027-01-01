@@ -124,7 +124,7 @@ fn minimal_site_id_loads_with_defaults() {
     assert!(!config.api.listeners[0].tls);
     assert!(!config.api.listeners[1].tls);
     assert!(config.api.allow.is_empty());
-    assert_eq!(config.api.tls.state_dir, "/var/lib/octovpn");
+    assert_eq!(config.api.tls.state_dir, "/var/lib/octorsvpn");
     assert_eq!(config.api.history.window, Some(Duration::from_secs(3600)));
     assert_eq!(config.api.history.max_bytes, None);
     assert!(!config.protect.auth.enabled);

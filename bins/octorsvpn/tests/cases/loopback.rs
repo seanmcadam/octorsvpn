@@ -500,6 +500,7 @@ fn run_two_process(underlay: Family, inner: &str) {
             "run",
             "--metrics",
             server_metrics.to_str().expect("utf8"),
+            "--config",
             server_cfg.to_str().expect("utf8"),
         ],
     );
@@ -510,6 +511,7 @@ fn run_two_process(underlay: Family, inner: &str) {
             "run",
             "--metrics",
             client_metrics.to_str().expect("utf8"),
+            "--config",
             client_cfg.to_str().expect("utf8"),
         ],
     );
@@ -610,6 +612,8 @@ fn two_process_daemon_to_peer() {
                 "100",
                 "--path",
                 "wan",
+                "--state-dir",
+                client_state.to_str().expect("utf8"),
             ],
         );
         peer.wait_ready("OVPN-N9001");
@@ -620,6 +624,7 @@ fn two_process_daemon_to_peer() {
                 "run",
                 "--metrics",
                 metrics.to_str().expect("utf8"),
+                "--config",
                 client_cfg.to_str().expect("utf8"),
             ],
         );
@@ -633,10 +638,21 @@ fn two_process_daemon_to_peer() {
 }
 
 #[test]
-fn run_without_config_starts_with_no_paths() {
-    let mut child = Proc::start(&daemon_bin(), &["run"]);
-    child.wait_ready("OVPN-N1001");
-    child.stop();
+fn run_without_config_uses_the_default_path() {
+    let output = std::process::Command::new(daemon_bin())
+        .arg("run")
+        .output()
+        .expect("run default config");
+    if std::path::Path::new("/etc/octorsvpn/config.json").is_file() {
+        return;
+    }
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("/etc/octorsvpn/config.json"), "{stderr}");
+    assert!(
+        stderr.contains("OVPN-E2001") || stderr.contains("OVPN-E1001"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -659,6 +675,7 @@ fn sigusr1_twice_rewrites_metrics() {
             "run",
             "--metrics",
             metrics.to_str().unwrap(),
+            "--config",
             cfg.to_str().unwrap(),
         ],
     );
@@ -697,7 +714,7 @@ fn shutdown_during_handshake_exits_cleanly() {
             state_dir: &state,
         }),
     );
-    let mut child = Proc::start(&daemon_bin(), &["run", cfg.to_str().unwrap()]);
+    let mut child = Proc::start(&daemon_bin(), &["run", "--config", cfg.to_str().unwrap()]);
     child.wait_ready("OVPN-N1001");
     child.stop();
 }
@@ -710,7 +727,10 @@ fn endpoint_without_site_stays_loose() {
         &cfg_path,
         "{\n  \"site_id\": 100,\n  \"endpoints\": [{\"name\": \"loop0\", \"type\": \"loop\"}]\n}\n",
     );
-    let mut child = Proc::start(&daemon_bin(), &["run", cfg_path.to_str().unwrap()]);
+    let mut child = Proc::start(
+        &daemon_bin(),
+        &["run", "--config", cfg_path.to_str().unwrap()],
+    );
     child.wait_ready("OVPN-N1001");
     child.stop();
 }

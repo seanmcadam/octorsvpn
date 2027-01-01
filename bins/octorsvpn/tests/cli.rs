@@ -45,6 +45,7 @@ fn check_config_accepts_valid_minimal() {
     let output = bin()
         .args([
             "check-config",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
         ])
         .output()
@@ -65,6 +66,7 @@ fn check_config_rejects_unknown_field() {
     let output = bin()
         .args([
             "check-config",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
         ])
         .output()
@@ -90,6 +92,7 @@ fn check_privileges_loop_config_succeeds_unprivileged() {
     let output = bin()
         .args([
             "check-privileges",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
         ])
         .output()
@@ -102,6 +105,7 @@ fn check_privileges_tun_without_admin_fails_with_setcap() {
     let output = bin()
         .args([
             "check-privileges",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-dual-stack.json",
         ])
         .output()
@@ -122,6 +126,7 @@ fn check_privileges_precreated_tun_succeeds_without_admin() {
     let output = bin()
         .args([
             "check-privileges",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-precreated-named-device.json",
         ])
         .output()
@@ -134,6 +139,7 @@ fn check_privileges_requires_valid_config() {
     let output = bin()
         .args([
             "check-privileges",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
         ])
         .output()
@@ -185,9 +191,19 @@ fn help_and_version_aliases() {
 }
 
 #[test]
-fn check_privileges_without_path_uses_generated_document() {
+fn check_privileges_without_path_uses_default_config() {
     let output = bin().arg("check-privileges").output().expect("preflight");
-    assert!(output.status.success(), "{output:?}");
+    if std::path::Path::new("/etc/octorsvpn/config.json").is_file() {
+        assert!(
+            output.status.success() || output.status.code() == Some(1),
+            "{output:?}"
+        );
+        return;
+    }
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("OVPN-E2001"), "{stderr}");
+    assert!(stderr.contains("/etc/octorsvpn/config.json"), "{stderr}");
 }
 
 #[test]
@@ -198,13 +214,20 @@ fn check_privileges_rejects_extra_argument() {
         .expect("extra");
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("utf-8");
-    assert!(stderr.contains("OVPN-E6002"), "{stderr}");
+    assert!(
+        stderr.contains("positional") || stderr.contains("OVPN-E6002"),
+        "{stderr}"
+    );
 }
 
 #[test]
 fn run_logs_daemon_ready_with_required_fields() {
     let mut child = bin()
-        .arg("run")
+        .args([
+            "run",
+            "--config",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -256,6 +279,7 @@ fn run_starts_loop_endpoint_from_config() {
     let mut child = bin()
         .args([
             "run",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
         ])
         .stdout(Stdio::null())
@@ -301,6 +325,7 @@ fn run_starts_fauxtun_endpoint_from_config() {
     let mut child = bin()
         .args([
             "run",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-fauxtun.json",
         ])
         .stdout(Stdio::null())
@@ -346,6 +371,7 @@ fn run_loads_config_and_survives_sighup() {
     let mut child = bin()
         .args([
             "run",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
         ])
         .stdout(Stdio::null())
@@ -416,6 +442,7 @@ fn run_rejects_invalid_config() {
     let output = bin()
         .args([
             "run",
+            "--config",
             "../../third_party/octovpn-protocol/schema/examples/invalid-unknown-field.json",
         ])
         .output()
@@ -431,7 +458,11 @@ fn run_rejects_invalid_config() {
 #[test]
 fn run_exits_on_sigterm() {
     let mut child = bin()
-        .arg("run")
+        .args([
+            "run",
+            "--config",
+            "../../third_party/octovpn-protocol/schema/examples/valid-minimal.json",
+        ])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

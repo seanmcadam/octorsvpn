@@ -7,6 +7,20 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- Draft.22 CLI and CONFIG adoption, targeting v0.18.0. `run`,
+  `check-config`, and `check-privileges` take `--config FILE` and read
+  `/etc/octorsvpn/config.json` when it is omitted. A missing file exits
+  1 with `OVPN-E2001` and names the path. `run` accepts `--log-level`.
+  `octorsvpncfg validate` and `fmt` take `--config FILE`. `init` writes
+  stdout or `--out FILE`. `version --json` returns `implementation`,
+  `version`, `protocol`, and `commit`. The peer accepts `--metrics FILE`
+  and writes the snapshot on `SIGUSR1`. Every snapshot series includes
+  `labels`, with `{}` when empty. The system `state_dir` default is
+  `/var/lib/octorsvpn`. Exit codes are 0, 1, and 2. Single-dash long
+  flags are accepted with a warning in this release only. The protocol
+  conformance workflow is wired at `v1.0.0-draft.24`. TCP scenarios stay
+  pending M17.
+
 ## v0.17.0 (2026-12-31)
 
 - M16 per-path MTU discovery (PR #55). After HelloAck a UDP path enters

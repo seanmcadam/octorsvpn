@@ -18,24 +18,29 @@ fn usage() -> &'static str {
 octorsvpncfg — config init, validate, fmt, cert
 
 Usage:
-  octorsvpncfg init [--site-id ID] [PATH]
-  octorsvpncfg validate PATH
-  octorsvpncfg fmt PATH
-  octorsvpncfg cert --cert PATH --key PATH [--host HOST]...
+  octorsvpncfg init [--site-id ID] [--out FILE]
+  octorsvpncfg validate --config FILE
+  octorsvpncfg fmt --config FILE
+  octorsvpncfg cert --cert FILE --key FILE [--host HOST]...
   octorsvpncfg help
 
 Commands:
   init       Write a minimal pretty-printed config. `--site-id` must be
              a non-zero u32. If omitted, a random non-zero id is written.
-  validate   Load and validate a config file
-  fmt        Pretty-print a config file to stdout
+             Without --out, the document goes to stdout.
+  validate   Load and validate --config FILE
+  fmt        Pretty-print --config FILE to stdout
   cert       Write a self-signed certificate and key
   help       Print this help
 "
 }
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
+    let (args, warnings) = normalize(env::args().skip(1));
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    let mut args = args.into_iter();
     let Some(cmd) = args.next() else {
         eprint!("{}", usage());
         return ExitCode::from(2);
@@ -46,17 +51,17 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "init" => cmd_init(args),
-        "validate" => match args.next() {
-            Some(path) => cmd_validate(&path),
-            None => {
-                eprintln!("OVPN-E2001 invalid config reason=\"validate requires PATH\"");
+        "validate" => match required_config(args, "validate") {
+            Ok(path) => cmd_validate(&path),
+            Err(err) => {
+                eprintln!("usage error: {err}");
                 ExitCode::from(2)
             }
         },
-        "fmt" => match args.next() {
-            Some(path) => cmd_fmt(&path),
-            None => {
-                eprintln!("OVPN-E2001 invalid config reason=\"fmt requires PATH\"");
+        "fmt" => match required_config(args, "fmt") {
+            Ok(path) => cmd_fmt(&path),
+            Err(err) => {
+                eprintln!("usage error: {err}");
                 ExitCode::from(2)
             }
         },
@@ -69,32 +74,103 @@ fn main() -> ExitCode {
     }
 }
 
+fn normalize(args: impl IntoIterator<Item = String>) -> (Vec<String>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    for arg in args {
+        if let Some(rest) = arg.strip_prefix('-')
+            && !rest.starts_with('-')
+            && rest != "h"
+            && !rest.is_empty()
+        {
+            let name = rest.split('=').next().unwrap_or(rest);
+            if name.len() > 1 {
+                warnings.push(format!("deprecated single-dash flag {arg}; use --{name}"));
+                out.push(format!("-{arg}"));
+                continue;
+            }
+        }
+        out.push(arg);
+    }
+    (out, warnings)
+}
+
+fn flag_value(
+    tokens: &[String],
+    index: usize,
+    name: &str,
+) -> Result<Option<(String, usize)>, String> {
+    let token = &tokens[index];
+    let flag = format!("--{name}");
+    if token == &flag {
+        let value = tokens
+            .get(index + 1)
+            .ok_or_else(|| format!("{flag} requires a value"))?;
+        return Ok(Some((value.clone(), index + 2)));
+    }
+    let prefix = format!("{flag}=");
+    if let Some(value) = token.strip_prefix(&prefix) {
+        if value.is_empty() {
+            return Err(format!("{flag} requires a value"));
+        }
+        return Ok(Some((value.to_string(), index + 1)));
+    }
+    Ok(None)
+}
+
+fn required_config(args: impl Iterator<Item = String>, command: &str) -> Result<String, String> {
+    let tokens: Vec<String> = args.collect();
+    let mut config = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Some((value, next)) = flag_value(&tokens, i, "config")? {
+            config = Some(value);
+            i = next;
+            continue;
+        }
+        return Err(format!("{command} requires --config FILE"));
+    }
+    config.ok_or_else(|| format!("{command} requires --config FILE"))
+}
+
 fn cmd_init(args: impl Iterator<Item = String>) -> ExitCode {
+    let tokens: Vec<String> = args.collect();
     let mut site_id = None;
     let mut path = None;
-    let mut args = args.peekable();
-    while let Some(arg) = args.next() {
-        if arg == "--site-id" {
-            let Some(value) = args.next() else {
-                eprintln!("usage error: --site-id requires a value");
-                return ExitCode::from(2);
-            };
-            match parse_site_id_arg(&value) {
-                Ok(id) => site_id = Some(id),
-                Err(err) => {
-                    eprintln!("usage error: {err}");
-                    return ExitCode::from(2);
+    let mut i = 0;
+    while i < tokens.len() {
+        match flag_value(&tokens, i, "site-id") {
+            Ok(Some((value, next))) => {
+                match parse_site_id_arg(&value) {
+                    Ok(id) => site_id = Some(id),
+                    Err(err) => {
+                        eprintln!("usage error: {err}");
+                        return ExitCode::from(2);
+                    }
                 }
+                i = next;
+                continue;
             }
-        } else if arg.starts_with('-') {
-            eprintln!("usage error: unknown init flag {arg:?}");
-            return ExitCode::from(2);
-        } else if path.is_some() {
-            eprintln!("usage error: init takes at most one PATH");
-            return ExitCode::from(2);
-        } else {
-            path = Some(arg);
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("usage error: {err}");
+                return ExitCode::from(2);
+            }
         }
+        match flag_value(&tokens, i, "out") {
+            Ok(Some((value, next))) => {
+                path = Some(value);
+                i = next;
+                continue;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("usage error: {err}");
+                return ExitCode::from(2);
+            }
+        }
+        eprintln!("usage error: unexpected init argument {:?}", tokens[i]);
+        return ExitCode::from(2);
     }
     let site_id = match site_id {
         Some(id) => id,
@@ -174,6 +250,12 @@ fn cmd_cert(args: impl Iterator<Item = String>) -> ExitCode {
         match arg.as_str() {
             "--cert" => cert = args.next(),
             "--key" => key = args.next(),
+            other if other.starts_with("--cert=") => {
+                cert = Some(other["--cert=".len()..].to_string());
+            }
+            other if other.starts_with("--key=") => {
+                key = Some(other["--key=".len()..].to_string());
+            }
             "--host" => match args.next() {
                 Some(host) => hosts.push(host),
                 None => {

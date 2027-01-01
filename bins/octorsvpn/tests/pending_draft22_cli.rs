@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Draft.22 daemon CLI rules. Adoption waits for Sean.
+//! Draft.22 daemon CLI rules.
 
 use std::process::Command;
 
@@ -8,11 +8,10 @@ fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_octorsvpn"))
 }
 
-const PENDING: &str = "draft.22 CLI adoption (pending Sean approval)";
+const PENDING: &str = "draft.22 CLI adoption";
 
 #[test]
-#[ignore = "draft.22 CLI adoption (pending Sean approval)"]
-fn draft22_config_flag_pending_sean_approval() {
+fn draft22_config_flag() {
     let output = bin()
         .args([
             "check-config",
@@ -40,8 +39,7 @@ fn draft22_config_flag_pending_sean_approval() {
 }
 
 #[test]
-#[ignore = "draft.22 CLI adoption (pending Sean approval)"]
-fn draft22_version_json_pending_sean_approval() {
+fn draft22_version_json() {
     let output = bin()
         .args(["version", "--json"])
         .output()
@@ -63,8 +61,7 @@ fn draft22_version_json_pending_sean_approval() {
 }
 
 #[test]
-#[ignore = "draft.22 CLI adoption (pending Sean approval)"]
-fn draft22_exit_codes_pending_sean_approval() {
+fn draft22_exit_codes() {
     let missing = "/no/such/octorsvpn-draft22-config.json";
     let output = bin()
         .args(["check-config", "--config", missing])

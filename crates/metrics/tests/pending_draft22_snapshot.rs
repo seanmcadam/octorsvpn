@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Draft.22 snapshot labels. Adoption waits for Sean.
+//! Draft.22 snapshot labels.
 
 use octorsvpn_metrics::Registry;
 use serde_json::Value;
 
-const PENDING: &str = "draft.22 CLI adoption (pending Sean approval)";
+const PENDING: &str = "draft.22 CLI adoption";
 
 #[test]
-#[ignore = "draft.22 CLI adoption (pending Sean approval)"]
-fn draft22_snapshot_labels_pending_sean_approval() {
+fn draft22_snapshot_labels() {
     let registry = Registry::from_pinned_catalog().unwrap_or_else(|err| panic!("{err}"));
     registry
         .gauge("octovpn_metrics_series", Default::default())
         .unwrap_or_else(|err| panic!("{err}"))
         .set(1.0);
-    let json = registry
-        .snapshot()
-        .to_pretty_json()
-        .unwrap_or_else(|err| panic!("{err}"));
+    let mut snap = registry.snapshot();
+    snap.version = "v0.17.0-dev".to_string();
+    let json = snap.to_pretty_json().unwrap_or_else(|err| panic!("{err}"));
     let snap: Value = serde_json::from_str(&json).expect("snapshot JSON");
     let series = snap["series"].as_array().expect("series");
     let unlabeled = series

@@ -574,6 +574,8 @@ impl Pair {
                     "200",
                     "--peer-site-id",
                     "100",
+                    "--state-dir",
+                    server_state.to_str().unwrap(),
                 ],
             )
         } else {
@@ -584,6 +586,7 @@ impl Pair {
                     "run",
                     "--metrics",
                     server_metrics.to_str().unwrap(),
+                    "--config",
                     server_cfg.to_str().unwrap(),
                 ],
             )
@@ -596,6 +599,7 @@ impl Pair {
                 "run",
                 "--metrics",
                 client_metrics.to_str().unwrap(),
+                "--config",
                 client_cfg.to_str().unwrap(),
             ],
         );
@@ -938,6 +942,7 @@ fn run_mtu_1280(family: Family, expect_tx: f64, expect_payload: f64) {
             "run",
             "--metrics",
             server_metrics.to_str().unwrap(),
+            "--config",
             server_cfg.to_str().unwrap(),
         ],
     );
@@ -949,6 +954,7 @@ fn run_mtu_1280(family: Family, expect_tx: f64, expect_payload: f64) {
             "run",
             "--metrics",
             client_metrics.to_str().unwrap(),
+            "--config",
             client_cfg.to_str().unwrap(),
         ],
     );

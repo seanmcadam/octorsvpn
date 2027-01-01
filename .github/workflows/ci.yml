@@ -184,3 +184,21 @@ jobs:
           test -n "$bin"
           sudo env "PATH=$PATH" "HOME=$HOME" "OCTO_NETNS_REQUIRED=1" "$bin" --nocapture --test-threads=1
 
+  conformance:
+    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.24
+    with:
+      implementation: octorsvpn
+      candidate_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      mode: go-only
+      protocol_ref: v1.0.0-draft.24
+
+  interop:
+    continue-on-error: true
+    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.24
+    with:
+      implementation: octorsvpn
+      candidate_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      mode: interop
+      other_ref: v0.19.0
+      protocol_ref: v1.0.0-draft.24
+

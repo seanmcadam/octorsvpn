@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-//! Draft.22 peer CLI rules. Adoption waits for Sean.
+//! Draft.22 peer CLI rules.
 
 use std::process::Command;
 
-const PENDING: &str = "draft.22 CLI adoption (pending Sean approval)";
+const PENDING: &str = "draft.22 CLI adoption";
 
 #[test]
-#[ignore = "draft.22 CLI adoption (pending Sean approval)"]
-fn draft22_peer_metrics_pending_sean_approval() {
+fn draft22_peer_metrics() {
     let output = Command::new(env!("CARGO_BIN_EXE_octorsvpn-peer"))
         .args(["help"])
         .output()

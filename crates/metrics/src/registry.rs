@@ -56,7 +56,6 @@ pub struct Sample {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: Labels,
     pub value: f64,
 }

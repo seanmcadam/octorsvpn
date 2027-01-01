@@ -25,7 +25,7 @@ fn temp_dir() -> std::path::PathBuf {
 #[test]
 fn validate_accepts_valid_minimal() {
     let output = bin()
-        .args(["validate", &example("valid-minimal.json")])
+        .args(["validate", "--config", &example("valid-minimal.json")])
         .output()
         .expect("validate");
     assert!(output.status.success(), "{output:?}");
@@ -34,7 +34,11 @@ fn validate_accepts_valid_minimal() {
 #[test]
 fn validate_rejects_unknown_field() {
     let output = bin()
-        .args(["validate", &example("invalid-unknown-field.json")])
+        .args([
+            "validate",
+            "--config",
+            &example("invalid-unknown-field.json"),
+        ])
         .output()
         .expect("validate");
     assert!(!output.status.success());
@@ -45,7 +49,11 @@ fn validate_rejects_unknown_field() {
 #[test]
 fn validate_rejects_missing_site_id() {
     let output = bin()
-        .args(["validate", &example("invalid-site-id-missing.json")])
+        .args([
+            "validate",
+            "--config",
+            &example("invalid-site-id-missing.json"),
+        ])
         .output()
         .expect("validate");
     assert!(!output.status.success());
@@ -56,7 +64,11 @@ fn validate_rejects_missing_site_id() {
 #[test]
 fn validate_rejects_invalid_route_table_name() {
     let output = bin()
-        .args(["validate", &example("invalid-route-table-name.json")])
+        .args([
+            "validate",
+            "--config",
+            &example("invalid-route-table-name.json"),
+        ])
         .output()
         .expect("validate");
     assert!(!output.status.success());
@@ -69,6 +81,7 @@ fn validate_rejects_local_site_id_conflict() {
     let output = bin()
         .args([
             "validate",
+            "--config",
             &example("invalid-local-site-id-equals-remote.json"),
         ])
         .output()
@@ -81,7 +94,11 @@ fn validate_rejects_local_site_id_conflict() {
 #[test]
 fn validate_rejects_invalid_generator_keys() {
     let output = bin()
-        .args(["validate", &example("invalid-generator-keys-on-loop.json")])
+        .args([
+            "validate",
+            "--config",
+            &example("invalid-generator-keys-on-loop.json"),
+        ])
         .output()
         .expect("validate");
     assert!(!output.status.success());
@@ -94,7 +111,7 @@ fn init_then_validate() {
     let dir = temp_dir();
     let path = dir.join("c.json");
     let init = bin()
-        .args(["init", path.to_str().unwrap()])
+        .args(["init", "--out", path.to_str().unwrap()])
         .output()
         .expect("init");
     assert!(init.status.success(), "{init:?}");
@@ -103,7 +120,7 @@ fn init_then_validate() {
     let site_id = value["site_id"].as_u64().expect("site_id");
     assert_ne!(site_id, 0);
     let validate = bin()
-        .args(["validate", path.to_str().unwrap()])
+        .args(["validate", "--config", path.to_str().unwrap()])
         .output()
         .expect("validate");
     assert!(validate.status.success(), "{validate:?}");
@@ -115,7 +132,7 @@ fn init_site_id_round_trips() {
     let dir = temp_dir();
     let path = dir.join("explicit.json");
     let init = bin()
-        .args(["init", "--site-id", "4242", path.to_str().unwrap()])
+        .args(["init", "--site-id", "4242", "--out", path.to_str().unwrap()])
         .output()
         .expect("init");
     assert!(init.status.success(), "{init:?}");
@@ -151,14 +168,17 @@ fn init_site_id_zero_is_usage_error() {
 #[test]
 fn fmt_is_idempotent() {
     let path = example("valid-minimal.json");
-    let first = bin().args(["fmt", &path]).output().expect("fmt");
+    let first = bin()
+        .args(["fmt", "--config", &path])
+        .output()
+        .expect("fmt");
     assert!(first.status.success(), "{first:?}");
     let once = String::from_utf8(first.stdout).unwrap();
     let dir = temp_dir();
     let tmp = dir.join("fmt.json");
     fs::write(&tmp, &once).unwrap();
     let second = bin()
-        .args(["fmt", tmp.to_str().unwrap()])
+        .args(["fmt", "--config", tmp.to_str().unwrap()])
         .output()
         .expect("fmt again");
     assert!(second.status.success(), "{second:?}");
@@ -210,7 +230,7 @@ fn init_usage_errors_and_existing_path() {
     let path = dir.join("exists.json");
     fs::write(&path, "{}\n").unwrap();
     let exists = bin()
-        .args(["init", "--site-id", "9", path.to_str().unwrap()])
+        .args(["init", "--site-id", "9", "--out", path.to_str().unwrap()])
         .output()
         .expect("exists");
     assert_eq!(exists.status.code(), Some(1));

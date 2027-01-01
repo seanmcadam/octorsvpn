@@ -1044,8 +1044,8 @@ length, keeps a Probing path unselectable until the first search
 confirms, and re-probes on heartbeat miss, `EMSGSIZE`, link MTU
 change, or `mtu.probe_interval`. Notes are in [`MTU.md`](MTU.md).
 Protocol pin is `v1.0.0-draft.24`. The compatibility table is
-unchanged. Draft.22 CLI and CONFIG adoption stays pending Sean
-approval. TCP underlay stays pending M17.
+unchanged. Draft.22 CLI and CONFIG adoption is in place for v0.18.0.
+TCP underlay stays pending M17.
 
 ```bash
 cargo test -p octorsvpn-endpoint --test fauxtun
@@ -1488,10 +1488,10 @@ The workspace was then re-pinned from `v1.0.0-draft.21` to
 rules, required snapshot `labels`, and the protocol conformance
 harness. Wire format, registries other than the `protocol` field,
 and the compatibility table are unchanged. Manifest `protocol` is
-`v1.0.0-draft.22`. Normative CLI and CONFIG adoption stays pending
-Sean approval: `--config`, `version --json`, peer `--metrics`,
+`v1.0.0-draft.22`. Normative CLI and CONFIG adoption landed after
+v0.17.0: `--config`, `version --json`, peer `--metrics`,
 snapshot `"labels": {}`, exit codes, and the `state_dir` default.
-The conformance workflow is not wired.
+The conformance workflow is wired at `v1.0.0-draft.24`.
 The workspace was then re-pinned from `v1.0.0-draft.22` to
 `v1.0.0-draft.23`. Draft.23 changes no wire or CLI rules. It
 records the conformance loss-band settle: wait at least 100 s for
@@ -1500,8 +1500,8 @@ have passed, with the path staying Up. The octorsvpn netns harness
 already waits that way. Wire format, registries other than the
 `protocol` field, and the compatibility table are unchanged.
 Manifest `protocol` is `v1.0.0-draft.23`. Draft.22 CLI and CONFIG
-adoption stays pending Sean approval. The conformance workflow is
-not wired.
+adoption landed after v0.17.0. The conformance workflow is wired
+at `v1.0.0-draft.24`.
 The workspace was then re-pinned from `v1.0.0-draft.23` to
 `v1.0.0-draft.24`. Draft.24 makes TCP underlay normative: 2-byte
 length prefix, `OVPN-E4005` for an invalid TCP frame, and
@@ -1515,8 +1515,8 @@ the compatibility table are unchanged. Manifest `protocol` is
 repository has no M-numbered milestone list. `docs/VERSIONING.md`
 places MTU discovery in draft.21 and TCP underlay in draft.24,
 which this plan maps to M16 then M17. Draft.22 CLI and CONFIG
-adoption stays pending Sean approval. The conformance workflow is
-not wired.
+adoption landed after v0.17.0. The conformance workflow is wired
+at `v1.0.0-draft.24`. TCP scenarios stay pending M17.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1781,8 +1781,8 @@ unselectable until the first search completes.
 
 Resolved in `v1.0.0-draft.22`: shared CLI and config rules, required
 snapshot `labels`, and the protocol conformance harness. octorsvpn
-records those CLI and CONFIG rules as pending Sean approval and does
-not adopt them in this re-pin.
+records those CLI and CONFIG rules. octorsvpn adopted them after
+v0.17.0.
 
 Resolved in `v1.0.0-draft.23`: conformance harness and workflow
 fixes, including loss-band settle over the 1000-ping window with
@@ -1791,4 +1791,4 @@ sampling up to 180 s. No wire or CLI rule changed.
 Resolved in `v1.0.0-draft.24`: TCP underlay and fallback are
 normative, and branding artwork is implementation-owned. TCP
 underlay stays pending M17. M16 MTU discovery is complete. Draft.22
-CLI and CONFIG adoption stays pending Sean approval.
+CLI and CONFIG adoption is in place.

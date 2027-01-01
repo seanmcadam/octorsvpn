@@ -17,8 +17,23 @@ struct PeerProc {
 
 impl PeerProc {
     fn start(args: &[&str]) -> Self {
+        let mut owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        let path_mode = owned
+            .iter()
+            .any(|arg| arg == "--listen" || arg == "--remote");
+        let has_state = owned.iter().any(|arg| arg == "--state-dir");
+        if path_mode && !has_state {
+            let dir = std::env::temp_dir().join(format!(
+                "octorsvpn-peer-test-{}-{}",
+                std::process::id(),
+                owned.join("-")
+            ));
+            std::fs::create_dir_all(&dir).expect("peer state dir");
+            owned.push("--state-dir".to_string());
+            owned.push(dir.to_string_lossy().into_owned());
+        }
         let mut child = bin()
-            .args(args)
+            .args(&owned)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()

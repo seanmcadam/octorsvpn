@@ -4,6 +4,7 @@
 
 use std::env;
 use std::process::ExitCode;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -24,9 +25,9 @@ octorsvpn-peer — standalone loop, sink, or generator peer
 
 Usage:
   octorsvpn-peer --mode loop|sink|generator [--config PATH]
-  octorsvpn-peer --mode loop|sink|generator --listen ADDR --site-id N --peer-site-id N
-  octorsvpn-peer --mode loop|sink|generator --remote ADDR --site-id N --peer-site-id N
-  octorsvpn-peer version
+  octorsvpn-peer --mode loop|sink|generator --listen ADDR --site-id N --peer-site-id N [--metrics FILE]
+  octorsvpn-peer --mode loop|sink|generator --remote ADDR --site-id N --peer-site-id N [--metrics FILE]
+  octorsvpn-peer version [--json]
   octorsvpn-peer help
 
 Path flags:
@@ -34,13 +35,18 @@ Path flags:
   --remote ADDR        client remote address
   --site-id N          local site id sent in Hello
   --peer-site-id N     remote site id
+  --metrics FILE       write the JSON snapshot to FILE
+  --log-level LEVEL    syslog level
   --path NAME          path name (default wan)
   --path-role ROLE     server or client (default: server if --listen)
+  --state-dir DIR      directory for node.id
 "
 }
 
 pub fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
+    let (args, warnings) = octorsvpn::flags::normalize(env::args().skip(1));
+    octorsvpn::flags::warn(&warnings);
+    let mut args = args.into_iter();
     let Some(first) = args.next() else {
         eprint!("{}", usage());
         return ExitCode::from(2);
@@ -50,10 +56,7 @@ pub fn main() -> ExitCode {
             print!("{}", usage());
             ExitCode::SUCCESS
         }
-        "version" | "-V" | "--version" => {
-            println!("{VERSION}");
-            ExitCode::SUCCESS
-        }
+        "version" | "-V" | "--version" => peer_version(args),
         _ => match parse_run(first, args) {
             Ok(opts) => match run(opts) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -71,6 +74,36 @@ pub fn main() -> ExitCode {
     }
 }
 
+fn peer_version(args: impl Iterator<Item = String>) -> ExitCode {
+    let tokens: Vec<String> = args.collect();
+    let mut json = false;
+    for token in &tokens {
+        match octorsvpn::flags::flag_bool(token, "json") {
+            Ok(Some(value)) => json = value,
+            Ok(None) => {
+                eprintln!("usage error: unexpected version argument {token:?}");
+                return ExitCode::from(2);
+            }
+            Err(err) => {
+                eprintln!("usage error: {err}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if json {
+        let body = serde_json::json!({
+            "implementation": "octorsvpn",
+            "version": VERSION,
+            "protocol": octorsvpn_config::PROTOCOL_PIN_TAG,
+            "commit": COMMIT,
+        });
+        println!("{body}");
+    } else {
+        println!("{VERSION}");
+    }
+    ExitCode::SUCCESS
+}
+
 struct PeerOpts {
     mode: EndpointKind,
     config: Option<String>,
@@ -80,6 +113,9 @@ struct PeerOpts {
     peer_site_id: Option<u32>,
     path: String,
     path_role: Option<PathRole>,
+    metrics: Option<String>,
+    log_level: Option<String>,
+    state_dir: Option<String>,
 }
 
 fn parse_run(first: String, mut args: impl Iterator<Item = String>) -> Result<PeerOpts, String> {
@@ -91,69 +127,74 @@ fn parse_run(first: String, mut args: impl Iterator<Item = String>) -> Result<Pe
     let mut peer_site_id = None;
     let mut path = "wan".to_string();
     let mut path_role = None;
+    let mut metrics = None;
+    let mut log_level = None;
+    let mut state_dir = None;
     let mut tokens = vec![first];
     tokens.extend(args.by_ref());
     let mut i = 0;
     while i < tokens.len() {
-        match tokens[i].as_str() {
-            "--mode" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--mode requires loop, sink, or generator".to_string())?;
-                mode = Some(parse_mode(value)?);
-                i += 2;
-            }
-            "--config" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--config requires PATH".to_string())?;
-                config = Some(value.clone());
-                i += 2;
-            }
-            "--listen" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--listen requires ADDR".to_string())?;
-                listen = Some(value.clone());
-                i += 2;
-            }
-            "--remote" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--remote requires ADDR".to_string())?;
-                remote = Some(value.clone());
-                i += 2;
-            }
-            "--site-id" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--site-id requires N".to_string())?;
-                site_id = Some(parse_site_id(value)?);
-                i += 2;
-            }
-            "--peer-site-id" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--peer-site-id requires N".to_string())?;
-                peer_site_id = Some(parse_site_id(value)?);
-                i += 2;
-            }
-            "--path" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--path requires NAME".to_string())?;
-                path = value.clone();
-                i += 2;
-            }
-            "--path-role" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--path-role requires server or client".to_string())?;
-                path_role = Some(parse_role(value)?);
-                i += 2;
-            }
-            other => return Err(format!("unknown argument {other:?}")),
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "mode")? {
+            mode = Some(parse_mode(&value)?);
+            i = next;
+            continue;
         }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "config")? {
+            config = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "listen")? {
+            listen = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "remote")? {
+            remote = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "site-id")? {
+            site_id = Some(parse_site_id(&value)?);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "peer-site-id")? {
+            peer_site_id = Some(parse_site_id(&value)?);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "path")? {
+            path = value;
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "path-role")? {
+            path_role = Some(parse_role(&value)?);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "metrics")? {
+            metrics = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "log-level")? {
+            log_level = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "state-dir")? {
+            state_dir = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = octorsvpn::flags::flag_value(&tokens, i, "family")? {
+            let _ = value;
+            i = next;
+            continue;
+        }
+        return Err(format!("unknown argument {:?}", tokens[i]));
     }
     let mode = mode.ok_or_else(|| "--mode is required".to_string())?;
     Ok(PeerOpts {
@@ -165,6 +206,9 @@ fn parse_run(first: String, mut args: impl Iterator<Item = String>) -> Result<Pe
         peer_site_id,
         path,
         path_role,
+        metrics,
+        log_level,
+        state_dir,
     })
 }
 
@@ -207,9 +251,11 @@ async fn run_async(opts: PeerOpts) -> Result<(), String> {
     let catalog = Catalog::load_pinned()?;
     let registry = Arc::new(Registry::from_pinned_catalog()?);
     register_process(&registry, VERSION, COMMIT, SystemTime::now())?;
-    let logger = LoggerBuilder::new(catalog, VERSION)
-        .metrics(Arc::clone(&registry))
-        .build()?;
+    let mut builder = LoggerBuilder::new(catalog, VERSION).metrics(Arc::clone(&registry));
+    if let Some(level) = &opts.log_level {
+        builder = builder.level(Level::from_str(level)?);
+    }
+    let logger = builder.build()?;
     let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
 
     if opts.listen.is_some() || opts.remote.is_some() {
@@ -294,8 +340,14 @@ async fn run_path(
             .ok_or_else(|| "client path requires --remote".to_string())?;
         ListenAddr::parse("remote", remote).map_err(|err| err.to_string())?;
     }
-    let state_dir = std::env::temp_dir().join(format!("octorsvpn-peer-{}", std::process::id()));
+    let state_dir = match &opts.state_dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(
+            octorsvpn_config::resolve_state_dir(None).map_err(|err| err.to_string())?,
+        ),
+    };
     std::fs::create_dir_all(&state_dir).map_err(|err| format!("peer state dir: {err}"))?;
+    let metrics_path = opts.metrics.clone();
     let endpoint_name = match opts.mode {
         EndpointKind::Loop => "loop0",
         EndpointKind::Sink => "sink0",
@@ -341,19 +393,22 @@ async fn run_path(
     )?;
     let mut runtime = Runtime::open(
         &config,
-        registry,
+        Arc::clone(&registry),
         clock,
         VERSION,
         Some(state_dir.to_string_lossy().into_owned()),
     )?;
     runtime.start_clients()?;
     mark_ready();
+    write_peer_metrics(&registry, metrics_path.as_deref())?;
 
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            _ = usr1.recv() => {}
+            _ = usr1.recv() => {
+                write_peer_metrics(&registry, metrics_path.as_deref())?;
+            }
             _ = tick.tick() => {
                 runtime.tick()?;
             }
@@ -362,8 +417,18 @@ async fn run_path(
         }
     }
     runtime.shutdown()?;
-    let _ = std::fs::remove_dir_all(&state_dir);
+    write_peer_metrics(&registry, metrics_path.as_deref())?;
+    if opts.state_dir.is_none() && !octorsvpn_config::system_level() {
+        let _ = std::fs::remove_dir_all(&state_dir);
+    }
     Ok(())
+}
+
+fn write_peer_metrics(registry: &Registry, path: Option<&str>) -> Result<(), String> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    octorsvpn::runtime::write_metrics_file(registry, VERSION, path)
 }
 
 async fn wait_for_stop() -> Result<(), String> {
