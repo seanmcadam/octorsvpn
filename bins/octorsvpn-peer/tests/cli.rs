@@ -489,6 +489,105 @@ fn path_mode_rejects_bad_addresses() {
 }
 
 #[test]
+fn version_json_metrics_and_log_level() {
+    let output = bin()
+        .args(["version", "--json"])
+        .output()
+        .expect("version json");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json");
+    assert_eq!(value["implementation"], "octorsvpn");
+    assert_eq!(value["protocol"], "v1.0.0-draft.24");
+    let bad = bin()
+        .args(["version", "--json=maybe"])
+        .output()
+        .expect("bad json");
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    let extra = bin().args(["version", "now"]).output().expect("extra");
+    assert_eq!(extra.status.code(), Some(2), "{extra:?}");
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("octorsvpn-peer-metrics-{stamp}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let metrics = dir.join("peer.json");
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let listen = sock.local_addr().expect("addr").to_string();
+    drop(sock);
+    let proc = PeerProc::start(&[
+        "--mode=loop",
+        "--listen",
+        &listen,
+        "--site-id=200",
+        "--peer-site-id=100",
+        "--log-level=ERR",
+        "--family=ipv4",
+        "--metrics",
+        metrics.to_str().unwrap(),
+        "--state-dir",
+        dir.to_str().unwrap(),
+    ]);
+    proc.signal("-USR1");
+    thread::sleep(Duration::from_millis(80));
+    let lines = proc.stop("-TERM");
+    assert!(lines.contains("octorsvpn-peer ready"), "{lines}");
+    let snap = std::fs::read_to_string(&metrics).expect("metrics snapshot");
+    assert!(snap.contains("\"labels\""), "{snap}");
+    let bad_level = bin()
+        .args(["--mode", "loop", "--log-level", "LOUD"])
+        .output()
+        .expect("bad level");
+    assert_eq!(bad_level.status.code(), Some(1), "{bad_level:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn path_mode_without_state_dir_uses_the_default() {
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let listen = sock.local_addr().expect("addr").to_string();
+    drop(sock);
+    if effective_uid() == 0 {
+        // Root resolves /var/lib/octorsvpn. The unprivileged CI user cannot.
+        return;
+    }
+    let output = bin()
+        .args([
+            "--mode",
+            "loop",
+            "--listen",
+            &listen,
+            "--site-id",
+            "200",
+            "--peer-site-id",
+            "100",
+        ])
+        .output()
+        .expect("default state dir");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(
+        stderr.contains("OVPN-E2012") || stderr.contains("state_dir"),
+        "{stderr}"
+    );
+}
+
+fn effective_uid() -> u32 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("Uid:")
+                    .and_then(|rest| rest.split_whitespace().nth(1))
+                    .and_then(|value| value.parse().ok())
+            })
+        })
+        .unwrap_or(1)
+}
+
+#[test]
 fn path_mode_sink_starts_and_stops() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();

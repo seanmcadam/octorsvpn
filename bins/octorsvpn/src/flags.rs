@@ -95,3 +95,76 @@ pub fn warn(warnings: &[String]) {
         eprintln!("{warning}");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_rewrites_single_dash_long_flags() {
+        let (args, warnings) = normalize([
+            "run".to_string(),
+            "-config".to_string(),
+            "a.json".to_string(),
+            "-metrics=out.json".to_string(),
+            "-h".to_string(),
+            "-V".to_string(),
+            "--config".to_string(),
+            "-".to_string(),
+            "-x".to_string(),
+            "-bad_flag".to_string(),
+        ]);
+        assert_eq!(
+            args,
+            [
+                "run",
+                "--config",
+                "a.json",
+                "--metrics=out.json",
+                "-h",
+                "-V",
+                "--config",
+                "-",
+                "-x",
+                "-bad_flag",
+            ]
+        );
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("--config"), "{warnings:?}");
+        assert!(warnings[1].contains("--metrics"), "{warnings:?}");
+        warn(&warnings);
+    }
+
+    #[test]
+    fn flag_value_accepts_equals_and_rejects_missing_values() {
+        let tokens = vec![
+            "--config=file.json".to_string(),
+            "--metrics".to_string(),
+            "--log-level".to_string(),
+        ];
+        assert_eq!(
+            flag_value(&tokens, 0, "config").unwrap(),
+            Some(("file.json".to_string(), 1))
+        );
+        assert!(flag_value(&tokens, 1, "metrics").is_err());
+        assert!(flag_value(&["--config=".to_string()], 0, "config").is_err());
+        assert!(
+            flag_value(
+                &["--config".to_string(), "--metrics".to_string()],
+                0,
+                "config"
+            )
+            .is_err()
+        );
+        assert_eq!(flag_value(&tokens, 0, "metrics").unwrap(), None);
+    }
+
+    #[test]
+    fn flag_bool_accepts_true_false_and_rejects_other_values() {
+        assert_eq!(flag_bool("--json", "json").unwrap(), Some(true));
+        assert_eq!(flag_bool("--json=true", "json").unwrap(), Some(true));
+        assert_eq!(flag_bool("--json=false", "json").unwrap(), Some(false));
+        assert!(flag_bool("--json=maybe", "json").is_err());
+        assert_eq!(flag_bool("--other", "json").unwrap(), None);
+    }
+}

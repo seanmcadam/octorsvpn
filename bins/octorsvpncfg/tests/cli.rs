@@ -249,6 +249,65 @@ fn cert_requires_paths_and_host_value() {
 }
 
 #[test]
+fn draft22_equals_alias_and_missing_files() {
+    let equals = bin()
+        .args([
+            "validate",
+            &format!("--config={}", example("valid-minimal.json")),
+        ])
+        .output()
+        .expect("equals");
+    assert!(equals.status.success(), "{equals:?}");
+    let alias = bin()
+        .args(["validate", "-config", &example("valid-minimal.json")])
+        .output()
+        .expect("alias");
+    assert!(alias.status.success(), "{alias:?}");
+    let stderr = String::from_utf8(alias.stderr).expect("utf-8");
+    assert!(
+        stderr.contains("deprecated single-dash flag -config"),
+        "{stderr}"
+    );
+    let empty = bin()
+        .args(["fmt", "--config="])
+        .output()
+        .expect("empty equals");
+    assert_eq!(empty.status.code(), Some(2), "{empty:?}");
+    let missing = bin()
+        .args(["fmt", "--config", "/no/such/octorsvpncfg.json"])
+        .output()
+        .expect("missing fmt");
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    let positional = bin()
+        .args(["validate", "config.json"])
+        .output()
+        .expect("positional");
+    assert_eq!(positional.status.code(), Some(2), "{positional:?}");
+    let dir = temp_dir();
+    let out = dir.join("nested").join("missing").join("c.json");
+    let init = bin()
+        .args(["init", "--site-id=7", &format!("--out={}", out.display())])
+        .output()
+        .expect("init missing parent");
+    assert_eq!(init.status.code(), Some(1), "{init:?}");
+    let bad_out = bin().args(["init", "--out"]).output().expect("missing out");
+    assert_eq!(bad_out.status.code(), Some(2), "{bad_out:?}");
+    let cert = bin()
+        .args([
+            "cert",
+            "--cert=a.crt",
+            "--key=a.key",
+            "--host",
+            "localhost",
+            "--nope",
+        ])
+        .output()
+        .expect("cert flag");
+    assert_eq!(cert.status.code(), Some(2), "{cert:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cert_writes_pair() {
     let dir = temp_dir();
     let cert = dir.join("api.crt");
