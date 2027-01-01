@@ -1091,6 +1091,9 @@ octovpn frame length. Pin vectors `mtuprobe-valid` and
 `mtuprobeack-valid` keep their bytes. A Probing path is not selectable
 until the first search completes. TCP paths do not run the UDP search
 (spec §8.4). Replay `testdata/mtu` when this milestone lands.
+Implementation notes are in `docs/MTU.md`. MTUProbeAck is sent
+unpadded: spec §5.10 does not require the ack frame length to equal
+the probed size.
 
 ```bash
 cargo test -p octorsvpn-core --test mtu

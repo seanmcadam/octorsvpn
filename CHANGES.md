@@ -7,6 +7,21 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
+- M16 per-path MTU discovery. After HelloAck a UDP path enters Probing,
+  reports `path_state` 3, and stays unselectable until the first send
+  search confirms. Probed size is the octovpn frame length. The search
+  upper bound is `min(mtu.max, link MTU)` minus 28 on IPv4 and 48 on
+  IPv6. Receive MTU is the largest Direction 0 probe acknowledged.
+  Direction 1 is ignored. Base 1200 failure logs `OVPN-W5008` and
+  retries every 30 s. A confirmed path heartbeats every 30 s; three
+  misses re-run the search as Revalidating. A confirmed MTU change logs
+  `OVPN-N5007`. Probe loss does not count as ping or quality loss.
+  `testdata/mtu` vectors replay in `crates/core/tests/mtu.rs`. The
+  netns job discovers a 1280-byte veth, checks the IPv6 payload gap,
+  and detects a mid-run MTU drop. TCP paths skip probing; TCP underlay
+  stays M17. MTUProbeAck is sent unpadded so a short reverse path still
+  confirms the forward MTU. Spec §5.10 does not require the ack frame
+  length to equal the probed size. Notes are in `docs/MTU.md`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.23` (tag object
   `45e611084bb9de64842ebd897cc1ab9730a56128`, commit

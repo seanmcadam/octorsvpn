@@ -8,9 +8,7 @@ use octorsvpn_core::{
     SchedulerStub, SiteEndpoint, SiteLoop,
 };
 use octorsvpn_metrics::Registry;
-use octorsvpn_wire::{
-    Frame, FrameType, HEADER_LEN, Header, MtuProbe, Payload, WIRE_VERSION, decode,
-};
+use octorsvpn_wire::{Frame, FrameType, HEADER_LEN, Header, Payload, WIRE_VERSION, decode};
 use std::collections::VecDeque;
 
 fn registry() -> Registry {
@@ -384,7 +382,7 @@ fn non_data_frame_counts_not_data() {
     let probe = Frame {
         header: Header {
             version: WIRE_VERSION,
-            frame_type: FrameType::MtuProbe.code(),
+            frame_type: FrameType::LoopProbe.code(),
             flags: 0,
             path_id: 0,
             header_len: HEADER_LEN,
@@ -396,12 +394,9 @@ fn non_data_frame_counts_not_data() {
         },
         extensions: Vec::new(),
         extension_bytes: Vec::new(),
-        payload: Payload::MtuProbe(MtuProbe {
-            sequence: 1,
-            direction: 0,
-            reserved: 0,
-            probed_size: 1280,
-            padding: Vec::new(),
+        payload: Payload::LoopProbe(octorsvpn_wire::LoopProbe {
+            generator_seq: 1,
+            send_ts: 1,
         }),
         reserved_payload_nonzero: false,
         reserved_fields: Vec::new(),

@@ -205,6 +205,26 @@ fn connected_send_to_closed_port_is_an_error_each_family() {
 }
 
 #[test]
+fn refresh_link_mtu_is_stable_on_loopback() {
+    let mut coverage = FamilyCoverage::new();
+    coverage.run_dual_stack("udp_refresh_mtu", |kit| {
+        let family = match kit {
+            KitFamily::Ipv4 => Family::Ipv4,
+            KitFamily::Ipv6 => Family::Ipv6,
+        };
+        let (_server, mut client) = pair(family);
+        assert_eq!(client.refresh_link_mtu().expect("refresh"), None);
+        assert!(client.link_mtu() > 0);
+        let before = client.max_payload();
+        assert_eq!(client.apply_link_mtu(client.link_mtu()), None);
+        assert_eq!(client.apply_link_mtu(1280), Some(1280));
+        assert_eq!(client.link_mtu(), 1280);
+        assert!(client.max_payload() < before);
+    });
+    coverage.check().expect("ipv4 and ipv6");
+}
+
+#[test]
 fn underlay_suite_records_both_families() {
     let mut coverage = FamilyCoverage::new();
     coverage.mark_independent("plain_protector");

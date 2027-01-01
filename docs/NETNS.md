@@ -36,12 +36,16 @@ skip.
 | Loss DOWN | 10% loss on client veth egress; `path_loss_ratio >= 0.050` and `path_quality` 4 |
 | Loss MAJOR | 3% loss on client veth egress; `path_loss_ratio` in `[0.020, 0.050)` and `path_quality` 3 |
 | Restore | 100% loss on client veth egress, then delete the qdisc; `path_state` Down then Up |
+| MTU 1280 | Veth MTU 1280; IPv4 `path_tx_mtu_bytes` 1252, IPv6 1232 |
+| MTU family gap | Same 1280 link; IPv6 payload MTU is 20 bytes below IPv4 |
+| MTU mid-run drop | Lower the veth MTU to 1280 after confirm; send MTU falls to 1252 or 1232 |
 
 Loss band checks require `path_state` to stay Up, wait at least 100 s,
 and then keep sampling until 180 s for the spec band and ratio.
 
-MTU mismatch, floor, mid-run MTU change, and fragmentation stay M16
-and later. TCP handshake, TCP single-path data, and UDP-blocked
+The harness waits for `path_tx_mtu_bytes` before it treats a path as
+ready. `path_state` 3 alone can still be Probing. Floor tests and
+fragmentation stay later milestones. TCP handshake, TCP single-path data, and UDP-blocked
 fallback stay pending M17. Draft.24 adds those scenarios on IPv4 and
 IPv6. The protocol repository has no M-numbered milestone list;
 `docs/VERSIONING.md` places MTU discovery in draft.21 and TCP

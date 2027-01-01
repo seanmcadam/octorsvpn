@@ -396,7 +396,7 @@ fn unknown_post_up_frame_is_delivered() {
         .encode_frame(&octorsvpn_wire::Frame {
             header: octorsvpn_wire::Header {
                 version: 1,
-                frame_type: FrameType::MtuProbe.code(),
+                frame_type: FrameType::LoopProbe.code(),
                 flags: 0,
                 path_id: 2,
                 header_len: 32,
@@ -408,12 +408,9 @@ fn unknown_post_up_frame_is_delivered() {
             },
             extensions: Vec::new(),
             extension_bytes: Vec::new(),
-            payload: octorsvpn_wire::Payload::MtuProbe(octorsvpn_wire::MtuProbe {
-                sequence: 1,
-                direction: 0,
-                reserved: 0,
-                probed_size: 1200,
-                padding: Vec::new(),
+            payload: octorsvpn_wire::Payload::LoopProbe(octorsvpn_wire::LoopProbe {
+                generator_seq: 1,
+                send_ts: 1,
             }),
             reserved_payload_nonzero: false,
             reserved_fields: Vec::new(),
@@ -1121,9 +1118,9 @@ fn impairment_delay_still_gets_pong() {
     send_all(&pair.a_end, &a);
     let b = pair.b.start(&clock).expect("start b");
     send_all(&pair.b_end, &b);
-    for _ in 0..8 {
+    for _ in 0..80 {
         clock.advance(Duration::from_millis(50));
-        pump(&mut pair, &registry, &clock);
+        poll_pair(&mut pair, &registry, &clock);
         if pair.a.state() == PathState::Up && pair.b.state() == PathState::Up {
             break;
         }
@@ -1324,20 +1321,28 @@ fn liveness_udp_loopback_each_family() {
             HandshakeState::Accepted
         );
 
-        let pings = client.poll(&registry, &clock).expect("ping");
-        udp_send(&client_udp, &pings);
-        if let Ok(datagram) = server_udp.recv() {
-            let opened = PlainProtector.open(&datagram).expect("open ping");
-            let io = server
-                .on_datagram(&registry, &clock, &opened)
-                .unwrap_or_else(|err| panic!("{err:?}"));
-            udp_send(&server_udp, &io.send);
-        }
-        if let Ok(datagram) = client_udp.recv() {
-            let opened = PlainProtector.open(&datagram).expect("open pong");
-            let _ = client
-                .on_datagram(&registry, &clock, &opened)
-                .unwrap_or_else(|err| panic!("{err:?}"));
+        for _ in 0..32 {
+            let client_out = client.poll(&registry, &clock).expect("client poll");
+            udp_send(&client_udp, &client_out);
+            let server_out = server.poll(&registry, &clock).expect("server poll");
+            udp_send(&server_udp, &server_out);
+            if let Ok(datagram) = server_udp.recv() {
+                let opened = PlainProtector.open(&datagram).expect("open server");
+                let io = server
+                    .on_datagram(&registry, &clock, &opened)
+                    .unwrap_or_else(|err| panic!("{err:?}"));
+                udp_send(&server_udp, &io.send);
+            }
+            if let Ok(datagram) = client_udp.recv() {
+                let opened = PlainProtector.open(&datagram).expect("open client");
+                let io = client
+                    .on_datagram(&registry, &clock, &opened)
+                    .unwrap_or_else(|err| panic!("{err:?}"));
+                udp_send(&client_udp, &io.send);
+            }
+            if client.state() == PathState::Up && server.state() == PathState::Up {
+                break;
+            }
         }
         assert_eq!(client.state(), PathState::Up);
         MetricsAsserter::new(&registry).assert_eq(

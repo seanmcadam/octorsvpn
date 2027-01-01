@@ -365,6 +365,212 @@ fn open_fauxtun_endpoint_without_paths() {
 }
 
 #[test]
+fn loopback_runtime_confirms_path_mtu() {
+    let server_sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("server bind");
+    let server_addr = server_sock.local_addr().expect("server addr");
+    drop(server_sock);
+    let server_dir = std::env::temp_dir().join(format!("octorsvpn-mtu-s-{}", std::process::id()));
+    let client_dir = std::env::temp_dir().join(format!("octorsvpn-mtu-c-{}", std::process::id()));
+    std::fs::create_dir_all(&server_dir).unwrap();
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let server_cfg = load_str(&format!(
+        r#"{{
+  "site_id": 200,
+  "state_dir": "{}",
+  "sites": [{{
+    "name": "peer",
+    "id": 100,
+    "paths": [{{"name":"wan","role":"server","underlay":"udp","listen":"{server_addr}"}}]
+  }}]
+}}"#,
+        server_dir.display()
+    ))
+    .expect("server config");
+    let client_cfg = load_str(&format!(
+        r#"{{
+  "site_id": 100,
+  "state_dir": "{}",
+  "sites": [{{
+    "name": "peer",
+    "id": 200,
+    "paths": [{{"name":"wan","role":"client","underlay":"udp","remote":"{server_addr}"}}],
+    "endpoints": [{{"name":"gen0","type":"generator","packet_size":1400,"rate_pps":50,"count":40,"family":"ipv4"}}]
+  }}]
+}}"#,
+        client_dir.display()
+    ))
+    .expect("client config");
+    let server_registry = registry();
+    let client_registry = registry();
+    let logger = octorsvpn_log::LoggerBuilder::new(
+        octorsvpn_log::Catalog::load_pinned().expect("catalog"),
+        "v0.16.0-dev",
+    )
+    .build()
+    .expect("logger");
+    let mut server = Runtime::open_with_logger(
+        &server_cfg,
+        Arc::clone(&server_registry),
+        clock(),
+        "v0.16.0-dev",
+        Some(server_dir.to_string_lossy().into_owned()),
+        Some(logger.clone()),
+    )
+    .expect("server");
+    let mut client = Runtime::open_with_logger(
+        &client_cfg,
+        Arc::clone(&client_registry),
+        clock(),
+        "v0.16.0-dev",
+        Some(client_dir.to_string_lossy().into_owned()),
+        Some(logger),
+    )
+    .expect("client");
+    let mut early = vec![0u8; 32];
+    early[0] = 1;
+    early[1] = 2;
+    early[6..8].copy_from_slice(&32u16.to_be_bytes());
+    server
+        .send_path_datagrams(0, &[early])
+        .expect("server send before peer");
+    client.start_clients().expect("start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut confirmed = false;
+    while std::time::Instant::now() < deadline {
+        server.tick().expect("server tick");
+        client.tick().expect("client tick");
+        let snap = client_registry.snapshot();
+        if snap
+            .series
+            .iter()
+            .any(|sample| sample.name == "path_tx_mtu_bytes" && sample.value > 0.0)
+        {
+            confirmed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(confirmed, "client path MTU was not confirmed");
+    client.apply_path_link_mtu(0, 1280).expect("apply link mtu");
+    server.tick().expect("server after mtu");
+    client.tick().expect("client after mtu");
+    let err = client.apply_path_link_mtu(9, 1280).expect_err("bad index");
+    assert!(err.contains("out of range"), "{err}");
+    let err = client.shrink_underlay_mtu(9, 600).expect_err("bad shrink");
+    assert!(err.contains("out of range"), "{err}");
+    client.shrink_underlay_mtu(0, 600).expect("shrink underlay");
+    let mut oversized = vec![0u8; 800];
+    oversized[0] = 1;
+    oversized[1] = 1;
+    oversized[6..8].copy_from_slice(&32u16.to_be_bytes());
+    oversized[28..30].copy_from_slice(&768u16.to_be_bytes());
+    client
+        .send_path_datagrams(0, &[oversized])
+        .expect("too big send");
+    let err = client
+        .send_path_datagrams(9, &[])
+        .expect_err("bad send index");
+    assert!(err.contains("out of range"), "{err}");
+    let err = client
+        .send_path_datagrams(0, &[vec![0u8; 4]])
+        .expect_err("short frame");
+    assert!(err.contains("seal"), "{err}");
+    server.shutdown().expect("server shutdown");
+    client.shutdown().expect("client shutdown");
+    let _ = std::fs::remove_dir_all(&server_dir);
+    let _ = std::fs::remove_dir_all(&client_dir);
+}
+
+#[test]
+fn loopback_runtime_logs_mtu_probe_failure() {
+    let server_sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("server bind");
+    let server_addr = server_sock.local_addr().expect("server addr");
+    drop(server_sock);
+    let server_dir =
+        std::env::temp_dir().join(format!("octorsvpn-mtufail-s-{}", std::process::id()));
+    let client_dir =
+        std::env::temp_dir().join(format!("octorsvpn-mtufail-c-{}", std::process::id()));
+    std::fs::create_dir_all(&server_dir).unwrap();
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let server_cfg = load_str(&format!(
+        r#"{{
+  "site_id": 200,
+  "state_dir": "{}",
+  "mtu": {{"max": 1200}},
+  "sites": [{{
+    "name": "peer",
+    "id": 100,
+    "paths": [{{"name":"wan","role":"server","underlay":"udp","listen":"{server_addr}"}}]
+  }}]
+}}"#,
+        server_dir.display()
+    ))
+    .expect("server config");
+    let client_cfg = load_str(&format!(
+        r#"{{
+  "site_id": 100,
+  "state_dir": "{}",
+  "mtu": {{"max": 1200}},
+  "sites": [{{
+    "name": "peer",
+    "id": 200,
+    "paths": [{{"name":"wan","role":"client","underlay":"udp","remote":"{server_addr}"}}]
+  }}]
+}}"#,
+        client_dir.display()
+    ))
+    .expect("client config");
+    let logger = octorsvpn_log::LoggerBuilder::new(
+        octorsvpn_log::Catalog::load_pinned().expect("catalog"),
+        "v0.16.0-dev",
+    )
+    .buffer_sink()
+    .build()
+    .expect("logger");
+    let client_registry = registry();
+    let mut server = Runtime::open_with_logger(
+        &server_cfg,
+        registry(),
+        clock(),
+        "v0.16.0-dev",
+        Some(server_dir.to_string_lossy().into_owned()),
+        Some(logger.clone()),
+    )
+    .expect("server");
+    let mut client = Runtime::open_with_logger(
+        &client_cfg,
+        Arc::clone(&client_registry),
+        clock(),
+        "v0.16.0-dev",
+        Some(client_dir.to_string_lossy().into_owned()),
+        Some(logger),
+    )
+    .expect("client");
+    client.start_clients().expect("start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut failed = false;
+    while std::time::Instant::now() < deadline {
+        server.tick().expect("server tick");
+        client.tick().expect("client tick");
+        let snap = client_registry.snapshot();
+        if snap.series.iter().any(|sample| {
+            sample.name == "path_mtu_state"
+                && sample.value == 4.0
+                && sample.labels.get("direction").map(String::as_str) == Some("tx")
+        }) {
+            failed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(failed, "client MTU search did not fail");
+    server.shutdown().expect("server shutdown");
+    client.shutdown().expect("client shutdown");
+    let _ = std::fs::remove_dir_all(&server_dir);
+    let _ = std::fs::remove_dir_all(&client_dir);
+}
+
+#[test]
 fn notify_missing_socket_is_an_error() {
     let err = octorsvpn::notify::send_to("/no/such/notify.sock", "READY=1").expect_err("missing");
     assert!(err.contains("notify"), "{err}");

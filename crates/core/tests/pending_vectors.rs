@@ -49,7 +49,7 @@ fn mtu_manifest_is_present_at_this_pin() {
 }
 
 #[test]
-#[ignore = "pending M16: MTU discovery vectors in testdata/mtu"]
-fn mtu_vectors_pending_m16() {
-    panic!("pending M16");
+fn mtu_vectors_replay_in_mtu_suite() {
+    let manifest = load_manifest("testdata/mtu/manifest.json");
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 10);
 }
