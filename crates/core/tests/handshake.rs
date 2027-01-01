@@ -783,10 +783,12 @@ fn node_id_system_default_state_dir_is_octorsvpn() {
 
 #[test]
 fn clock_reference_forwards_now() {
+    fn read<C: Clock>(clock: C) -> (std::time::Duration, u64) {
+        (clock.now(), clock.now_us())
+    }
+
     let clock = SystemClock::new();
-    let borrowed: &dyn Clock = &clock;
-    let first = borrowed.now();
-    let micros = borrowed.now_us();
+    let (first, micros) = read(&clock);
     assert!(micros >= u64::try_from(first.as_micros()).unwrap_or(0));
 }
 
