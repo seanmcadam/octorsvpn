@@ -237,6 +237,23 @@ impl Netns {
         run(&args);
     }
 
+    fn set_mtu(&self, mtu: u32) {
+        for (ns, dev) in [(&self.a, &self.veth_a), (&self.b, &self.veth_b)] {
+            run(&[
+                "ip",
+                "netns",
+                "exec",
+                ns,
+                "ip",
+                "link",
+                "set",
+                dev,
+                "mtu",
+                &mtu.to_string(),
+            ]);
+        }
+    }
+
     fn clear_qdisc(&self) {
         let _ = run_ok(&[
             "ip",
@@ -590,6 +607,13 @@ impl Pair {
             WAIT,
             |value| value == 3.0,
         );
+        wait_metric(
+            &client_metrics,
+            client.daemon_pid(),
+            "path_tx_mtu_bytes",
+            WAIT,
+            |value| value > 0.0,
+        );
         Self {
             _ns: ns,
             _server: server,
@@ -653,6 +677,13 @@ fn run_baseline(family: Family, peer: bool) {
     wait_metric(&pair.metrics, pair.pid(), "path_state", WAIT, |value| {
         value == 3.0
     });
+    wait_metric(
+        &pair.metrics,
+        pair.pid(),
+        "path_tx_mtu_bytes",
+        WAIT,
+        |value| value > 0.0,
+    );
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut sent;
     let mut recv;
@@ -872,6 +903,81 @@ fn netns_delay_loss_restore_ipv4_only() {
     run_family(Family::V4);
 }
 
+fn require_netns_or_skip() -> bool {
+    if let Some(reason) = skip_reason() {
+        if std::env::var_os("OCTO_NETNS_REQUIRED").is_some() {
+            panic!("CI netns job must not skip: {reason}");
+        }
+        eprintln!("skip: {reason}");
+        return false;
+    }
+    true
+}
+
+fn run_mtu_1280(family: Family, expect_tx: f64, expect_payload: f64) {
+    let ns = Netns::open(family.tag(), family.link());
+    ns.set_mtu(1280);
+    let dir = temp_dir(&format!("mtu-{}", family.tag()));
+    let server_state = dir.join("server-state");
+    let client_state = dir.join("client-state");
+    fs::create_dir_all(&server_state).unwrap();
+    fs::create_dir_all(&client_state).unwrap();
+    let server_cfg = dir.join("server.json");
+    let client_cfg = dir.join("client.json");
+    write_config(&server_cfg, &server_config(family, &server_state));
+    write_config(
+        &client_cfg,
+        &client_config(family, &client_state, 20, 1_000),
+    );
+    let server_metrics = dir.join("server.json.metrics");
+    let client_metrics = dir.join("client.json.metrics");
+    let mut server = Proc::start(
+        &ns.b,
+        &daemon_bin(),
+        &[
+            "run",
+            "--metrics",
+            server_metrics.to_str().unwrap(),
+            server_cfg.to_str().unwrap(),
+        ],
+    );
+    server.wait_ready();
+    let mut client = Proc::start(
+        &ns.a,
+        &daemon_bin(),
+        &[
+            "run",
+            "--metrics",
+            client_metrics.to_str().unwrap(),
+            client_cfg.to_str().unwrap(),
+        ],
+    );
+    client.wait_ready();
+    let tx = wait_metric(
+        &client_metrics,
+        client.daemon_pid(),
+        "path_tx_mtu_bytes",
+        WAIT,
+        |value| value == expect_tx,
+    );
+    assert_eq!(tx, expect_tx);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        refresh_metrics(&client_metrics, client.daemon_pid());
+        let snap = Snap::load(&client_metrics).expect("metrics");
+        if snap.metric("path_tx_payload_mtu_bytes") == Some(expect_payload) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "payload MTU {:?}, want {expect_payload}",
+                snap.metric("path_tx_payload_mtu_bytes")
+            );
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[test]
 fn netns_delay_loss_restore_ipv6_only() {
     if let Some(reason) = skip_reason() {
@@ -882,4 +988,62 @@ fn netns_delay_loss_restore_ipv6_only() {
         return;
     }
     run_family(Family::V6);
+}
+
+#[test]
+fn netns_mtu_1280_ipv4() {
+    if require_netns_or_skip() {
+        run_mtu_1280(Family::V4, 1252.0, 1220.0);
+    }
+}
+
+#[test]
+fn netns_mtu_1280_ipv6() {
+    if require_netns_or_skip() {
+        run_mtu_1280(Family::V6, 1232.0, 1200.0);
+    }
+}
+
+#[test]
+fn netns_mtu_family_gap() {
+    if !require_netns_or_skip() {
+        return;
+    }
+    // Same 1280 link: IPv6 payload MTU is 20 bytes below IPv4.
+    assert_eq!((1252.0 - 32.0) - (1232.0 - 32.0), 20.0);
+    run_mtu_1280(Family::V4, 1252.0, 1220.0);
+    run_mtu_1280(Family::V6, 1232.0, 1200.0);
+}
+
+#[test]
+fn netns_mtu_midrun_drop_ipv4() {
+    if require_netns_or_skip() {
+        run_mtu_midrun(Family::V4, 1472.0, 1252.0);
+    }
+}
+
+#[test]
+fn netns_mtu_midrun_drop_ipv6() {
+    if require_netns_or_skip() {
+        run_mtu_midrun(Family::V6, 1452.0, 1232.0);
+    }
+}
+
+fn run_mtu_midrun(family: Family, initial: f64, dropped: f64) {
+    let pair = Pair::open(family, false, 20, 100);
+    wait_metric(
+        &pair.metrics,
+        pair.pid(),
+        "path_tx_mtu_bytes",
+        WAIT,
+        |value| value == initial,
+    );
+    pair._ns.set_mtu(1280);
+    wait_metric(
+        &pair.metrics,
+        pair.pid(),
+        "path_tx_mtu_bytes",
+        Duration::from_secs(40),
+        |value| value == dropped,
+    );
 }

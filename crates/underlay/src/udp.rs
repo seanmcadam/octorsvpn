@@ -116,6 +116,23 @@ impl UdpUnderlay {
         self.link_mtu
     }
 
+    /// Re-read the local interface MTU. Returns the new value when it changed.
+    pub fn refresh_link_mtu(&mut self) -> Result<Option<u32>, UnderlayError> {
+        let local = self.local_addr()?;
+        let next = link_mtu(self.socket.as_raw_fd(), local)?;
+        Ok(self.apply_link_mtu(next))
+    }
+
+    /// Record a new link MTU and the matching UDP payload cap.
+    pub fn apply_link_mtu(&mut self, next: u32) -> Option<u32> {
+        if next == self.link_mtu {
+            return None;
+        }
+        self.link_mtu = next;
+        self.max_payload = max_udp_payload(next, self.family);
+        Some(next)
+    }
+
     /// Largest UDP payload this socket will send.
     pub fn max_payload(&self) -> usize {
         self.max_payload

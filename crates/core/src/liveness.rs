@@ -9,14 +9,19 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use octorsvpn_metrics::{Counter, Gauge, Labels, Registry};
-use octorsvpn_wire::{Close, Frame, FrameType, HEADER_LEN, Header, Payload, Ping, WIRE_VERSION};
+use octorsvpn_wire::{
+    Close, Frame, FrameType, HEADER_LEN, Header, MtuProbe, Payload, Ping, WIRE_VERSION,
+};
 
 use crate::clock::Clock;
 use crate::handshake::{
     CONNECT_BACKOFF_START, HandshakeAction, HandshakePath, HandshakeState, next_backoff,
 };
 use crate::limiter::{DEFAULT_INFLIGHT_CAP, InFlightLimiter, LimiterError};
-use crate::path::{PathError, PathState};
+use crate::mtu::{
+    DEFAULT_PROBE_INTERVAL_US, MtuEngine, MtuState, MtuStep, payload_mtu, upper_bound,
+};
+use crate::path::{PathError, PathState, PathUnderlay};
 use crate::quality::{
     LivenessPing, PING_INTERVAL_USABLE, QualityBand, QualityWindow, lifecycle_down,
 };
@@ -53,6 +58,10 @@ pub const CODE_W4001: &str = "OVPN-W4001";
 pub const CODE_E4001: &str = "OVPN-E4001";
 /// Catalog: path saturated.
 pub const CODE_W4004: &str = "OVPN-W4004";
+/// Catalog: path MTU changed.
+pub const CODE_N5007: &str = "OVPN-N5007";
+/// Catalog: path MTU probe failed.
+pub const CODE_W5008: &str = "OVPN-W5008";
 
 /// One Ping waiting for a Pong.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -405,6 +414,10 @@ pub enum PathEventKind {
     Loss,
     /// Send refused because the limiter was full.
     Saturated,
+    /// Confirmed send or receive MTU changed.
+    MtuChanged,
+    /// The 1200-byte MTU base could not be confirmed.
+    MtuProbeFailed,
 }
 
 impl PathEventKind {
@@ -415,6 +428,8 @@ impl PathEventKind {
             Self::Down => "down",
             Self::Loss => "loss",
             Self::Saturated => "saturated",
+            Self::MtuChanged => "mtu_changed",
+            Self::MtuProbeFailed => "mtu_probe_failed",
         }
     }
 
@@ -425,6 +440,8 @@ impl PathEventKind {
             Self::Down => CODE_E4001,
             Self::Loss => CODE_W4001,
             Self::Saturated => CODE_W4004,
+            Self::MtuChanged => CODE_N5007,
+            Self::MtuProbeFailed => CODE_W5008,
         }
     }
 }
@@ -453,6 +470,10 @@ pub struct LivenessConfig {
     pub pong_timeout: Duration,
     /// Consecutive losses that take the path Down.
     pub lost_limit: u32,
+    /// `mtu.max`, the underlay IP MTU. Default 1500.
+    pub mtu_max: u32,
+    /// `mtu.probe_interval`. Default 10 min.
+    pub probe_interval: Duration,
 }
 
 impl Default for LivenessConfig {
@@ -462,6 +483,8 @@ impl Default for LivenessConfig {
             ping_interval: PING_INTERVAL,
             pong_timeout: PONG_TIMEOUT,
             lost_limit: LOST_PING_LIMIT,
+            mtu_max: 1500,
+            probe_interval: Duration::from_micros(DEFAULT_PROBE_INTERVAL_US),
         }
     }
 }
@@ -513,6 +536,23 @@ pub struct LivePath {
     pings_sent: Counter,
     pings_lost: Counter,
     limiter_rejects: Counter,
+    mtu: MtuEngine,
+    mtu_started: bool,
+    tx_mtu_g: Gauge,
+    rx_mtu_g: Gauge,
+    tx_payload_g: Gauge,
+    rx_payload_g: Gauge,
+    tx_mtu_state_g: Gauge,
+    rx_mtu_state_g: Gauge,
+    probes_sent: Counter,
+    probes_acked: Counter,
+    probes_lost: Counter,
+    tx_changes: Counter,
+    rx_changes: Counter,
+    published_tx: u64,
+    published_acked: u64,
+    published_lost: u64,
+    last_mtu_change: Option<(&'static str, u16)>,
 }
 
 impl LivePath {
@@ -541,9 +581,20 @@ impl LivePath {
         state_g.set(hs.path().state().as_metric());
         let quality_g = registry.gauge("path_quality", plain.clone())?;
         quality_g.set(QualityBand::Down.as_metric());
+        let link_mtu = hs.path().link_mtu();
+        let family = hs.path().family();
+        let interval_us = duration_us(config.probe_interval);
+        let mut tx_dir = plain.clone();
+        tx_dir.insert("direction".to_string(), "tx".to_string());
+        let mut rx_dir = plain.clone();
+        rx_dir.insert("direction".to_string(), "rx".to_string());
+        let tx_mtu_state_g = registry.gauge("path_mtu_state", tx_dir.clone())?;
+        let rx_mtu_state_g = registry.gauge("path_mtu_state", rx_dir.clone())?;
+        tx_mtu_state_g.set(MtuState::Unknown.as_metric());
+        rx_mtu_state_g.set(MtuState::Unknown.as_metric());
         Ok(Self {
             hs,
-            config,
+            config: config.clone(),
             limiter,
             tracker: PingTracker::new(),
             events: Vec::new(),
@@ -566,8 +617,25 @@ impl LivePath {
             tx_bps_g: registry.gauge("path_tx_bits_per_second", fam.clone())?,
             rx_bps_g: registry.gauge("path_rx_bits_per_second", fam.clone())?,
             pings_sent: registry.counter("path_pings_sent_total", fam.clone())?,
-            pings_lost: registry.counter("path_pings_lost_total", fam)?,
+            pings_lost: registry.counter("path_pings_lost_total", fam.clone())?,
             limiter_rejects: registry.counter("path_limiter_rejects_total", plain)?,
+            mtu: MtuEngine::new(family, config.mtu_max, link_mtu, interval_us),
+            mtu_started: false,
+            tx_mtu_g: registry.gauge("path_tx_mtu_bytes", fam.clone())?,
+            rx_mtu_g: registry.gauge("path_rx_mtu_bytes", fam.clone())?,
+            tx_payload_g: registry.gauge("path_tx_payload_mtu_bytes", fam.clone())?,
+            rx_payload_g: registry.gauge("path_rx_payload_mtu_bytes", fam.clone())?,
+            tx_mtu_state_g,
+            rx_mtu_state_g,
+            probes_sent: registry.counter("path_mtu_probes_sent_total", fam.clone())?,
+            probes_acked: registry.counter("path_mtu_probes_acked_total", fam.clone())?,
+            probes_lost: registry.counter("path_mtu_probes_lost_total", fam)?,
+            tx_changes: registry.counter("path_mtu_changes_total", tx_dir)?,
+            rx_changes: registry.counter("path_mtu_changes_total", rx_dir)?,
+            published_tx: 0,
+            published_acked: 0,
+            published_lost: 0,
+            last_mtu_change: None,
         })
     }
 
@@ -647,13 +715,14 @@ impl LivePath {
         let timeout_actions = self.hs.poll_timeout(registry, clock);
         self.sync_state();
         out.extend(self.encode_handshake_sends(&timeout_actions)?);
-        if self.hs.handshake().state() == HandshakeState::Accepted
-            && self.hs.path().state() == PathState::Up
-        {
-            if !self.pinging {
-                self.begin_ping(registry, clock);
+        if self.hs.handshake().state() == HandshakeState::Accepted {
+            out.extend(self.ensure_operational(registry, clock)?);
+            if self.operational() {
+                if !self.pinging {
+                    self.begin_ping(registry, clock);
+                }
+                out.extend(self.tick(registry, clock)?);
             }
-            out.extend(self.tick(registry, clock)?);
         }
         self.publish_quality(registry);
         Ok(out)
@@ -672,15 +741,15 @@ impl LivePath {
             send: self.encode_handshake_sends(&actions)?,
             deliver: Vec::new(),
         };
-        if self.hs.handshake().state() == HandshakeState::Accepted
-            && self.hs.path().state() == PathState::Up
-            && !self.pinging
-        {
-            self.begin_ping(registry, clock);
+        if self.hs.handshake().state() == HandshakeState::Accepted {
+            io.send.extend(self.ensure_operational(registry, clock)?);
+            if self.operational() && !self.pinging {
+                self.begin_ping(registry, clock);
+            }
         }
         for action in actions {
             if let HandshakeAction::Deliver(frame) = action {
-                self.on_delivered(registry, clock, *frame, &mut io)?;
+                self.on_delivered(registry, clock, *frame, datagram.len(), &mut io)?;
             }
         }
         self.publish_quality(registry);
@@ -785,7 +854,7 @@ impl LivePath {
         }
         let close = if matches!(
             state,
-            PathState::Up | PathState::Hello | PathState::Connecting
+            PathState::Up | PathState::Probing | PathState::Hello | PathState::Connecting
         ) {
             let frame = close_frame(
                 self.hs.path().id(),
@@ -855,9 +924,10 @@ impl LivePath {
     fn tick(&mut self, registry: &Registry, clock: &dyn Clock) -> Result<Vec<Vec<u8>>, PathError> {
         let mut out = Vec::new();
         self.expire_pings(registry, clock);
-        if self.hs.path().state() != PathState::Up {
+        if !self.operational() {
             return Ok(out);
         }
+        out.extend(self.poll_mtu(registry, clock)?);
         if clock.now_us() >= self.next_ping_us {
             if let Some(bytes) = self.send_ping(registry, clock)? {
                 out.push(bytes);
@@ -914,7 +984,7 @@ impl LivePath {
             self.emit(registry, clock, PathEventKind::Loss);
         }
         self.publish_quality(registry);
-        if self.hs.path().state() == PathState::Up
+        if self.operational()
             && self
                 .tracker
                 .should_go_down(clock.now_us(), self.config.lost_limit)
@@ -930,6 +1000,7 @@ impl LivePath {
         registry: &Registry,
         clock: &dyn Clock,
         frame: Frame,
+        frame_len: usize,
         io: &mut LiveIo,
     ) -> Result<(), PathError> {
         if let Payload::Close(close) = frame.payload {
@@ -940,7 +1011,7 @@ impl LivePath {
             self.go_down(registry, clock, false);
             return Ok(());
         }
-        if self.hs.path().state() != PathState::Up {
+        if !self.operational() {
             return Ok(());
         }
         match frame.payload {
@@ -956,7 +1027,23 @@ impl LivePath {
             Payload::Pong(ping) => {
                 self.on_pong(registry, clock, ping.sequence, frame.header.timestamp_us);
             }
-            Payload::Data(_) => io.deliver.push(frame),
+            Payload::MtuProbe(ref probe) => {
+                self.on_mtu_probe(registry, clock, &frame, probe, frame_len, io)?;
+            }
+            Payload::MtuProbeAck(probe) => {
+                let step = self.mtu.on_ack(
+                    clock.now_us(),
+                    probe.sequence,
+                    probe.direction,
+                    probe.probed_size,
+                );
+                self.apply_mtu_step(registry, clock, step, io)?;
+            }
+            Payload::Data(_) => {
+                if self.hs.path().state() == PathState::Up {
+                    io.deliver.push(frame);
+                }
+            }
             _ => io.deliver.push(frame),
         }
         Ok(())
@@ -969,7 +1056,7 @@ impl LivePath {
         sequence: u32,
         timestamp_us: u64,
     ) {
-        if self.hs.path().state() != PathState::Up {
+        if !self.operational() {
             return;
         }
         let Some(pending) = self
@@ -987,6 +1074,216 @@ impl LivePath {
         self.hs.path_mut().set_srtt(self.tracker.srtt());
         self.hs.path_mut().set_loss(self.tracker.loss());
         self.publish_quality(registry);
+    }
+
+    fn operational(&self) -> bool {
+        matches!(self.hs.path().state(), PathState::Up | PathState::Probing)
+    }
+
+    fn ensure_operational(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        if self.hs.handshake().state() != HandshakeState::Accepted {
+            return Ok(Vec::new());
+        }
+        if self.hs.path().underlay() == PathUnderlay::Tcp {
+            let cap = upper_bound(
+                self.config.mtu_max,
+                self.hs.path().link_mtu(),
+                self.hs.path().family(),
+            );
+            self.hs.path_mut().set_tx_mtu(cap, payload_mtu(cap));
+            self.hs.path_mut().set_rx_mtu(cap, payload_mtu(cap));
+            self.hs.path_mut().set_state(PathState::Up);
+            self.sync_state();
+            self.mtu_started = true;
+            return Ok(Vec::new());
+        }
+        if self.mtu_started {
+            return Ok(Vec::new());
+        }
+        self.mtu_started = true;
+        if !self.mtu.first_done() {
+            self.hs.path_mut().set_state(PathState::Probing);
+            self.sync_state();
+        }
+        let step = self.mtu.start(clock.now_us(), false);
+        let mut io = LiveIo::default();
+        self.apply_mtu_step(registry, clock, step, &mut io)?;
+        Ok(io.send)
+    }
+
+    fn poll_mtu(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        if self.hs.path().underlay() == PathUnderlay::Tcp {
+            return Ok(Vec::new());
+        }
+        let pings_ok = !self.ping_down && self.hs.path().state() != PathState::Down;
+        let step = self.mtu.poll(clock.now_us(), pings_ok);
+        let mut io = LiveIo::default();
+        self.apply_mtu_step(registry, clock, step, &mut io)?;
+        Ok(io.send)
+    }
+
+    fn on_mtu_probe(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        frame: &Frame,
+        probe: &MtuProbe,
+        frame_len: usize,
+        io: &mut LiveIo,
+    ) -> Result<(), PathError> {
+        if self.hs.path().underlay() == PathUnderlay::Tcp {
+            return Ok(());
+        }
+        let previous = self.mtu.rx_mtu();
+        let len = u16::try_from(frame_len).unwrap_or(u16::MAX);
+        if !self.mtu.on_probe(probe.direction, len) {
+            return Ok(());
+        }
+        if let Some(rx) = self.mtu.take_rx_change(previous) {
+            self.hs.path_mut().set_rx_mtu(rx, payload_mtu(rx));
+            self.rx_changes.inc();
+            self.last_mtu_change = Some(("rx", rx));
+            self.emit(registry, clock, PathEventKind::MtuChanged);
+        }
+        self.publish_mtu();
+        let ack = mtu_frame(
+            FrameType::MtuProbeAck,
+            self.hs.path().id(),
+            self.hs.path().session(),
+            frame.header.timestamp_us,
+            mtu_probe(probe.sequence, probe.direction, probe.probed_size, 0),
+        );
+        io.send.push(self.hs.path_mut().encode_frame(&ack)?);
+        Ok(())
+    }
+
+    fn apply_mtu_step(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        step: MtuStep,
+        io: &mut LiveIo,
+    ) -> Result<(), PathError> {
+        self.sync_probe_counters();
+        if let Some(send) = step.send {
+            let pad = send.size.saturating_sub(HEADER_LEN.saturating_add(8));
+            let frame = mtu_frame(
+                FrameType::MtuProbe,
+                self.hs.path().id(),
+                self.hs.path().session(),
+                clock.now_us(),
+                mtu_probe(send.sequence, 0, send.size, usize::from(pad)),
+            );
+            io.send.push(self.hs.path_mut().encode_frame(&frame)?);
+        }
+        if let Some(tx) = step.tx_changed {
+            self.hs.path_mut().set_tx_mtu(tx, payload_mtu(tx));
+            self.tx_changes.inc();
+            self.last_mtu_change = Some(("tx", tx));
+            self.emit(registry, clock, PathEventKind::MtuChanged);
+        }
+        if step.confirmed {
+            self.hs.path_mut().set_state(PathState::Up);
+            self.sync_state();
+        }
+        if step.failed {
+            self.hs.path_mut().set_state(PathState::Probing);
+            self.hs.path_mut().set_tx_mtu(0, 0);
+            self.sync_state();
+            self.emit(registry, clock, PathEventKind::MtuProbeFailed);
+        } else if self.mtu.tx_state() == MtuState::Revalidating {
+            self.hs.path_mut().set_state(PathState::Up);
+            self.sync_state();
+        } else if self.mtu.tx_state() == MtuState::Probing {
+            self.hs.path_mut().set_state(PathState::Probing);
+            self.sync_state();
+        }
+        self.publish_mtu();
+        Ok(())
+    }
+
+    fn sync_probe_counters(&mut self) {
+        let sent = self.mtu.probes_sent();
+        let acked = self.mtu.probes_acked();
+        let lost = self.mtu.probes_lost();
+        while self.published_tx < sent {
+            self.probes_sent.inc();
+            self.published_tx += 1;
+        }
+        while self.published_acked < acked {
+            self.probes_acked.inc();
+            self.published_acked += 1;
+        }
+        while self.published_lost < lost {
+            self.probes_lost.inc();
+            self.published_lost += 1;
+        }
+    }
+
+    fn publish_mtu(&self) {
+        self.tx_mtu_state_g.set(self.mtu.tx_state().as_metric());
+        self.rx_mtu_state_g.set(self.mtu.rx_state().as_metric());
+        if let Some(tx) = self.mtu.send_mtu() {
+            self.tx_mtu_g.set(f64::from(tx));
+            self.tx_payload_g.set(f64::from(payload_mtu(tx)));
+        }
+        if let Some(rx) = self.mtu.rx_mtu() {
+            self.rx_mtu_g.set(f64::from(rx));
+            self.rx_payload_g.set(f64::from(payload_mtu(rx)));
+        }
+    }
+
+    /// Local `EMSGSIZE` or underlay too-big. Re-runs the send search.
+    pub fn note_too_big(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        self.hs.path().note_too_big();
+        if !self.operational() && !self.mtu_started {
+            return Ok(Vec::new());
+        }
+        let step = self.mtu.revalidate_now(clock.now_us());
+        let mut io = LiveIo::default();
+        self.apply_mtu_step(registry, clock, step, &mut io)?;
+        Ok(io.send)
+    }
+
+    /// Local link MTU changed. Updates the search bound and re-probes.
+    pub fn note_link_mtu(
+        &mut self,
+        registry: &Registry,
+        clock: &dyn Clock,
+        link_mtu: u32,
+    ) -> Result<Vec<Vec<u8>>, PathError> {
+        self.hs.path_mut().set_link_mtu(link_mtu);
+        let step = self.mtu.set_link_mtu(clock.now_us(), link_mtu);
+        let mut io = LiveIo::default();
+        self.apply_mtu_step(registry, clock, step, &mut io)?;
+        Ok(io.send)
+    }
+
+    /// Send MTU state.
+    pub fn tx_mtu_state(&self) -> MtuState {
+        self.mtu.tx_state()
+    }
+
+    /// Receive MTU state.
+    pub fn rx_mtu_state(&self) -> MtuState {
+        self.mtu.rx_state()
+    }
+
+    /// Direction and frame size of the last `MTUChanged` event.
+    pub fn last_mtu_change(&self) -> Option<(&'static str, u16)> {
+        self.last_mtu_change
     }
 
     fn ping_interval(&self) -> Duration {
@@ -1028,6 +1325,9 @@ impl LivePath {
         self.limiter.release_all();
         self.sync_inflight();
         self.pinging = false;
+        self.mtu.reset();
+        self.mtu_started = false;
+        self.hs.path_mut().clear_mtu();
         let _ = self.hs.reconnect();
         self.hs.path_mut().set_state(PathState::Down);
         self.sync_state();
@@ -1158,6 +1458,49 @@ fn pong_frame(path_id: u16, session: u32, timestamp_us: u64, sequence: u32) -> F
         }),
         reserved_payload_nonzero: false,
         reserved_fields: Vec::new(),
+    }
+}
+
+fn mtu_frame(
+    frame_type: FrameType,
+    path_id: u16,
+    session: u32,
+    timestamp_us: u64,
+    probe: MtuProbe,
+) -> Frame {
+    let padding = probe.padding.len();
+    Frame {
+        header: Header {
+            version: WIRE_VERSION,
+            frame_type: frame_type.code(),
+            flags: 0,
+            path_id,
+            header_len: HEADER_LEN,
+            packet_id: 0,
+            timestamp_us,
+            session,
+            payload_len: u16::try_from(8 + padding).unwrap_or(u16::MAX),
+            auth_ext: 0,
+        },
+        extensions: Vec::new(),
+        extension_bytes: Vec::new(),
+        payload: if frame_type == FrameType::MtuProbeAck {
+            Payload::MtuProbeAck(probe)
+        } else {
+            Payload::MtuProbe(probe)
+        },
+        reserved_payload_nonzero: false,
+        reserved_fields: Vec::new(),
+    }
+}
+
+fn mtu_probe(sequence: u32, direction: u8, probed_size: u16, padding: usize) -> MtuProbe {
+    MtuProbe {
+        sequence,
+        direction,
+        reserved: 0,
+        probed_size,
+        padding: vec![0; padding],
     }
 }
 

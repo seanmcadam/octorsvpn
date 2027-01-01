@@ -179,7 +179,12 @@ impl Runtime {
                 hs_cfg.deny = deny.clone();
                 let handshake = Handshake::with_embedded_table(hs_cfg)?;
                 let hp = HandshakePath::new(&registry, path, handshake)?;
-                let live = LivePath::new(&registry, hp, LivenessConfig::default())?;
+                let live_cfg = LivenessConfig {
+                    mtu_max: config.mtu.max,
+                    probe_interval: config.mtu.probe_interval,
+                    ..LivenessConfig::default()
+                };
+                let live = LivePath::new(&registry, hp, live_cfg)?;
                 let index = live_paths.len();
                 live_paths.push(live);
                 runtime.paths.push(BoundPath {
@@ -287,11 +292,22 @@ impl Runtime {
                     index,
                     &opened,
                 ) {
-                    Ok(io) => send_all(&self.paths[i].underlay, &io.datagrams)?,
+                    Ok(io) => self.send_path(i, &io.datagrams)?,
                     Err(PathError::Decode(_)) => {}
                     Err(err) => return Err(format!("path datagram: {err:?}")),
                 }
+                self.log_path_events(site);
                 self.log_site_state(site);
+            }
+        }
+        for path_index in 0..self.paths.len() {
+            if let Ok(Some(link_mtu)) = self.paths[path_index].underlay.refresh_link_mtu() {
+                let site = self.paths[path_index].site;
+                let index = self.paths[path_index].index;
+                let datagrams = self.sites[site].paths_mut()[index]
+                    .note_link_mtu(&self.registry, self.clock.as_ref(), link_mtu)
+                    .map_err(|err| format!("link mtu: {err:?}"))?;
+                self.send_path(path_index, &datagrams)?;
             }
         }
         for site_index in 0..self.sites.len() {
@@ -299,17 +315,116 @@ impl Runtime {
                 .poll(&self.registry, self.clock.as_ref())
                 .map_err(|err| format!("site poll: {err:?}"))?;
             for io in ios {
-                if let Some(bound) = self
+                if let Some(path_index) = self
                     .paths
                     .iter()
-                    .find(|item| item.site == site_index && item.index == io.path)
+                    .position(|item| item.site == site_index && item.index == io.path)
                 {
-                    send_underlay_best_effort(&bound.underlay, &io.datagrams);
+                    self.send_path(path_index, &io.datagrams)?;
                 }
             }
+            self.log_path_events(site_index);
             self.log_site_state(site_index);
         }
         Ok(())
+    }
+
+    /// Send already-built datagrams on one path. Tests use this to force
+    /// the too-big branch without waiting for the next poll.
+    pub fn send_path_datagrams(
+        &mut self,
+        path_index: usize,
+        datagrams: &[Vec<u8>],
+    ) -> Result<(), String> {
+        if path_index >= self.paths.len() {
+            return Err("path index out of range".to_string());
+        }
+        self.send_path(path_index, datagrams)
+    }
+
+    /// Lower only the underlay send cap. The next oversized send reports
+    /// `EMSGSIZE` and re-probes.
+    pub fn shrink_underlay_mtu(&mut self, path_index: usize, link_mtu: u32) -> Result<(), String> {
+        if path_index >= self.paths.len() {
+            return Err("path index out of range".to_string());
+        }
+        let _ = self.paths[path_index].underlay.apply_link_mtu(link_mtu);
+        Ok(())
+    }
+
+    /// Apply a local link MTU and re-probe. Tests use this when the
+    /// interface MTU changes under a running path.
+    pub fn apply_path_link_mtu(&mut self, path_index: usize, link_mtu: u32) -> Result<(), String> {
+        if path_index >= self.paths.len() {
+            return Err("path index out of range".to_string());
+        }
+        let _ = self.paths[path_index].underlay.apply_link_mtu(link_mtu);
+        let site = self.paths[path_index].site;
+        let index = self.paths[path_index].index;
+        let datagrams = self.sites[site].paths_mut()[index]
+            .note_link_mtu(&self.registry, self.clock.as_ref(), link_mtu)
+            .map_err(|err| format!("link mtu: {err:?}"))?;
+        self.send_path(path_index, &datagrams)
+    }
+
+    fn send_path(&mut self, path_index: usize, datagrams: &[Vec<u8>]) -> Result<(), String> {
+        for datagram in datagrams {
+            let sealed = PlainProtector
+                .seal(datagram)
+                .map_err(|err| format!("seal: {err:?}"))?;
+            match self.paths[path_index].underlay.send(&sealed) {
+                Ok(()) => {}
+                Err(octorsvpn_underlay::UnderlayError::TooBig { .. }) => {
+                    let site = self.paths[path_index].site;
+                    let index = self.paths[path_index].index;
+                    let retry = self.sites[site].paths_mut()[index]
+                        .note_too_big(&self.registry, self.clock.as_ref())
+                        .map_err(|err| format!("too big: {err:?}"))?;
+                    for probe in retry {
+                        if let Ok(sealed_probe) = PlainProtector.seal(&probe) {
+                            let _ = self.paths[path_index].underlay.send(&sealed_probe);
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn log_path_events(&mut self, site_index: usize) {
+        let Some(logger) = self.logger.clone() else {
+            for path in self.sites[site_index].paths_mut() {
+                let _ = path.events();
+            }
+            return;
+        };
+        for path in self.sites[site_index].paths_mut() {
+            let name = path.handshake_path().path().name().to_string();
+            for event in path.events() {
+                match event.kind {
+                    octorsvpn_core::PathEventKind::MtuChanged => {
+                        let (direction, mtu) = path.last_mtu_change().unwrap_or(("tx", 0));
+                        let _ = logger.emit_catalog(
+                            octorsvpn_log::Level::Notice,
+                            "OVPN-N5007",
+                            octorsvpn_log::Fields::new()
+                                .path(name.clone())
+                                .extra("direction", direction)
+                                .extra("mtu", mtu.to_string()),
+                        );
+                    }
+                    octorsvpn_core::PathEventKind::MtuProbeFailed => {
+                        let _ = logger.emit_catalog(
+                            octorsvpn_log::Level::Warning,
+                            "OVPN-W5008",
+                            octorsvpn_log::Fields::new().path(name.clone()),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn log_site_state(&mut self, site_index: usize) {

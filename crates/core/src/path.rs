@@ -6,7 +6,7 @@
 //! underlay after the plain protector opens them. Handshake lives in
 //! [`crate::handshake`]. Ping, stats, and the limiter live in
 //! [`crate::liveness`]. A raw `Path` encodes and decodes frames and
-//! does not ping. MTU probe lands in a later milestone.
+//! does not ping. MTU probe lives in [`crate::mtu`] and [`crate::liveness`].
 
 use std::time::Duration;
 
@@ -150,6 +150,7 @@ pub struct Path {
     rx_bytes_metric: Counter,
     too_big: Counter,
     link_mtu: Gauge,
+    link_mtu_value: u32,
 }
 
 impl Path {
@@ -201,6 +202,7 @@ impl Path {
             rx_bytes_metric,
             too_big,
             link_mtu: link_mtu_gauge,
+            link_mtu_value: link_mtu,
         })
     }
 
@@ -336,9 +338,42 @@ impl Path {
         self.family
     }
 
+    /// Local link MTU used by the search upper bound.
+    pub fn link_mtu(&self) -> u32 {
+        self.link_mtu_value
+    }
+
     /// Record a new link MTU.
-    pub fn set_link_mtu(&self, mtu: u32) {
+    pub fn set_link_mtu(&mut self, mtu: u32) {
+        self.link_mtu_value = mtu;
         self.link_mtu.set(f64::from(mtu));
+    }
+
+    /// Record the underlay kind. TCP skips MTU probing in M17.
+    pub fn set_underlay(&mut self, underlay: PathUnderlay) {
+        self.underlay = underlay;
+    }
+
+    /// Record the confirmed send MTU.
+    pub fn set_tx_mtu(&mut self, path_mtu: u16, payload_mtu: u16) {
+        self.tx_mtu = DirMtu {
+            path_mtu,
+            payload_mtu,
+        };
+    }
+
+    /// Record the confirmed receive MTU.
+    pub fn set_rx_mtu(&mut self, path_mtu: u16, payload_mtu: u16) {
+        self.rx_mtu = DirMtu {
+            path_mtu,
+            payload_mtu,
+        };
+    }
+
+    /// Clear confirmed MTU values on reconnect.
+    pub fn clear_mtu(&mut self) {
+        self.tx_mtu = DirMtu::default();
+        self.rx_mtu = DirMtu::default();
     }
 
     /// Count a send refused because the datagram exceeded the path or link MTU.

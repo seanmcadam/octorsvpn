@@ -35,7 +35,7 @@ Session reset, and a jump more than 4096 ahead that clears the window.
 Notes are in [`docs/DEDUP.md`](docs/DEDUP.md). M12 adds the
 scheduler in `crates/core`: `n` / `n+1` / `n+m` select `1+m_extra`
 paths ranked by SRTT, with the draft.15 hysteresis. Notes are in
-[`docs/SCHED.md`](docs/SCHED.md). M13 wires both into the site loop. M14 adds path quality bands, adaptive ranking, and `site_state`. Notes are in [`docs/QUALITY.md`](docs/QUALITY.md). M15 adds the remote netns harness. Notes are in [`docs/NETNS.md`](docs/NETNS.md). fauxtun is the unprivileged TUN
+[`docs/SCHED.md`](docs/SCHED.md). M13 wires both into the site loop. M14 adds path quality bands, adaptive ranking, and `site_state`. Notes are in [`docs/QUALITY.md`](docs/QUALITY.md). M15 adds the remote netns harness. Notes are in [`docs/NETNS.md`](docs/NETNS.md). M16 adds per-path MTU discovery. Notes are in [`docs/MTU.md`](docs/MTU.md). fauxtun is the unprivileged TUN
 stand-in from spec §14: config `device.type: fauxtun`, inject and
 capture scripts, and pin `vectors/faux` replay. Notes are in
 [`docs/FAUXTUN.md`](docs/FAUXTUN.md). M13 wires the scheduler and
