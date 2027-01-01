@@ -57,7 +57,7 @@ fn labels_from_json(value: Option<&Value>) -> Labels {
 fn pin_and_catalog_load() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(catalog.len(), 145);
+    assert_eq!(catalog.len(), 146);
     assert!(catalog.get("path_state").is_some());
     assert!(catalog.get("fauxtun_injected_total").is_some());
     assert!(catalog.get("fauxtap_invalid_total").is_some());
@@ -105,6 +105,16 @@ fn pin_and_catalog_load() {
     assert!(catalog.get("path_quality").is_some());
     assert!(catalog.get("path_quality_changes_total").is_some());
     assert!(catalog.get("site_state").is_some());
+    assert!(catalog.get("path_fallbacks_total").is_some());
+    assert!(catalog.get("path_underlay_info").is_some());
+    assert!(catalog.get("underlay_reconnects_total").is_some());
+    let udp_returns = catalog
+        .get("path_udp_returns_total")
+        .expect("path_udp_returns_total");
+    assert_eq!(
+        udp_returns.labels,
+        vec!["path".to_string(), "family".to_string()]
+    );
     let metrics_text =
         std::fs::read_to_string(octorsvpn_metrics::protocol_root().join("registry/metrics.json"))
             .expect("metrics.json");
@@ -181,7 +191,7 @@ fn metrics_catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.23",
+  "protocol": "v1.0.0-draft.24",
   "entries": [
     {
       "name": "octovpn_build_info",

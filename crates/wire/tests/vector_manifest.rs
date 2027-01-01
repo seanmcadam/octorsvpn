@@ -12,10 +12,10 @@ use octorsvpn_wire::{
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.23");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.24");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "6caf84a64326b1f47fec6bdafd6455daac7b6f2e"
+        "b0c6538c0b5d738be61c431851c0554f23bbc95e"
     );
 }
 
@@ -32,8 +32,8 @@ fn vector_manifest_selects_claimed_release() {
         "vector harness: claim {}, manifest {}, loaded {}, selected {}, skipped {}",
         report.claim, report.manifest_protocol, report.loaded, report.selected, report.skipped
     );
-    assert_eq!(report.claim, "v1.0.0-draft.23");
-    assert_eq!(report.manifest_protocol, "v1.0.0-draft.23");
+    assert_eq!(report.claim, "v1.0.0-draft.24");
+    assert_eq!(report.manifest_protocol, "v1.0.0-draft.24");
     assert_eq!(report.selected, report.loaded);
     assert_eq!(report.skipped, 0);
     assert_eq!(report.selected, 45);
@@ -188,6 +188,13 @@ fn claim_draft22_selects_current_corpus() {
 #[test]
 fn claim_draft23_selects_current_corpus() {
     let report = run_harness("v1.0.0-draft.23").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(report.selected, 45);
+    assert_eq!(report.skipped, 0);
+}
+
+#[test]
+fn claim_draft24_selects_current_corpus() {
+    let report = run_harness("v1.0.0-draft.24").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(report.selected, 45);
     assert_eq!(report.skipped, 0);
 }

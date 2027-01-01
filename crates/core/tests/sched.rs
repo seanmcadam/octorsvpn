@@ -138,7 +138,7 @@ fn replay_vector(vector: &Value) {
 
 fn replay_all() {
     let manifest = load_manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.23");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
     let vectors = manifest["vectors"].as_array().expect("vectors");
     assert_eq!(vectors.len(), 12);
     for vector in vectors {
