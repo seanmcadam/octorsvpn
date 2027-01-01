@@ -6,10 +6,10 @@ on:
 
 jobs:
   interop:
-    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.24
+    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.25
     with:
       implementation: octorsvpn
       candidate_ref: ${{ github.event.pull_request.head.sha }}
       mode: interop
       other_ref: v0.19.0
-      protocol_ref: v1.0.0-draft.24
+      protocol_ref: v1.0.0-draft.25

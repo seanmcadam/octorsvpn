@@ -33,7 +33,7 @@ const TCP_SCENARIOS: &[&str] = &[
 #[test]
 fn tcp_scenarios_are_present_at_this_pin() {
     let manifest = load_scenarios();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.25");
     let scenarios = manifest["scenarios"].as_array().expect("scenarios");
     for name in TCP_SCENARIOS {
         let found = scenarios

@@ -498,7 +498,7 @@ fn version_json_metrics_and_log_level() {
     let stdout = String::from_utf8(output.stdout).expect("utf-8");
     let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json");
     assert_eq!(value["implementation"], "octorsvpn");
-    assert_eq!(value["protocol"], "v1.0.0-draft.24");
+    assert_eq!(value["protocol"], "v1.0.0-draft.25");
     let bad = bin()
         .args(["version", "--json=maybe"])
         .output()
@@ -549,8 +549,9 @@ fn path_mode_without_state_dir_uses_the_default() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    if effective_uid() == 0 {
-        // Root resolves /var/lib/octorsvpn. The unprivileged CI user cannot.
+    if octorsvpn_config::system_level() {
+        // System-level processes resolve /var/lib/octorsvpn. This case
+        // covers the unprivileged default, which requires state_dir.
         return;
     }
     let output = bin()
@@ -572,19 +573,6 @@ fn path_mode_without_state_dir_uses_the_default() {
         stderr.contains("OVPN-E2012") || stderr.contains("state_dir"),
         "{stderr}"
     );
-}
-
-fn effective_uid() -> u32 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                line.strip_prefix("Uid:")
-                    .and_then(|rest| rest.split_whitespace().nth(1))
-                    .and_then(|value| value.parse().ok())
-            })
-        })
-        .unwrap_or(1)
 }
 
 #[test]

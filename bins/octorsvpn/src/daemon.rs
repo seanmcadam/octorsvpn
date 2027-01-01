@@ -133,6 +133,15 @@ async fn run_async(
 
     // M10: open every configured path and endpoint. `run` with no config
     // starts with no paths. TUN waits for M21.
+    // Arm signals before paths open. IPv6 duplicate-address detection can
+    // hold startup for seconds, and SIGUSR1 is fatal until the handler is
+    // installed. The conformance harness snapshots the client during that
+    // window.
+    let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
+    let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
+    let mut usr1 = signal(SignalKind::user_defined1()).map_err(|err| format!("SIGUSR1: {err}"))?;
+
     let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
     let mut runtime = match &config {
         Some(config) => {
@@ -185,12 +194,6 @@ async fn run_async(
     let mut hangup_state = config.as_ref().map(Config::hangup_reload);
     let running_config = config.clone();
 
-    // Arm signals before the ready log so a hangup or terminate that
-    // arrives as soon as the process is ready is handled, not fatal.
-    let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
-    let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
-    let mut usr1 = signal(SignalKind::user_defined1()).map_err(|err| format!("SIGUSR1: {err}"))?;
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 

@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.24");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.25");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+        "929813d5052e095f20992f889aae2457574abd06"
     );
 }
 

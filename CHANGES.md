@@ -17,9 +17,26 @@ tag, and a fresh Unreleased section stays at the top.
   and writes the snapshot on `SIGUSR1`. Every snapshot series includes
   `labels`, with `{}` when empty. The system `state_dir` default is
   `/var/lib/octorsvpn`. Exit codes are 0, 1, and 2. Single-dash long
-  flags are accepted with a warning in this release only. The protocol
-  conformance workflow is wired at `v1.0.0-draft.24`. TCP scenarios stay
-  pending M17.
+  flags are accepted with a warning in this release only. TCP scenarios
+  stay pending M17.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.24` (tag object
+  `7ddd6b982448350753066db9a8e1441de5336f3a`, commit
+  `b0c6538c0b5d738be61c431851c0554f23bbc95e`) to annotated tag
+  `v1.0.0-draft.25` (tag object
+  `e40100c712f44e7961658f81d43f1343bc1ac1f0`, commit
+  `929813d5052e095f20992f889aae2457574abd06`). Draft.25 is
+  harness-only: UDP-blocked fallback uses `meta l4proto udp drop`,
+  plus an `nft -c` validate check. Wire format and spec are unchanged
+  from draft.24. Hello still declares protocol release `1.0.0`.
+  Manifest `protocol` is `v1.0.0-draft.25`. The conformance and
+  interop workflows call `conformance.yml@v1.0.0-draft.25` and stay
+  non-required. `mode: self` arrives in draft.26.
+- Wait for IPv6 duplicate address detection before opening a UDP
+  path. A freshly configured address stays tentative, bind fails with
+  `EADDRNOTAVAIL`, and a client socket connected during DAD does not
+  recover. The underlay waits until `/proc/net/if_inet6` has no
+  `IFA_F_TENTATIVE` address.
 
 ## v0.17.0 (2026-12-31)
 

@@ -855,7 +855,7 @@ fn dedup_cross_path_vectors() {
     let text =
         fs::read_to_string(protocol_root().join("testdata/dedup/manifest.json")).expect("manifest");
     let manifest: Value = serde_json::from_str(&text).expect("json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.25");
     let mut coverage = FamilyCoverage::new();
     coverage.mark_independent("dedup_vectors");
     for vector in manifest["vectors"].as_array().expect("vectors") {
