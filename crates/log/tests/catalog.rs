@@ -3,7 +3,9 @@
 use octorsvpn_log::{
     Catalog, CatalogSeverity, Level, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG,
     catalog_at_software_tag, check_append_only, check_protocol_pin, previous_software_tag,
+    protocol_root,
 };
+use octorsvpn_wire::{check_release_label, protocol_tags};
 
 const WIRE_CODES: &[(&str, &str)] = &[
     ("OVPN-E7001", "incompatible-peer-version"),
@@ -34,6 +36,25 @@ fn pin_matches_recorded_tag_and_commit() {
 #[test]
 fn catalog_loads_every_pin_code() {
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
+    let tags = protocol_tags(&protocol_root()).unwrap_or_else(|err| panic!("{err}"));
+    for def in catalog.entries() {
+        check_release_label(
+            &format!("{} introduced_in", def.code),
+            &def.introduced_in,
+            Some(PROTOCOL_PIN_TAG),
+            Some(&tags),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        if !def.deprecated_in.is_empty() {
+            check_release_label(
+                &format!("{} deprecated_in", def.code),
+                &def.deprecated_in,
+                Some(PROTOCOL_PIN_TAG),
+                Some(&tags),
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
     assert_eq!(catalog.len(), 63);
     for code in catalog.codes() {
         assert!(

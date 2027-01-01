@@ -10,7 +10,7 @@ use std::process::Command;
 use serde::Deserialize;
 
 use crate::level::Level;
-use crate::pin::{PROTOCOL_PIN_TAG, check_protocol_pin, protocol_root, workspace_root};
+use crate::pin::{PROTOCOL_PIN_TAG, protocol_root, workspace_root};
 
 /// Catalog severity: error, warning, notice, or crit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -117,7 +117,6 @@ struct ErrorCodeEntry {
 impl Catalog {
     /// Load `registry/messages.json` from the pinned submodule.
     pub fn load_pinned() -> Result<Self, String> {
-        check_protocol_pin()?;
         let catalog = Self::load_from(&protocol_root().join("registry/messages.json"))?;
         catalog.check_error_codes_mapping(&protocol_root().join("registry/error-codes.json"))?;
         Ok(catalog)
@@ -391,22 +390,20 @@ fn validate_registry_labels(
     introduced_in: &str,
     deprecated_in: &str,
 ) -> Result<(), String> {
-    let tags = octorsvpn_wire::protocol_tags(&protocol_root())?;
-    // A shallow checkout has the pinned commit and no tags. Label
-    // membership is checked when tags are present.
-    let known = if tags.is_empty() { None } else { Some(&tags) };
+    // Tag membership is a test check. Startup only requires a label that
+    // is valid SemVer and not newer than the baked-in pin tag.
     octorsvpn_wire::check_release_label(
         &format!("{code} introduced_in"),
         introduced_in,
         Some(PROTOCOL_PIN_TAG),
-        known,
+        None,
     )?;
     if !deprecated_in.is_empty() {
         octorsvpn_wire::check_release_label(
             &format!("{code} deprecated_in"),
             deprecated_in,
             Some(PROTOCOL_PIN_TAG),
-            known,
+            None,
         )?;
     }
     Ok(())

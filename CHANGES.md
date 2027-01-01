@@ -38,10 +38,12 @@ tag, and a fresh Unreleased section stays at the top.
   recover. The underlay waits until `/proc/net/if_inet6` has no
   `IFA_F_TENTATIVE` address. The daemon arms `SIGUSR1` before that
   wait, so a conformance snapshot cannot kill the process.
-- Start when the protocol submodule is at the pinned commit and a
-  shallow checkout has no tags. The conformance workflow clones the
-  submodule at depth 1. A different commit is still rejected. Registry
-  labels are still checked against the tag list when tags are present.
+- Bake the protocol tag and commit from the pin record at build time.
+  `version --json` reports that tag. The binary build fails when the
+  submodule commit differs from the pin. Daemon startup does not run
+  `git describe` or read submodule tags, so the conformance workflow's
+  depth-1 checkout can start. Tests still check registry labels against
+  the tag list.
 
 ## v0.17.0 (2026-12-31)
 

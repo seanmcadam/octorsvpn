@@ -25,12 +25,17 @@ pub fn protocol_root() -> PathBuf {
     workspace_root().join(PROTOCOL_SUBMODULE)
 }
 
-/// Fail if the submodule is missing or is not at the recorded pin.
+/// Fail if the submodule is missing or is not at [`PROTOCOL_PIN_COMMIT`].
+///
+/// Tests and the binary build scripts call this. Daemon startup does not.
 pub fn check_protocol_pin() -> Result<(), String> {
     check_protocol_pin_at(&protocol_root())
 }
 
 /// Same check against an explicit submodule path.
+///
+/// The pin is the commit recorded in this crate. A shallow checkout has
+/// that commit and may omit tags, so this does not run `git describe`.
 pub fn check_protocol_pin_at(root: &Path) -> Result<(), String> {
     if !root.is_dir() {
         return Err(format!(
@@ -45,16 +50,7 @@ pub fn check_protocol_pin_at(root: &Path) -> Result<(), String> {
             "protocol submodule commit is {commit}, pin is {PROTOCOL_PIN_COMMIT}"
         ));
     }
-
-    match git_output(root, &["describe", "--tags", "--exact-match"]) {
-        Ok(described) if described == PROTOCOL_PIN_TAG => Ok(()),
-        Ok(described) => Err(format!(
-            "protocol submodule tag is {described}, pin is {PROTOCOL_PIN_TAG}"
-        )),
-        // A shallow submodule checkout keeps the pinned commit and omits
-        // tags. The commit check above is the pin in that case.
-        Err(_) => Ok(()),
-    }
+    Ok(())
 }
 
 /// Tags present in the protocol submodule.
