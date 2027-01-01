@@ -392,18 +392,21 @@ fn validate_registry_labels(
     deprecated_in: &str,
 ) -> Result<(), String> {
     let tags = octorsvpn_wire::protocol_tags(&protocol_root())?;
+    // A shallow checkout has the pinned commit and no tags. Label
+    // membership is checked when tags are present.
+    let known = if tags.is_empty() { None } else { Some(&tags) };
     octorsvpn_wire::check_release_label(
         &format!("{code} introduced_in"),
         introduced_in,
         Some(PROTOCOL_PIN_TAG),
-        Some(&tags),
+        known,
     )?;
     if !deprecated_in.is_empty() {
         octorsvpn_wire::check_release_label(
             &format!("{code} deprecated_in"),
             deprecated_in,
             Some(PROTOCOL_PIN_TAG),
-            Some(&tags),
+            known,
         )?;
     }
     Ok(())

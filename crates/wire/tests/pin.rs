@@ -40,3 +40,25 @@ fn missing_and_non_git_roots_fail() {
     assert!(tags.contains("git tag -l failed"), "{tags}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pinned_commit_without_tags_is_accepted() {
+    let parent = temp_dir();
+    let dir = parent.join("protocol");
+    let status = std::process::Command::new("git")
+        .args(["clone", "--quiet", "--no-tags"])
+        .arg(protocol_root())
+        .arg(&dir)
+        .status()
+        .expect("clone protocol");
+    assert!(status.success());
+    let describe = std::process::Command::new("git")
+        .args(["describe", "--tags", "--exact-match"])
+        .current_dir(&dir)
+        .output()
+        .expect("describe");
+    assert!(!describe.status.success(), "clone should omit tags");
+    assert!(protocol_tags(&dir).unwrap().is_empty());
+    check_protocol_pin_at(&dir).unwrap_or_else(|err| panic!("{err}"));
+    let _ = fs::remove_dir_all(&parent);
+}

@@ -36,7 +36,12 @@ tag, and a fresh Unreleased section stays at the top.
   path. A freshly configured address stays tentative, bind fails with
   `EADDRNOTAVAIL`, and a client socket connected during DAD does not
   recover. The underlay waits until `/proc/net/if_inet6` has no
-  `IFA_F_TENTATIVE` address.
+  `IFA_F_TENTATIVE` address. The daemon arms `SIGUSR1` before that
+  wait, so a conformance snapshot cannot kill the process.
+- Start when the protocol submodule is at the pinned commit and a
+  shallow checkout has no tags. The conformance workflow clones the
+  submodule at depth 1. A different commit is still rejected. Registry
+  labels are still checked against the tag list when tags are present.
 
 ## v0.17.0 (2026-12-31)
 

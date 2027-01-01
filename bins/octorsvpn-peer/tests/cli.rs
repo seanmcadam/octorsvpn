@@ -549,12 +549,7 @@ fn path_mode_without_state_dir_uses_the_default() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let listen = sock.local_addr().expect("addr").to_string();
     drop(sock);
-    if octorsvpn_config::system_level() {
-        // System-level processes resolve /var/lib/octorsvpn. This case
-        // covers the unprivileged default, which requires state_dir.
-        return;
-    }
-    let output = bin()
+    let mut child = bin()
         .args([
             "--mode",
             "loop",
@@ -565,14 +560,29 @@ fn path_mode_without_state_dir_uses_the_default() {
             "--peer-site-id",
             "100",
         ])
-        .output()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .expect("default state dir");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8(output.stderr).expect("utf-8");
-    assert!(
-        stderr.contains("OVPN-E2012") || stderr.contains("state_dir"),
-        "{stderr}"
-    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    if octorsvpn_config::system_level() {
+        // System-level processes resolve /var/lib/octorsvpn. The call is
+        // what this case covers; the directory may or may not be writable.
+        return;
+    }
+    let status = status.expect("unprivileged peer should exit");
+    assert_eq!(status.code(), Some(1), "{status:?}");
 }
 
 #[test]

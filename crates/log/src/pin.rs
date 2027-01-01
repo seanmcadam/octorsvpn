@@ -45,18 +45,15 @@ pub(crate) fn check_protocol_pin_at(root: &Path) -> Result<(), String> {
         ));
     }
 
-    let described = git_output(root, &["describe", "--tags", "--exact-match"]).map_err(|err| {
-        format!(
-            "protocol pin tag check failed ({err}); fetch tags in {PROTOCOL_SUBMODULE} and retry"
-        )
-    })?;
-    if described != PROTOCOL_PIN_TAG {
-        return Err(format!(
+    match git_output(root, &["describe", "--tags", "--exact-match"]) {
+        Ok(described) if described == PROTOCOL_PIN_TAG => Ok(()),
+        Ok(described) => Err(format!(
             "protocol submodule tag is {described}, pin is {PROTOCOL_PIN_TAG}"
-        ));
+        )),
+        // A shallow submodule checkout keeps the pinned commit and omits
+        // tags. The commit check above is the pin in that case.
+        Err(_) => Ok(()),
     }
-
-    Ok(())
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
