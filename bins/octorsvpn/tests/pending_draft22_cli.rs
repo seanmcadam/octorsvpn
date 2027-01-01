@@ -56,7 +56,7 @@ fn draft22_version_json() {
             .is_some_and(|text| text.starts_with('v')),
         "{PENDING}: {value}"
     );
-    assert_eq!(value["protocol"], "v1.0.0-draft.25", "{PENDING}");
+    assert_eq!(value["protocol"], "v1.0.0-draft.28", "{PENDING}");
     assert!(value["commit"].as_str().is_some(), "{PENDING}: {value}");
 }
 

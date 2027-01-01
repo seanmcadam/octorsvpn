@@ -20,6 +20,18 @@ tag, and a fresh Unreleased section stays at the top.
   flags are accepted with a warning in this release only. TCP scenarios
   stay pending M17.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.25` (tag object
+  `e40100c712f44e7961658f81d43f1343bc1ac1f0`, commit
+  `929813d5052e095f20992f889aae2457574abd06`) to annotated tag
+  `v1.0.0-draft.28` (tag object
+  `b85834a08a33ff7bfce9cc0be775f1fca8149d9f`, commit
+  `d6dc3e1d06b3d7f7220f125855f176504c2f6ef9`). Draft.26 adds
+  `mode: self`. Draft.27 resets the 1000-ping loss window when a path
+  returns to Up, and reports DEGRADED until 100 pings have completed.
+  Draft.28 keeps the ping rate at 10/s until 1000 pings have completed
+  since Up. The self gate is required CI. Interop against octovpn
+  `v0.20.1` stays non-required. TCP scenarios stay pending M17.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.24` (tag object
   `7ddd6b982448350753066db9a8e1441de5336f3a`, commit
   `b0c6538c0b5d738be61c431851c0554f23bbc95e`) to annotated tag

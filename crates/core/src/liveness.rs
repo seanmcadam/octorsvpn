@@ -210,11 +210,18 @@ impl PingTracker {
         out
     }
 
-    /// Drop every outstanding Ping. Returns how many slots to release.
+    /// Drop every outstanding Ping and reset the loss window.
+    /// Returns how many limiter slots to release. In-flight pings from
+    /// the previous Up period do not enter the next window.
     pub fn clear(&mut self) -> usize {
         let n = self.pending.len();
         self.pending.clear();
         self.order.clear();
+        self.history.clear();
+        self.consecutive_lost = 0;
+        self.window.reset();
+        self.loss = 0.0;
+        self.have_loss = false;
         n
     }
 
@@ -331,7 +338,10 @@ impl PingTracker {
 
     /// True when the lifecycle Down rule fires at `now_us`.
     pub fn should_go_down(&self, now_us: u64, lost_limit: u32) -> bool {
-        let rate_down = self.window.band(PathState::Up) == QualityBand::Down;
+        // The 1-per-5s rate, and the 3-consecutive-loss rule, apply only
+        // after 1000 pings have completed since the path last came Up.
+        let rate_down = self.window.completed() >= crate::quality::QUALITY_WINDOW as u32
+            && self.window.band(PathState::Up) == QualityBand::Down;
         lifecycle_down(&self.history, now_us, rate_down, lost_limit)
     }
 
@@ -1290,7 +1300,7 @@ impl LivePath {
         if self.config.ping_interval != PING_INTERVAL {
             return self.config.ping_interval;
         }
-        self.quality_band.ping_interval()
+        crate::quality::ping_interval_for(self.tracker.completed(), self.quality_band)
     }
 
     fn publish_quality(&mut self, registry: &Registry) {

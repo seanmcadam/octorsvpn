@@ -34,7 +34,7 @@ fn manifest() -> Value {
 #[test]
 fn mtu_vectors_replay() {
     let manifest = manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.25");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.28");
     let vectors = manifest["vectors"].as_array().expect("vectors");
     assert_eq!(vectors.len(), 10);
     for vector in vectors {

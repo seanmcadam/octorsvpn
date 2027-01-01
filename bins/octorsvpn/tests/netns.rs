@@ -643,7 +643,13 @@ fn refresh_metrics(path: &Path, pid: u32) {
     }
 }
 
-fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -> bool {
+fn settle_loss(
+    pair: &Pair,
+    want_quality: f64,
+    min_ratio: f64,
+    max_ratio: f64,
+    require_up: bool,
+) -> bool {
     let start = Instant::now();
     let deadline = start + LOSS_MAX;
     while Instant::now() < deadline {
@@ -652,7 +658,9 @@ fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -
         let state = snap.require("path_state");
         let quality = snap.require("path_quality");
         let ratio = snap.require("path_loss_ratio");
-        assert_eq!(state, 3.0, "path_state={state} during loss settle, want Up");
+        if require_up {
+            assert_eq!(state, 3.0, "path_state={state} during loss settle, want Up");
+        }
         if start.elapsed() >= LOSS_MIN
             && quality == want_quality
             && ratio >= min_ratio
@@ -764,7 +772,7 @@ fn run_family(family: Family) {
         let pair = Pair::start(family);
         pair._ns.netem(&["loss", "10%"]);
         assert!(
-            settle_loss(&pair, 4.0, 0.050, 1.01),
+            settle_loss(&pair, 4.0, 0.050, 1.01, false),
             "{} loss DOWN band",
             family.tag()
         );
@@ -777,7 +785,7 @@ fn run_family(family: Family) {
         for _ in 0..3 {
             let pair = Pair::start(family);
             pair._ns.netem(&["loss", "3%"]);
-            if settle_loss(&pair, 3.0, 0.020, 0.049999) {
+            if settle_loss(&pair, 3.0, 0.020, 0.049999, true) {
                 matched = true;
                 break;
             }

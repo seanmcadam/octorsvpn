@@ -546,6 +546,51 @@ fn third_consecutive_loss_goes_down_second_does_not() {
 }
 
 #[test]
+fn reconnect_resets_the_loss_window() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    handshake_up(&mut pair, &registry, &clock);
+    for _ in 0..3 {
+        let _ = pair.a.poll(&registry, &clock).expect("ping");
+        clock.advance(PING_INTERVAL);
+    }
+    clock.advance(PONG_TIMEOUT);
+    let _ = pair.a.poll(&registry, &clock).expect("down");
+    assert_eq!(pair.a.state(), PathState::Down);
+    clock.advance(pair.a.backoff());
+    let hello = pair.a.reconnect(&clock).expect("reconnect");
+    send_all(&pair.a_end, &hello);
+    assert_eq!(pair.a.stats(&clock).loss_ratio, 0.0);
+}
+
+#[test]
+fn in_flight_pings_from_the_previous_up_period_stay_out_of_the_new_window() {
+    let registry = pinned_registry();
+    let clock = FakeClock::new();
+    let mut pair = open_mem(&registry, clock.clone(), None, 32);
+    handshake_up(&mut pair, &registry, &clock);
+    let sent = pair.a.poll(&registry, &clock).expect("ping");
+    assert!(!sent.is_empty());
+    // Leave the Ping in flight, then take the path Down and back Up.
+    for _ in 0..3 {
+        let _ = pair.a.poll(&registry, &clock).expect("ping");
+        clock.advance(PING_INTERVAL);
+    }
+    clock.advance(PONG_TIMEOUT);
+    let _ = pair.a.poll(&registry, &clock).expect("down");
+    assert_eq!(pair.a.state(), PathState::Down);
+    clock.advance(pair.a.backoff());
+    let hello = pair.a.reconnect(&clock).expect("reconnect");
+    send_all(&pair.a_end, &hello);
+    send_all(&pair.b_end, &sent);
+    pump(&mut pair, &registry, &clock);
+    clock.advance(PONG_TIMEOUT);
+    let _ = pair.a.poll(&registry, &clock).expect("after old ping");
+    assert_eq!(pair.a.stats(&clock).loss_ratio, 0.0);
+}
+
+#[test]
 fn ping_down_reconnects_after_backoff() {
     let registry = pinned_registry();
     let clock = FakeClock::new();
@@ -964,7 +1009,9 @@ fn lost_close_peer_goes_down_after_three_lost_pings() {
     assert_eq!(pair.a.state(), PathState::Down);
     assert_eq!(pair.b.state(), PathState::Up);
     drive_three_lost_pings(&mut pair, &registry, &clock);
-    assert_eq!(pair.b.state(), PathState::Down);
+    // Until 1000 pings have completed since Up, Down needs 3 s of silence.
+    // A lost Close with some Pongs still arriving leaves the path Up.
+    assert_eq!(pair.b.state(), PathState::Up);
 }
 
 #[test]
@@ -989,7 +1036,7 @@ fn impaired_close_drop_peer_goes_down_after_three_lost_pings() {
     assert!(drop_b.recv_ready().is_empty());
     assert_eq!(pair.b.state(), PathState::Up);
     drive_three_lost_pings(&mut pair, &registry, &clock);
-    assert_eq!(pair.b.state(), PathState::Down);
+    assert_eq!(pair.b.state(), PathState::Up);
 }
 
 fn drive_three_lost_pings(pair: &mut Pair, registry: &Registry, clock: &FakeClock) {

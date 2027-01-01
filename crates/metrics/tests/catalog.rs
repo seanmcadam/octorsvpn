@@ -81,7 +81,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let empty_name = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.25",
+          "protocol": "v1.0.0-draft.28",
           "entries": [{
             "name": "",
             "type": "counter",
@@ -97,7 +97,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let unknown = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.25",
+          "protocol": "v1.0.0-draft.28",
           "entries": [{
             "name": "x_total",
             "type": "summary",
@@ -113,7 +113,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let dup = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.25",
+          "protocol": "v1.0.0-draft.28",
           "entries": [
             {
               "name": "x_total",
@@ -137,7 +137,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
 
     let empty = temp_file(
         "metrics.json",
-        r#"{ "protocol": "v1.0.0-draft.25", "entries": [] }"#,
+        r#"{ "protocol": "v1.0.0-draft.28", "entries": [] }"#,
     );
     let err = Catalog::load_from(&empty).unwrap_err();
     assert!(err.contains("empty"), "{err}");

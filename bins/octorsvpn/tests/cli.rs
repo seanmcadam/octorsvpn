@@ -526,7 +526,7 @@ fn version_json_and_equals_forms() {
     let stdout = String::from_utf8(output.stdout).expect("utf-8");
     let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json");
     assert_eq!(value["implementation"], "octorsvpn");
-    assert_eq!(value["protocol"], "v1.0.0-draft.25");
+    assert_eq!(value["protocol"], "v1.0.0-draft.28");
     let bad = bin()
         .args(["version", "--json=maybe"])
         .output()
