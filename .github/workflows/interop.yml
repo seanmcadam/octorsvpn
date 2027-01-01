@@ -1,0 +1,15 @@
+name: interop
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  interop:
+    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.28
+    with:
+      implementation: octorsvpn
+      candidate_ref: ${{ github.event.pull_request.head.sha }}
+      mode: interop
+      other_ref: v0.20.1
+      protocol_ref: v1.0.0-draft.28

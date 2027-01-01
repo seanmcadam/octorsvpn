@@ -12,10 +12,10 @@ use serde_json::Value;
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.24");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.28");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+        "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9"
     );
 }
 
@@ -124,7 +124,7 @@ fn minimal_site_id_loads_with_defaults() {
     assert!(!config.api.listeners[0].tls);
     assert!(!config.api.listeners[1].tls);
     assert!(config.api.allow.is_empty());
-    assert_eq!(config.api.tls.state_dir, "/var/lib/octovpn");
+    assert_eq!(config.api.tls.state_dir, "/var/lib/octorsvpn");
     assert_eq!(config.api.history.window, Some(Duration::from_secs(3600)));
     assert_eq!(config.api.history.max_bytes, None);
     assert!(!config.protect.auth.enabled);

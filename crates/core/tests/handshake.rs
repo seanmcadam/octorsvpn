@@ -13,7 +13,7 @@ use octorsvpn_core::{
     Clock, FakeClock, Family, FamilyCoverage, HELLO_RETRIES, HELLO_TIMEOUT, Handshake,
     HandshakeAction, HandshakeConfig, HandshakeEvent, HandshakePath, HandshakeState,
     ImpairmentConfig, MemPathConfig, MemPathPair, MetricsAsserter, Path, PathIds, PathState,
-    load_or_create, next_backoff,
+    SystemClock, load_or_create, next_backoff,
 };
 use octorsvpn_metrics::Registry;
 use octorsvpn_underlay::{Family as UnderlayFamily, PlainProtector, UdpUnderlay};
@@ -777,8 +777,19 @@ fn node_id_corrupt_file_is_an_error_and_is_not_regenerated() {
 }
 
 #[test]
-fn node_id_system_default_state_dir_is_octovpn() {
-    assert_eq!(octorsvpn_core::DEFAULT_STATE_DIR, "/var/lib/octovpn");
+fn node_id_system_default_state_dir_is_octorsvpn() {
+    assert_eq!(octorsvpn_core::DEFAULT_STATE_DIR, "/var/lib/octorsvpn");
+}
+
+#[test]
+fn clock_reference_forwards_now() {
+    fn read<C: Clock>(clock: C) -> (std::time::Duration, u64) {
+        (clock.now(), clock.now_us())
+    }
+
+    let clock = SystemClock::new();
+    let (first, micros) = read(&clock);
+    assert!(micros >= u64::try_from(first.as_micros()).unwrap_or(0));
 }
 
 #[test]

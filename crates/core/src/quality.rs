@@ -9,6 +9,8 @@ use crate::path::PathState;
 
 /// Sliding window of completed pings.
 pub const QUALITY_WINDOW: usize = 1000;
+/// Completed pings required before MAJOR_LOSS or DOWN may be reported.
+pub const QUALITY_MIN_SAMPLE: u32 = 100;
 /// Usable and unsampled ping interval: 10 per second.
 pub const PING_INTERVAL_USABLE: Duration = Duration::from_millis(100);
 /// MAJOR_LOSS ping interval: 20 per second.
@@ -141,10 +143,25 @@ pub fn classify_ratio(completed: u32, lost: u32) -> QualityBand {
         QualityBand::MinorLoss
     } else if ratio < 0.020 {
         QualityBand::Degraded
+    } else if completed < QUALITY_MIN_SAMPLE {
+        // Until 100 pings have completed since Up, L >= 0.020 reports
+        // DEGRADED. DEGRADED stays usable.
+        QualityBand::Degraded
     } else if ratio < 0.050 {
         QualityBand::MajorLoss
     } else {
         QualityBand::Down
+    }
+}
+
+/// Ping interval for a band. Until 1000 pings have completed since Up,
+/// the path stays at the usable rate even when the band is MAJOR_LOSS
+/// or DOWN.
+pub fn ping_interval_for(completed: u32, band: QualityBand) -> Duration {
+    if completed < QUALITY_WINDOW as u32 {
+        PING_INTERVAL_USABLE
+    } else {
+        band.ping_interval()
     }
 }
 
@@ -178,6 +195,12 @@ impl QualityWindow {
     /// Empty window. Unsampled paths classify as UP.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Drop every completed sample. Reconnect starts a new window.
+    pub fn reset(&mut self) {
+        self.samples.clear();
+        self.lost = 0;
     }
 
     /// Record one completed ping. `true` means lost.

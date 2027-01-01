@@ -211,6 +211,9 @@ fn addr_matches(addr: *const libc::sockaddr, want: IpAddr) -> bool {
 /// Bind `family` to `addr`. IPv6 sets `IPV6_V6ONLY` before bind: this kernel
 /// rejects that option with `EINVAL` after the socket is bound.
 pub fn bind_udp(addr: SocketAddr, family: Family) -> io::Result<std::net::UdpSocket> {
+    if family == Family::Ipv6 {
+        crate::dad::wait_ipv6_dad()?;
+    }
     let fd = socket_dgram(family)?;
     let bound = (|| {
         if family == Family::Ipv6 {

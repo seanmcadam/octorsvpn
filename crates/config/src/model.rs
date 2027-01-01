@@ -451,7 +451,7 @@ impl Default for ApiTls {
         Self {
             cert_file: String::new(),
             key_file: String::new(),
-            state_dir: "/var/lib/octovpn".to_string(),
+            state_dir: "/var/lib/octorsvpn".to_string(),
             self_signed_hosts: Vec::new(),
         }
     }
@@ -464,7 +464,7 @@ impl Default for ApiHistory {
             window: Some(Duration::from_secs(3600)),
             max_bytes: None,
             persist: false,
-            disk_dir: "/var/lib/octovpn/metrics".to_string(),
+            disk_dir: "/var/lib/octorsvpn/metrics".to_string(),
             disk_max_bytes: 268_435_456,
         }
     }

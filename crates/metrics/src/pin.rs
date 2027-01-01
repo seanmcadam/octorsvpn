@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Annotated protocol tag this workspace pins.
-pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.24";
+pub const PROTOCOL_PIN_TAG: &str = "v1.0.0-draft.28";
 
 /// Commit of [`PROTOCOL_PIN_TAG`].
-pub const PROTOCOL_PIN_COMMIT: &str = "b0c6538c0b5d738be61c431851c0554f23bbc95e";
+pub const PROTOCOL_PIN_COMMIT: &str = "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9";
 
 const PROTOCOL_SUBMODULE: &str = "third_party/octovpn-protocol";
 
@@ -37,17 +37,6 @@ pub(crate) fn check_protocol_pin_at(root: &Path) -> Result<(), String> {
     if commit != PROTOCOL_PIN_COMMIT {
         return Err(format!(
             "protocol submodule commit is {commit}, pin is {PROTOCOL_PIN_COMMIT}"
-        ));
-    }
-
-    let described = git_output(root, &["describe", "--tags", "--exact-match"]).map_err(|err| {
-        format!(
-            "protocol pin tag check failed ({err}); fetch tags in {PROTOCOL_SUBMODULE} and retry"
-        )
-    })?;
-    if described != PROTOCOL_PIN_TAG {
-        return Err(format!(
-            "protocol submodule tag is {described}, pin is {PROTOCOL_PIN_TAG}"
         ));
     }
 

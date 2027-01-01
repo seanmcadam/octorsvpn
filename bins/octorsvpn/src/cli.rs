@@ -5,14 +5,15 @@
 use std::env;
 use std::process::ExitCode;
 
-use octorsvpn_config::{Config, init_document, load_path, load_str};
+use octorsvpn_config::{Config, load_path};
 use octorsvpn_metrics::{Registry, record_load, record_validation_error};
 use octorsvpn_priv::{
     CODE_ABORTED, CODE_MISSING, CODE_PRECREATED_DEGRADED, LinuxCaps, current_exe_fix, run_preflight,
 };
 
 use crate::daemon;
-use crate::version::{IMPLEMENTATION_ID, VERSION};
+use crate::flags::{self, DEFAULT_CONFIG};
+use crate::version::{COMMIT, IMPLEMENTATION_ID, PROTOCOL_PIN_TAG, VERSION};
 
 fn usage() -> String {
     format!(
@@ -20,25 +21,30 @@ fn usage() -> String {
 {IMPLEMENTATION_ID} — multipath VPN daemon
 
 Usage:
-  octorsvpn run [--metrics FILE] [PATH]
-  octorsvpn check-config PATH
-  octorsvpn check-privileges [PATH]
-  octorsvpn version
+  octorsvpn run [--config FILE] [--metrics FILE] [--log-level LEVEL] [--foreground]
+  octorsvpn check-config [--config FILE]
+  octorsvpn check-privileges [--config FILE]
+  octorsvpn version [--json]
   octorsvpn help
 
 Commands:
   run                Start the daemon in the foreground
+                     --config FILE overrides {DEFAULT_CONFIG}
                      --metrics FILE writes the JSON snapshot to FILE
+                     --log-level LEVEL overrides log.level
   check-config       Load and validate a config file
   check-privileges   Check Linux capabilities required by config
-  version            Print the embedded software version
+  version            Print the software version, or --json for the version record
   help               Print this help
 "
     )
 }
 
 pub fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
+    let raw: Vec<String> = env::args().skip(1).collect();
+    let (args, warnings) = flags::normalize(raw);
+    flags::warn(&warnings);
+    let mut args = args.into_iter();
     let Some(cmd) = args.next() else {
         eprint!("{}", usage());
         return ExitCode::from(2);
@@ -48,12 +54,9 @@ pub fn main() -> ExitCode {
             print!("{}", usage());
             ExitCode::SUCCESS
         }
-        "version" | "-V" | "--version" => {
-            println!("{VERSION}");
-            ExitCode::SUCCESS
-        }
+        "version" | "-V" | "--version" => version_cmd(args),
         "run" => match parse_run(args) {
-            Ok((path, metrics)) => match daemon::run(path, metrics) {
+            Ok(opts) => match daemon::run(Some(opts.config), opts.metrics, opts.log_level) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("OVPN-E1001 startup failed reason={err} version={VERSION}");
@@ -61,26 +64,30 @@ pub fn main() -> ExitCode {
                 }
             },
             Err(err) => {
-                eprintln!("OVPN-E1001 startup failed reason={err} version={VERSION}");
+                eprintln!("usage error: {err}");
                 ExitCode::from(2)
             }
         },
-        "check-config" => {
-            let Some(path) = args.next() else {
-                eprintln!(
-                    "OVPN-E2001 invalid config reason=\"check-config requires PATH\" version={VERSION}"
-                );
-                return ExitCode::from(2);
-            };
-            match load_and_record(&path) {
+        "check-config" => match parse_config_only(args, "check-config") {
+            Ok(path) => match load_and_record(&path) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("{err} version={VERSION}");
                     ExitCode::from(1)
                 }
+            },
+            Err(err) => {
+                eprintln!("usage error: {err}");
+                ExitCode::from(2)
             }
-        }
-        "check-privileges" => check_privileges(args.next(), args.next()),
+        },
+        "check-privileges" => match parse_config_only(args, "check-privileges") {
+            Ok(path) => check_privileges(&path),
+            Err(err) => {
+                eprintln!("{CODE_ABORTED} startup aborted reason=\"{err}\" version={VERSION}");
+                ExitCode::from(2)
+            }
+        },
         other => {
             eprintln!("unknown command {other:?}");
             eprint!("{}", usage());
@@ -89,46 +96,106 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn parse_run(
-    args: impl Iterator<Item = String>,
-) -> Result<(Option<String>, Option<String>), String> {
-    let mut path = None;
-    let mut metrics = None;
-    let mut tokens: Vec<String> = args.collect();
+fn version_cmd(args: impl Iterator<Item = String>) -> ExitCode {
+    let tokens: Vec<String> = args.collect();
+    let mut json = false;
     let mut i = 0;
     while i < tokens.len() {
-        match tokens[i].as_str() {
-            "--metrics" => {
-                let value = tokens
-                    .get(i + 1)
-                    .ok_or_else(|| "--metrics requires FILE".to_string())?;
-                metrics = Some(value.clone());
-                i += 2;
-            }
-            other if other.starts_with('-') => {
-                return Err(format!("unknown run argument {other:?}"));
-            }
-            other => {
-                if path.is_some() {
-                    return Err("run takes at most one PATH".to_string());
-                }
-                path = Some(other.to_string());
+        match flags::flag_bool(&tokens[i], "json") {
+            Ok(Some(value)) => {
+                json = value;
                 i += 1;
+            }
+            Ok(None) => {
+                eprintln!("usage error: unexpected version argument {:?}", tokens[i]);
+                return ExitCode::from(2);
+            }
+            Err(err) => {
+                eprintln!("usage error: {err}");
+                return ExitCode::from(2);
             }
         }
     }
-    let _ = &mut tokens;
-    Ok((path, metrics))
+    if json {
+        let body = serde_json::json!({
+            "implementation": IMPLEMENTATION_ID,
+            "version": VERSION,
+            "protocol": PROTOCOL_PIN_TAG,
+            "commit": COMMIT,
+        });
+        println!("{body}");
+    } else {
+        println!("{VERSION}");
+    }
+    ExitCode::SUCCESS
 }
 
-fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
-    if extra.is_some() {
-        eprintln!(
-            "{CODE_ABORTED} startup aborted reason=\"check-privileges takes at most one PATH\" version={VERSION}"
-        );
-        return ExitCode::from(2);
+struct RunOpts {
+    config: String,
+    metrics: Option<String>,
+    log_level: Option<String>,
+}
+
+fn parse_run(args: impl Iterator<Item = String>) -> Result<RunOpts, String> {
+    let tokens: Vec<String> = args.collect();
+    let mut config = None;
+    let mut metrics = None;
+    let mut log_level = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Some((value, next)) = flags::flag_value(&tokens, i, "config")? {
+            config = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = flags::flag_value(&tokens, i, "metrics")? {
+            metrics = Some(value);
+            i = next;
+            continue;
+        }
+        if let Some((value, next)) = flags::flag_value(&tokens, i, "log-level")? {
+            log_level = Some(value);
+            i = next;
+            continue;
+        }
+        if flags::flag_bool(&tokens[i], "foreground")?.is_some() {
+            i += 1;
+            continue;
+        }
+        if tokens[i].starts_with('-') {
+            return Err(format!("unknown run argument {:?}", tokens[i]));
+        }
+        return Err("run takes no positional config path; use --config FILE".to_string());
     }
-    let config = match load_optional_config(path.as_deref()) {
+    Ok(RunOpts {
+        config: config.unwrap_or_else(|| DEFAULT_CONFIG.to_string()),
+        metrics,
+        log_level,
+    })
+}
+
+fn parse_config_only(args: impl Iterator<Item = String>, command: &str) -> Result<String, String> {
+    let tokens: Vec<String> = args.collect();
+    let mut config = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Some((value, next)) = flags::flag_value(&tokens, i, "config")? {
+            config = Some(value);
+            i = next;
+            continue;
+        }
+        if tokens[i].starts_with('-') {
+            return Err(format!("unknown {command} argument {:?}", tokens[i]));
+        }
+        return Err(format!(
+            "{command} takes no positional config path; use --config FILE"
+        ));
+    }
+    Ok(config.unwrap_or_else(|| DEFAULT_CONFIG.to_string()))
+}
+
+fn check_privileges(path: &str) -> ExitCode {
+    let config = match load_and_record(path) {
         Ok(config) => config,
         Err(err) => {
             eprintln!("{err} version={VERSION}");
@@ -163,16 +230,6 @@ fn check_privileges(path: Option<String>, extra: Option<String>) -> ExitCode {
         Err(err) => {
             eprintln!("{CODE_ABORTED} startup aborted reason=\"{err}\" version={VERSION}");
             ExitCode::from(1)
-        }
-    }
-}
-
-fn load_optional_config(path: Option<&str>) -> Result<Config, String> {
-    match path {
-        Some(path) => load_and_record(path),
-        None => {
-            let text = init_document().map_err(|err| err.to_string())?;
-            load_str(&text).map_err(|err| err.to_string())
         }
     }
 }

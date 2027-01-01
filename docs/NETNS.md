@@ -40,8 +40,11 @@ skip.
 | MTU family gap | Same 1280 link; IPv6 payload MTU is 20 bytes below IPv4 |
 | MTU mid-run drop | Lower the veth MTU to 1280 after confirm; send MTU falls to 1252 or 1232 |
 
-Loss band checks require `path_state` to stay Up, wait at least 100 s,
-and then keep sampling until 180 s for the spec band and ratio.
+Loss band checks wait at least 100 s, then keep sampling until 180 s
+for the spec band and ratio. MAJOR_LOSS still requires `path_state` Up.
+A 10% DOWN check may see lifecycle Down and reconnect; the pass
+condition is reported quality DOWN. Until 1000 pings have completed
+since Up, the path keeps pinging at 10 per second.
 
 The harness waits for `path_tx_mtu_bytes` before it treats a path as
 ready. `path_state` 3 alone can still be Probing. Floor tests and

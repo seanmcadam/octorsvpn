@@ -13,3 +13,6 @@ pub const COMMIT: &str = env!("OCTORSVPN_COMMIT");
 
 /// Stable implementation id.
 pub const IMPLEMENTATION_ID: &str = "octorsvpn";
+
+/// Pinned protocol tag reported by `version --json`.
+pub const PROTOCOL_PIN_TAG: &str = octorsvpn_config::PROTOCOL_PIN_TAG;

@@ -5,7 +5,8 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use octorsvpn_metrics::{Catalog, MetricType, check_protocol_pin, protocol_root};
+use octorsvpn_metrics::{Catalog, MetricType, PROTOCOL_PIN_TAG, check_protocol_pin, protocol_root};
+use octorsvpn_wire::{check_release_label, protocol_tags};
 
 fn temp_file(name: &str, body: &str) -> std::path::PathBuf {
     let stamp = SystemTime::now()
@@ -31,6 +32,31 @@ fn pinned_catalog_loads_and_is_non_empty() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
     assert!(protocol_root().is_dir());
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
+    let tags = protocol_tags(&protocol_root()).unwrap_or_else(|err| panic!("{err}"));
+    let text = std::fs::read_to_string(protocol_root().join("registry/metrics.json")).unwrap();
+    let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for entry in file["entries"].as_array().expect("entries") {
+        let name = entry["name"].as_str().expect("name");
+        let introduced = entry["introduced_in"].as_str().expect("introduced_in");
+        check_release_label(
+            &format!("{name} introduced_in"),
+            introduced,
+            Some(PROTOCOL_PIN_TAG),
+            Some(&tags),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        if let Some(deprecated) = entry["deprecated_in"].as_str()
+            && !deprecated.is_empty()
+        {
+            check_release_label(
+                &format!("{name} deprecated_in"),
+                deprecated,
+                Some(PROTOCOL_PIN_TAG),
+                Some(&tags),
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
     assert!(!catalog.is_empty());
     assert!(catalog.get("log_messages_total").is_some());
     assert!(catalog.names().any(|name| name == "path_tx_frames_total"));
@@ -55,7 +81,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let empty_name = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.24",
+          "protocol": "v1.0.0-draft.28",
           "entries": [{
             "name": "",
             "type": "counter",
@@ -71,7 +97,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let unknown = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.24",
+          "protocol": "v1.0.0-draft.28",
           "entries": [{
             "name": "x_total",
             "type": "summary",
@@ -87,7 +113,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
     let dup = temp_file(
         "metrics.json",
         r#"{
-          "protocol": "v1.0.0-draft.24",
+          "protocol": "v1.0.0-draft.28",
           "entries": [
             {
               "name": "x_total",
@@ -111,7 +137,7 @@ fn load_from_rejects_empty_name_unknown_type_duplicate_and_empty() {
 
     let empty = temp_file(
         "metrics.json",
-        r#"{ "protocol": "v1.0.0-draft.24", "entries": [] }"#,
+        r#"{ "protocol": "v1.0.0-draft.28", "entries": [] }"#,
     );
     let err = Catalog::load_from(&empty).unwrap_err();
     assert!(err.contains("empty"), "{err}");

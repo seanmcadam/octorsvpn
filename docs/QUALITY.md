@@ -10,11 +10,11 @@ M14. It does not define a local wire layout.
 
 | Piece | Behaviour |
 | --- | --- |
-| Window | Last 1000 completed pings. In-flight pings are excluded. Unsampled paths are UP. |
-| Bands | UP `L <= 0.002`, MINOR_LOSS `< 0.007`, DEGRADED `< 0.020`, MAJOR_LOSS `< 0.050`, DOWN `>= 0.050`. First three are usable. |
+| Window | Last 1000 completed pings. In-flight pings are excluded. Unsampled paths are UP. Lifecycle Down then Up resets the window, the 100-ping minimum sample, and the 1000-ping rate count. In-flight pings from the previous Up period do not enter the new window. |
+| Bands | UP `L <= 0.002`, MINOR_LOSS `< 0.007`, DEGRADED `< 0.020`, MAJOR_LOSS `< 0.050`, DOWN `>= 0.050`. First three are usable. Until 100 pings have completed since Up, `L >= 0.020` reports DEGRADED. |
 | Lifecycle | Quality applies while Up or Probing. Any other lifecycle reports DOWN. |
-| Ping rate | 10/s while usable or unsampled, 20/s in MAJOR_LOSS, 1 every 5 s in quality DOWN. |
-| Down | Usable or MAJOR_LOSS: every ping in the last fully timed-out 3 s is lost, at least 3 such pings, and no Pong in the last 3 s. Quality DOWN: 3 consecutive lost pings. |
+| Ping rate | 10/s until 1000 pings have completed since Up. After that, 20/s in MAJOR_LOSS and 1 every 5 s in quality DOWN. |
+| Down | Until 1000 pings have completed since Up, the path uses the 3 s total-silence rule even when the band is DOWN. After that, quality DOWN uses 3 consecutive lost pings. |
 | Send order | Completions update the window and consecutive-loss streak in send order. A later Pong does not reset the streak before an earlier lost Ping times out. |
 | `path_loss_ratio` | Window ratio, not the old EWMA. |
 | Adaptive | `scheduler.adaptive` true ranks usable band, then SRTT, then id. False still measures bands and ranks by SRTT. |

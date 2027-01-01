@@ -3,7 +3,9 @@
 use octorsvpn_log::{
     Catalog, CatalogSeverity, Level, PROTOCOL_PIN_COMMIT, PROTOCOL_PIN_TAG,
     catalog_at_software_tag, check_append_only, check_protocol_pin, previous_software_tag,
+    protocol_root,
 };
+use octorsvpn_wire::{check_release_label, protocol_tags};
 
 const WIRE_CODES: &[(&str, &str)] = &[
     ("OVPN-E7001", "incompatible-peer-version"),
@@ -24,16 +26,35 @@ const WIRE_CODES: &[(&str, &str)] = &[
 #[test]
 fn pin_matches_recorded_tag_and_commit() {
     check_protocol_pin().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.24");
+    assert_eq!(PROTOCOL_PIN_TAG, "v1.0.0-draft.28");
     assert_eq!(
         PROTOCOL_PIN_COMMIT,
-        "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+        "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9"
     );
 }
 
 #[test]
 fn catalog_loads_every_pin_code() {
     let catalog = Catalog::load_pinned().unwrap_or_else(|err| panic!("{err}"));
+    let tags = protocol_tags(&protocol_root()).unwrap_or_else(|err| panic!("{err}"));
+    for def in catalog.entries() {
+        check_release_label(
+            &format!("{} introduced_in", def.code),
+            &def.introduced_in,
+            Some(PROTOCOL_PIN_TAG),
+            Some(&tags),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        if !def.deprecated_in.is_empty() {
+            check_release_label(
+                &format!("{} deprecated_in", def.code),
+                &def.deprecated_in,
+                Some(PROTOCOL_PIN_TAG),
+                Some(&tags),
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
     assert_eq!(catalog.len(), 63);
     for code in catalog.codes() {
         assert!(
@@ -195,7 +216,7 @@ fn catalog_rejects_bare_prerelease_introduced_in() {
     std::fs::write(
         &path,
         r#"{
-  "protocol": "v1.0.0-draft.24",
+  "protocol": "v1.0.0-draft.28",
   "append_only": true,
   "error_codes_mapping": { "codes": [] },
   "entries": [

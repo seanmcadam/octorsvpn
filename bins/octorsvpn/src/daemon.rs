@@ -86,17 +86,22 @@ pub fn enforce_preflight(
     Ok(())
 }
 
-pub fn run(config_path: Option<String>, metrics_path: Option<String>) -> Result<(), String> {
+pub fn run(
+    config_path: Option<String>,
+    metrics_path: Option<String>,
+    log_level: Option<String>,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|err| format!("tokio runtime: {err}"))?;
-    runtime.block_on(run_async(config_path, metrics_path))
+    runtime.block_on(run_async(config_path, metrics_path, log_level))
 }
 
 async fn run_async(
     config_path: Option<String>,
     metrics_path: Option<String>,
+    log_level: Option<String>,
 ) -> Result<(), String> {
     let catalog = Catalog::load_pinned()?;
     let registry = Arc::new(Registry::from_pinned_catalog()?);
@@ -119,12 +124,24 @@ async fn run_async(
     if let Some(config) = &config {
         builder = apply_log_builder(builder, config)?;
     }
+    if let Some(level) = &log_level {
+        builder = builder.level(octorsvpn_log::Level::from_str(level)?);
+    }
     let logger = builder.build()?;
 
     enforce_preflight(&logger, &registry, &preflight_config, &LivePreflight)?;
 
     // M10: open every configured path and endpoint. `run` with no config
     // starts with no paths. TUN waits for M21.
+    // Arm signals before paths open. IPv6 duplicate-address detection can
+    // hold startup for seconds, and SIGUSR1 is fatal until the handler is
+    // installed. The conformance harness snapshots the client during that
+    // window.
+    let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
+    let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
+    let mut usr1 = signal(SignalKind::user_defined1()).map_err(|err| format!("SIGUSR1: {err}"))?;
+
     let clock: Arc<dyn octorsvpn_core::Clock> = Arc::new(SystemClock::new());
     let mut runtime = match &config {
         Some(config) => {
@@ -177,12 +194,6 @@ async fn run_async(
     let mut hangup_state = config.as_ref().map(Config::hangup_reload);
     let running_config = config.clone();
 
-    // Arm signals before the ready log so a hangup or terminate that
-    // arrives as soon as the process is ready is handled, not fatal.
-    let mut hangup = signal(SignalKind::hangup()).map_err(|err| format!("SIGHUP: {err}"))?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|err| format!("SIGINT: {err}"))?;
-    let mut terminate = signal(SignalKind::terminate()).map_err(|err| format!("SIGTERM: {err}"))?;
-    let mut usr1 = signal(SignalKind::user_defined1()).map_err(|err| format!("SIGUSR1: {err}"))?;
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -242,6 +253,7 @@ async fn run_async(
                     config_path.as_deref(),
                     running_config.as_ref(),
                     &mut hangup_state,
+                    log_level.as_deref(),
                 ) {
                     let _ = logger.emit(
                         Level::Err,
@@ -354,6 +366,7 @@ fn reload_on_hangup(
     config_path: Option<&str>,
     running: Option<&Config>,
     hangup_state: &mut Option<HangupReload>,
+    log_level: Option<&str>,
 ) -> Result<(), String> {
     let Some(path) = config_path else {
         logger.set_level(Level::DEFAULT);
@@ -394,6 +407,9 @@ fn reload_on_hangup(
         );
     }
     apply_log_reload(logger, &reload)?;
+    if let Some(level) = log_level {
+        logger.set_level(Level::from_str(level)?);
+    }
     // TLS cert/key bytes and allowlist enforcement bind in O2. Keep the
     // reloaded paths and prefixes so that listener can pick them up.
     *hangup_state = Some(reload);

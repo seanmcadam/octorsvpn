@@ -25,7 +25,7 @@ jobs:
           git submodule update --init
           git -C third_party/octovpn-protocol fetch --tags --force
           git -C third_party/octovpn-protocol describe --tags --exact-match
-          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -50,6 +50,15 @@ jobs:
           (cd third_party/octovpn-protocol && python3 tools/check_faux_paths.py)
           (cd third_party/octovpn-protocol && python3 tools/check_dedup.py)
           (cd third_party/octovpn-protocol && python3 tools/check_mtu.py)
+          (cd third_party/octovpn-protocol && python3 tools/check_quality.py)
+
+  self:
+    uses: seanmcadam/octovpn-protocol/.github/workflows/conformance.yml@v1.0.0-draft.28
+    with:
+      implementation: octorsvpn
+      candidate_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      mode: self
+      protocol_ref: v1.0.0-draft.28
 
   coverage:
     runs-on: ubuntu-latest
@@ -68,7 +77,7 @@ jobs:
           git submodule update --init
           git -C third_party/octovpn-protocol fetch --tags --force
           git -C third_party/octovpn-protocol describe --tags --exact-match
-          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -155,7 +164,7 @@ jobs:
           git submodule update --init
           git -C third_party/octovpn-protocol fetch --tags --force
           git -C third_party/octovpn-protocol describe --tags --exact-match
-          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "b0c6538c0b5d738be61c431851c0554f23bbc95e"
+          test "$(git -C third_party/octovpn-protocol rev-parse HEAD)" = "d6dc3e1d06b3d7f7220f125855f176504c2f6ef9"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

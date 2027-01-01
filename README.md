@@ -49,7 +49,7 @@ target `dev`.
 The language-neutral wire protocol lives in
 [octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol),
 consumed as a git submodule at `third_party/octovpn-protocol`, pinned to
-annotated tag `v1.0.0-draft.24`.
+annotated tag `v1.0.0-draft.28`.
 
 ## Build and test
 
@@ -66,7 +66,7 @@ cargo test --workspace
 ```
 
 `cargo test -p octorsvpn-wire` encodes and decodes wire version 1,
-runs every pin vector (45 at `v1.0.0-draft.24`: decode, reject,
+runs every pin vector (45 at `v1.0.0-draft.28`: decode, reject,
 re-encode), and checks TLV skip rules. The codec is family-independent.
 Nonzero Auth / ext with no negotiated scheme is `OVPN-W3005`. Reserved
 types 7 and 8 are unknown (`OVPN-W3002`). Hello and HelloAck carry a
@@ -206,7 +206,7 @@ other endpoint type. Top-level `compat.deny[]` rows of
 `implementation` and `software_version` load as typed config for M8.
 Those rows add to the compatibility table deny list and cannot remove
 table entries. Top-level `state_dir` holds `node.id`. Root or systemd
-defaults to `/var/lib/octovpn`. A non-root process outside systemd MUST
+defaults to `/var/lib/octorsvpn`. A non-root process outside systemd MUST
 set `state_dir` (`OVPN-E2012`). Draft.12 `docs/CONFIG.md` records
 that `OVPN-E2012` is a startup check that resolves the effective
 `state_dir`, not a load or schema error, so `check-config` does not
@@ -228,23 +228,26 @@ stays out of the default CI job.
 ```bash
 cargo run -p octorsvpn -- version
 cargo run -p octorsvpn -- help
-cargo run -p octorsvpncfg -- validate third_party/octovpn-protocol/schema/examples/valid-minimal.json
-cargo run -p octorsvpn -- check-config third_party/octovpn-protocol/schema/examples/valid-minimal.json
-cargo run -p octorsvpn -- check-privileges third_party/octovpn-protocol/schema/examples/valid-minimal.json
+cargo run -p octorsvpncfg -- validate --config third_party/octovpn-protocol/schema/examples/valid-minimal.json
+cargo run -p octorsvpn -- check-config --config third_party/octovpn-protocol/schema/examples/valid-minimal.json
+cargo run -p octorsvpn -- check-privileges --config third_party/octovpn-protocol/schema/examples/valid-minimal.json
 cargo run -p octorsvpn-peer -- --mode loop
 cargo run -p octorsvpn-peer -- --mode loop --listen 127.0.0.1:4500 --site-id 200 --peer-site-id 100
 ```
 
 `octorsvpn version` prints `git describe --tags --dirty`, or `v0.17.0-dev`
-when no software tag is available. `check-config` loads and validates a
-config file. `check-privileges [PATH]` reports whether the process holds
-the capabilities the config needs and prints a `setcap` fix on failure.
+when no software tag is available. `version --json` prints
+`implementation`, `version`, the pinned protocol tag, and `commit`.
+`run`, `check-config`, and `check-privileges` take `--config FILE`.
+When `--config` is omitted they read `/etc/octorsvpn/config.json`.
+A missing file exits 1 with `OVPN-E2001` and names the path.
+`check-privileges` reports whether the process holds the capabilities
+the config needs and prints a `setcap` fix on failure.
 Config files are pretty-printed JSON with a 2-space indent.
-`octorsvpncfg init [--site-id ID] [PATH]` writes a minimal document.
-`--site-id` must be a non-zero `u32`. If it is omitted, init writes a
-random non-zero id so the value persists. `octorsvpn run` and
-`check-privileges` with no PATH load a built-in document with the same
-random generation; that id is not saved.
+`octorsvpncfg init [--site-id N] [--out FILE]` writes a minimal document
+to stdout or to `FILE`. `--site-id` must be a non-zero `u32`. If it is
+omitted, init writes a random non-zero id. `validate` and `fmt` take
+`--config FILE`.
 
 Release notes accumulate in [`CHANGES.md`](CHANGES.md). Logo art is in
 [`art/`](art/).

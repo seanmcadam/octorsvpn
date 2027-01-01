@@ -6,7 +6,8 @@ use std::fs;
 
 use octorsvpn_core::{
     LivenessPing, PathState, QualityBand, QualityWindow, Redundancy, SchedPath, Scheduler,
-    SiteState, classify_lifecycle, lifecycle_down, site_state, usable_path_count,
+    SiteState, classify_lifecycle, classify_ratio, lifecycle_down, ping_interval_for, site_state,
+    usable_path_count,
 };
 use octorsvpn_wire::protocol_root;
 use serde_json::Value;
@@ -137,17 +138,102 @@ fn replay_liveness(vector: &Value) {
 
 fn replay_all() {
     let manifest = load_manifest();
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.28");
     let vectors = manifest["vectors"].as_array().expect("vectors");
-    assert_eq!(vectors.len(), 22);
+    assert_eq!(vectors.len(), 28);
     for vector in vectors {
         match vector["kind"].as_str().expect("kind") {
             "band" => replay_band(vector),
             "rank" => replay_rank(vector),
             "site" => replay_site(vector),
             "liveness" => replay_liveness(vector),
+            "trace" => replay_trace(vector),
             other => panic!("unknown kind {other}"),
         }
+    }
+}
+
+fn load_trace(vector: &Value) -> Value {
+    let Some(file) = vector.get("file").and_then(Value::as_str) else {
+        return vector.clone();
+    };
+    let path = protocol_root().join("testdata/quality").join(file);
+    let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let mut loaded: Value = serde_json::from_str(&text).expect("trace JSON");
+    if let (Some(dst), Some(src)) = (loaded.as_object_mut(), vector.as_object()) {
+        for (key, value) in src {
+            if key != "file" {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    loaded
+}
+
+fn check_trace_expect(name: &str, lifecycle: &str, window: &QualityWindow, expect: &Value) {
+    let band = classify_lifecycle(parse_state(lifecycle), window.completed(), window.lost());
+    if let Some(want) = expect.get("band").and_then(Value::as_str) {
+        assert_eq!(band.as_str(), want, "{name}");
+    }
+    if let Some(want) = expect.get("completed").and_then(Value::as_u64) {
+        assert_eq!(u64::from(window.completed()), want, "{name} completed");
+    }
+    if let Some(want) = expect.get("lost").and_then(Value::as_u64) {
+        assert_eq!(u64::from(window.lost()), want, "{name} lost");
+    }
+    if let Some(want) = expect.get("loss_ratio").and_then(Value::as_f64) {
+        let got = window.loss_ratio().expect("loss ratio");
+        assert!(
+            (got - want).abs() < 1e-12,
+            "{name} loss_ratio {got} != {want}"
+        );
+    }
+    if let Some(want) = expect.get("ping_rate").and_then(Value::as_str) {
+        let interval = ping_interval_for(window.completed(), band);
+        let got = if interval == octorsvpn_core::PING_INTERVAL_MAJOR {
+            "major"
+        } else if interval == octorsvpn_core::PING_INTERVAL_DOWN {
+            "down"
+        } else {
+            "usable"
+        };
+        assert_eq!(got, want, "{name} ping_rate");
+    }
+}
+
+fn replay_trace(vector: &Value) {
+    let name = vector["name"].as_str().expect("name");
+    let trace = load_trace(vector);
+    let mut lifecycle = "Up";
+    let mut window = QualityWindow::new();
+    let steps = trace["steps"].as_array().expect("steps");
+    let checkpoints = trace.get("checkpoints").and_then(Value::as_array);
+    for (index, step) in steps.iter().enumerate() {
+        if let Some(state) = step.get("lifecycle").and_then(Value::as_str) {
+            lifecycle = state;
+            if lifecycle == "Up" {
+                window.reset();
+            }
+        } else if let Some(done) = step.get("complete").and_then(Value::as_array) {
+            for sample in done {
+                window.push(sample.as_u64().expect("sample") == 1);
+            }
+        }
+        if let Some(points) = checkpoints {
+            for point in points {
+                if point.get("after").and_then(Value::as_u64) == Some(index as u64) {
+                    check_trace_expect(
+                        &format!("{name}[{index}]"),
+                        lifecycle,
+                        &window,
+                        &point["expect"],
+                    );
+                }
+            }
+        }
+    }
+    if checkpoints.is_none() {
+        check_trace_expect(name, lifecycle, &window, &trace["expect"]);
     }
 }
 
@@ -233,6 +319,38 @@ fn site_state_names_match_metrics() {
         QualityBand::Down.ping_interval(),
         octorsvpn_core::PING_INTERVAL_DOWN
     );
+}
+
+#[test]
+fn short_window_reports_degraded_and_keeps_the_usable_rate() {
+    assert_eq!(classify_ratio(91, 5), QualityBand::Degraded);
+    assert_eq!(classify_ratio(99, 5), QualityBand::Degraded);
+    assert_eq!(classify_ratio(100, 5), QualityBand::Down);
+    assert_eq!(
+        ping_interval_for(221, QualityBand::Down),
+        octorsvpn_core::PING_INTERVAL_USABLE
+    );
+    assert_eq!(
+        ping_interval_for(1000, QualityBand::Down),
+        octorsvpn_core::PING_INTERVAL_DOWN
+    );
+    assert_eq!(
+        ping_interval_for(1000, QualityBand::MajorLoss),
+        octorsvpn_core::PING_INTERVAL_MAJOR
+    );
+}
+
+#[test]
+fn window_reset_clears_completed_and_lost() {
+    let mut window = QualityWindow::new();
+    for _ in 0..10 {
+        window.push(true);
+    }
+    window.reset();
+    assert_eq!(window.completed(), 0);
+    assert_eq!(window.lost(), 0);
+    assert_eq!(window.loss_ratio(), None);
+    assert_eq!(window.band(PathState::Up), QualityBand::Up);
 }
 
 #[test]

@@ -97,6 +97,16 @@ fn netem_available() -> bool {
     ok
 }
 
+fn add_v6(ns: &str, addr: &str, dev: &str, dad: bool) {
+    let mut args = vec![
+        "ip", "netns", "exec", ns, "ip", "-6", "addr", "add", addr, "dev", dev,
+    ];
+    if !dad {
+        args.push("nodad");
+    }
+    run(&args);
+}
+
 fn run(args: &[&str]) {
     let status = Command::new(args[0])
         .args(&args[1..])
@@ -124,6 +134,10 @@ struct Netns {
 
 impl Netns {
     fn open(tag: &str, family: Family) -> Self {
+        Self::open_dad(tag, family, false)
+    }
+
+    fn open_dad(tag: &str, family: Family, dad: bool) -> Self {
         let pid = std::process::id();
         let ns = Self {
             a: format!("octo-{tag}-a-{pid}"),
@@ -139,11 +153,11 @@ impl Netns {
         ]);
         run(&["ip", "link", "set", &ns.veth_a, "netns", &ns.a]);
         run(&["ip", "link", "set", &ns.veth_b, "netns", &ns.b]);
-        ns.up(family);
+        ns.up_dad(family, dad);
         ns
     }
 
-    fn up(&self, family: Family) {
+    fn up_dad(&self, family: Family, dad: bool) {
         for (ns, dev) in [(&self.a, &self.veth_a), (&self.b, &self.veth_b)] {
             run(&["ip", "netns", "exec", ns, "ip", "link", "set", "lo", "up"]);
             run(&["ip", "netns", "exec", ns, "ip", "link", "set", dev, "up"]);
@@ -179,34 +193,8 @@ impl Netns {
         }
         match family {
             Family::Dual | Family::Dual6 | Family::V6 => {
-                run(&[
-                    "ip",
-                    "netns",
-                    "exec",
-                    &self.a,
-                    "ip",
-                    "-6",
-                    "addr",
-                    "add",
-                    "fd00:80::1/64",
-                    "dev",
-                    &self.veth_a,
-                    "nodad",
-                ]);
-                run(&[
-                    "ip",
-                    "netns",
-                    "exec",
-                    &self.b,
-                    "ip",
-                    "-6",
-                    "addr",
-                    "add",
-                    "fd00:80::2/64",
-                    "dev",
-                    &self.veth_b,
-                    "nodad",
-                ]);
+                add_v6(&self.a, "fd00:80::1/64", &self.veth_a, dad);
+                add_v6(&self.b, "fd00:80::2/64", &self.veth_b, dad);
             }
             Family::V4 => {}
         }
@@ -544,7 +532,11 @@ impl Pair {
     }
 
     fn open(family: Family, peer: bool, rate: u64, count: u64) -> Self {
-        let ns = Netns::open(family.tag(), family.link());
+        Self::open_dad(family, peer, rate, count, false)
+    }
+
+    fn open_dad(family: Family, peer: bool, rate: u64, count: u64, dad: bool) -> Self {
+        let ns = Netns::open_dad(family.tag(), family.link(), dad);
         let dir = temp_dir(family.tag());
         let server_state = dir.join("server-state");
         let client_state = dir.join("client-state");
@@ -574,6 +566,8 @@ impl Pair {
                     "200",
                     "--peer-site-id",
                     "100",
+                    "--state-dir",
+                    server_state.to_str().unwrap(),
                 ],
             )
         } else {
@@ -584,6 +578,7 @@ impl Pair {
                     "run",
                     "--metrics",
                     server_metrics.to_str().unwrap(),
+                    "--config",
                     server_cfg.to_str().unwrap(),
                 ],
             )
@@ -596,6 +591,7 @@ impl Pair {
                 "run",
                 "--metrics",
                 client_metrics.to_str().unwrap(),
+                "--config",
                 client_cfg.to_str().unwrap(),
             ],
         );
@@ -647,7 +643,13 @@ fn refresh_metrics(path: &Path, pid: u32) {
     }
 }
 
-fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -> bool {
+fn settle_loss(
+    pair: &Pair,
+    want_quality: f64,
+    min_ratio: f64,
+    max_ratio: f64,
+    require_up: bool,
+) -> bool {
     let start = Instant::now();
     let deadline = start + LOSS_MAX;
     while Instant::now() < deadline {
@@ -656,7 +658,9 @@ fn settle_loss(pair: &Pair, want_quality: f64, min_ratio: f64, max_ratio: f64) -
         let state = snap.require("path_state");
         let quality = snap.require("path_quality");
         let ratio = snap.require("path_loss_ratio");
-        assert_eq!(state, 3.0, "path_state={state} during loss settle, want Up");
+        if require_up {
+            assert_eq!(state, 3.0, "path_state={state} during loss settle, want Up");
+        }
         if start.elapsed() >= LOSS_MIN
             && quality == want_quality
             && ratio >= min_ratio
@@ -768,7 +772,7 @@ fn run_family(family: Family) {
         let pair = Pair::start(family);
         pair._ns.netem(&["loss", "10%"]);
         assert!(
-            settle_loss(&pair, 4.0, 0.050, 1.01),
+            settle_loss(&pair, 4.0, 0.050, 1.01, false),
             "{} loss DOWN band",
             family.tag()
         );
@@ -781,7 +785,7 @@ fn run_family(family: Family) {
         for _ in 0..3 {
             let pair = Pair::start(family);
             pair._ns.netem(&["loss", "3%"]);
-            if settle_loss(&pair, 3.0, 0.020, 0.049999) {
+            if settle_loss(&pair, 3.0, 0.020, 0.049999, true) {
                 matched = true;
                 break;
             }
@@ -856,6 +860,19 @@ fn netns_baseline_ipv6_only() {
     if require_netns() {
         run_baseline(Family::V6, false);
     }
+}
+
+#[test]
+fn netns_ipv6_waits_for_duplicate_address_detection() {
+    if !require_netns() {
+        return;
+    }
+    // Addresses are added without nodad, so they are tentative when the
+    // daemons start. The underlay must wait for DAD before bind/connect.
+    let pair = Pair::open_dad(Family::V6, false, 20, 10, true);
+    wait_metric(&pair.metrics, pair.pid(), "path_state", WAIT, |value| {
+        value == 3.0
+    });
 }
 
 #[test]
@@ -938,6 +955,7 @@ fn run_mtu_1280(family: Family, expect_tx: f64, expect_payload: f64) {
             "run",
             "--metrics",
             server_metrics.to_str().unwrap(),
+            "--config",
             server_cfg.to_str().unwrap(),
         ],
     );
@@ -949,6 +967,7 @@ fn run_mtu_1280(family: Family, expect_tx: f64, expect_payload: f64) {
             "run",
             "--metrics",
             client_metrics.to_str().unwrap(),
+            "--config",
             client_cfg.to_str().unwrap(),
         ],
     );

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::pin::{PROTOCOL_PIN_TAG, check_protocol_pin, protocol_root};
+use crate::pin::{PROTOCOL_PIN_TAG, protocol_root};
 
 /// Metric type from `registry/metrics.json`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,7 +75,6 @@ struct CatalogEntry {
 impl Catalog {
     /// Load `registry/metrics.json` from the pinned submodule.
     pub fn load_pinned() -> Result<Self, String> {
-        check_protocol_pin()?;
         Self::load_from(&protocol_root().join("registry/metrics.json"))
     }
 
@@ -92,12 +91,13 @@ impl Catalog {
             ));
         }
 
-        let tags = octorsvpn_wire::protocol_tags(&protocol_root())?;
+        // Tag membership is a test check. Startup only requires a label
+        // that is valid SemVer and not newer than the baked-in pin tag.
         octorsvpn_wire::check_release_label(
             "metrics catalog protocol",
             &file.protocol,
             Some(PROTOCOL_PIN_TAG),
-            Some(&tags),
+            None,
         )?;
 
         let mut entries = BTreeMap::new();
@@ -109,14 +109,14 @@ impl Catalog {
                 &format!("{} introduced_in", entry.name),
                 &entry.introduced_in,
                 Some(PROTOCOL_PIN_TAG),
-                Some(&tags),
+                None,
             )?;
             if !entry.deprecated_in.is_empty() {
                 octorsvpn_wire::check_release_label(
                     &format!("{} deprecated_in", entry.name),
                     &entry.deprecated_in,
                     Some(PROTOCOL_PIN_TAG),
-                    Some(&tags),
+                    None,
                 )?;
             }
             let def = MetricDef {

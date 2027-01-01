@@ -55,9 +55,9 @@ pub use nodeid::{
 };
 pub use path::{Agreed, DirMtu, Path, PathError, PathIds, PathState, PathUnderlay};
 pub use quality::{
-    LivenessPing, PING_INTERVAL_DOWN, PING_INTERVAL_MAJOR, PING_INTERVAL_USABLE, QUALITY_WINDOW,
-    QualityBand, QualityWindow, SiteState, classify_lifecycle, classify_ratio, lifecycle_down,
-    site_state, usable_path_count,
+    LivenessPing, PING_INTERVAL_DOWN, PING_INTERVAL_MAJOR, PING_INTERVAL_USABLE,
+    QUALITY_MIN_SAMPLE, QUALITY_WINDOW, QualityBand, QualityWindow, SiteState, classify_lifecycle,
+    classify_ratio, lifecycle_down, ping_interval_for, site_state, usable_path_count,
 };
 pub use sched::{
     NAME_FAILOVERS, NAME_RESELECT, NAME_SELECTED, NAME_SHORTFALL, NAME_WASTED, Redundancy,

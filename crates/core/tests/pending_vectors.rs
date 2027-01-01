@@ -18,7 +18,7 @@ fn load_manifest(rel: &str) -> Value {
 #[test]
 fn dedup_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/dedup/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.28");
     assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 3);
 }
 
@@ -31,20 +31,20 @@ fn dedup_cross_path_vectors_replay_in_multipath() {
 #[test]
 fn quality_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/quality/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
-    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 22);
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.28");
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 28);
 }
 
 #[test]
 fn quality_vectors_replay_in_quality_suite() {
     let manifest = load_manifest("testdata/quality/manifest.json");
-    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 22);
+    assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 28);
 }
 
 #[test]
 fn mtu_manifest_is_present_at_this_pin() {
     let manifest = load_manifest("testdata/mtu/manifest.json");
-    assert_eq!(manifest["protocol"], "v1.0.0-draft.24");
+    assert_eq!(manifest["protocol"], "v1.0.0-draft.28");
     assert_eq!(manifest["vectors"].as_array().expect("vectors").len(), 10);
 }
 

@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod daemon;
+pub mod flags;
 pub mod notify;
 pub mod runtime;
 pub mod version;
