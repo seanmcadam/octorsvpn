@@ -337,7 +337,7 @@ fn live(registry: &Registry, name: &str, id: u16, family: Family) -> LivePath {
             10 + u64::from(id),
             0x1111_0000 + u32::from(id),
             path.id(),
-            "v0.16.0-dev",
+            "v0.17.0-dev",
         )
         .unwrap(),
     )
@@ -538,7 +538,7 @@ fn live_mtu(registry: &Registry, name: &str, id: u16, family: Family, link_mtu: 
             10 + u64::from(id),
             0x1111_0000 + u32::from(id),
             path.id(),
-            "v0.16.0-dev",
+            "v0.17.0-dev",
         )
         .unwrap(),
     )

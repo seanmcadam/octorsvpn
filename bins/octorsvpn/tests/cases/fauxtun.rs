@@ -148,7 +148,7 @@ fn run_loopback(underlay: Family, inner: Family) {
         &server_cfg,
         Arc::clone(&server_reg),
         Arc::clone(&clock),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(server_state.to_string_lossy().into_owned()),
     )
     .expect("server open");
@@ -156,7 +156,7 @@ fn run_loopback(underlay: Family, inner: Family) {
         &client_cfg,
         Arc::clone(&client_reg),
         clock,
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(client_state.to_string_lossy().into_owned()),
     )
     .expect("client open");

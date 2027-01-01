@@ -32,7 +32,7 @@ fn registry() -> Registry {
 }
 
 fn handshake(site: u32, node: u8, nonce: u64, session: u32, path_id: u16) -> HandshakeConfig {
-    HandshakeConfig::new(site, [node; 16], nonce, session, path_id, "v0.16.0-dev")
+    HandshakeConfig::new(site, [node; 16], nonce, session, path_id, "v0.17.0-dev")
         .unwrap_or_else(|err| panic!("{err}"))
 }
 

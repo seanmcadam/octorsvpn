@@ -7,8 +7,10 @@ tag, and a fresh Unreleased section stays at the top.
 
 ## Unreleased
 
-- M16 per-path MTU discovery. After HelloAck a UDP path enters Probing,
-  reports `path_state` 3, and stays unselectable until the first send
+## v0.17.0 (2026-12-31)
+
+- M16 per-path MTU discovery (PR #55). After HelloAck a UDP path enters
+  Probing, reports `path_state` 3, and stays unselectable until the first send
   search confirms. Probed size is the octovpn frame length. The search
   upper bound is `min(mtu.max, link MTU)` minus 28 on IPv4 and 48 on
   IPv6. Receive MTU is the largest Direction 0 probe acknowledged.
@@ -22,6 +24,7 @@ tag, and a fresh Unreleased section stays at the top.
   stays M17. MTUProbeAck is sent unpadded so a short reverse path still
   confirms the forward MTU. Spec §5.10 does not require the ack frame
   length to equal the probed size. Notes are in `docs/MTU.md`.
+  Protocol pin is `v1.0.0-draft.24`.
 - Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.23` (tag object
   `45e611084bb9de64842ebd897cc1ab9730a56128`, commit

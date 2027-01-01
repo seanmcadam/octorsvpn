@@ -149,7 +149,7 @@ fn open_applies_n_plus_one_and_n_plus_m_and_empty_site() {
         &config,
         registry(),
         clock(),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(dir.to_string_lossy().into_owned()),
     )
     .expect("open");
@@ -357,7 +357,7 @@ fn open_fauxtun_endpoint_without_paths() {
     .unwrap();
     let config = octorsvpn_config::load_path(&config_path).expect("fauxtun config");
     let mut runtime =
-        Runtime::open(&config, registry(), clock(), "v0.16.0-dev", None).expect("open");
+        Runtime::open(&config, registry(), clock(), "v0.17.0-dev", None).expect("open");
     assert_eq!(runtime.loose().len(), 1);
     assert_eq!(runtime.loose()[0].name, "ft0");
     runtime.finish_endpoints().expect("finish");
@@ -404,7 +404,7 @@ fn loopback_runtime_confirms_path_mtu() {
     let client_registry = registry();
     let logger = octorsvpn_log::LoggerBuilder::new(
         octorsvpn_log::Catalog::load_pinned().expect("catalog"),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
     )
     .build()
     .expect("logger");
@@ -412,7 +412,7 @@ fn loopback_runtime_confirms_path_mtu() {
         &server_cfg,
         Arc::clone(&server_registry),
         clock(),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(server_dir.to_string_lossy().into_owned()),
         Some(logger.clone()),
     )
@@ -421,7 +421,7 @@ fn loopback_runtime_confirms_path_mtu() {
         &client_cfg,
         Arc::clone(&client_registry),
         clock(),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(client_dir.to_string_lossy().into_owned()),
         Some(logger),
     )
@@ -525,7 +525,7 @@ fn loopback_runtime_logs_mtu_probe_failure() {
     .expect("client config");
     let logger = octorsvpn_log::LoggerBuilder::new(
         octorsvpn_log::Catalog::load_pinned().expect("catalog"),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
     )
     .buffer_sink()
     .build()
@@ -535,7 +535,7 @@ fn loopback_runtime_logs_mtu_probe_failure() {
         &server_cfg,
         registry(),
         clock(),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(server_dir.to_string_lossy().into_owned()),
         Some(logger.clone()),
     )
@@ -544,7 +544,7 @@ fn loopback_runtime_logs_mtu_probe_failure() {
         &client_cfg,
         Arc::clone(&client_registry),
         clock(),
-        "v0.16.0-dev",
+        "v0.17.0-dev",
         Some(client_dir.to_string_lossy().into_owned()),
         Some(logger),
     )

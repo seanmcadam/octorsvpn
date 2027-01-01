@@ -696,7 +696,7 @@ M4, matching Go.
 | M13 | Multi-path in process | M10, M11, M12 | v0.14.x |
 | M14 | Path quality | M13 | v0.15.x |
 | M15 | Remote netns harness | M10 | v0.16.x |
-| M16 | Per-path MTU discovery | M9 | v0.16.x |
+| M16 | Per-path MTU discovery | M9 | v0.17.x |
 | M17 | TCP underlay and fallback | M7, M15 | v0.17.x |
 | fauxtap | Unprivileged in-process TAP stand-in | M17 | before M18 |
 | M18 | Site and route table | M13 | v0.18.x |
@@ -770,7 +770,7 @@ Scope:
   stack at ERR and above, panic recovered at task boundaries and logged
   at CRIT (`OVPN-E1003`, catalog severity `crit`).
 - Version string from `git describe --tags --dirty`, fallback
-  `v0.16.0-dev`. Hello sends this string.
+  `v0.17.0-dev`. Hello sends this string.
 - CLI: `run`, `check-config`, `check-privileges` stub, `version`,
   `help`. systemd notify can land here or in a follow-up Z if the
   skeleton would otherwise grow past one PR.
@@ -1039,6 +1039,14 @@ delay, loss, and restore on dual-stack, IPv4-only, and IPv6-only
 links. Notes are in [`NETNS.md`](NETNS.md). Protocol pin stays
 `v1.0.0-draft.21`. The compatibility table is unchanged.
 
+M16 is complete. Per-path MTU discovery probes the octovpn frame
+length, keeps a Probing path unselectable until the first search
+confirms, and re-probes on heartbeat miss, `EMSGSIZE`, link MTU
+change, or `mtu.probe_interval`. Notes are in [`MTU.md`](MTU.md).
+Protocol pin is `v1.0.0-draft.24`. The compatibility table is
+unchanged. Draft.22 CLI and CONFIG adoption stays pending Sean
+approval. TCP underlay stays pending M17.
+
 ```bash
 cargo test -p octorsvpn-endpoint --test fauxtun
 python3 third_party/octovpn-protocol/tools/check_faux.py
@@ -1090,7 +1098,7 @@ IPv6, heartbeat, and re-probe. OQ-28 is closed: probed size is the
 octovpn frame length. Pin vectors `mtuprobe-valid` and
 `mtuprobeack-valid` keep their bytes. A Probing path is not selectable
 until the first search completes. TCP paths do not run the UDP search
-(spec §8.4). Replay `testdata/mtu` when this milestone lands.
+(spec §8.4). `testdata/mtu` replay is enabled.
 Implementation notes are in `docs/MTU.md`. MTUProbeAck is sent
 unpadded: spec §5.10 does not require the ack frame length to equal
 the probed size.
@@ -1307,7 +1315,8 @@ Software version, protocol release, and wire version are independent.
   M13 is complete and tagged `v0.14.0`.
   M14 is complete and tagged `v0.15.0`.
   M15 is complete and tagged `v0.16.0`.
-  Untagged builds report `v0.16.0-dev`.
+  M16 is complete and tagged `v0.17.0`.
+  Untagged builds report `v0.17.0-dev`.
 - Every tag updates the docs the release changes, and moves `CHANGES.md`
   Unreleased into a section named for the tag, with a new Unreleased
   section at the top.
@@ -1473,7 +1482,7 @@ Confirmed=2, Revalidating=3, Failed=4. Wire format and the
 compatibility table are unchanged. Manifest `protocol` is
 `v1.0.0-draft.21`. Scheduler replay follows the Probing-unselectable
 rule. Quality testdata replay is M14. MTU testdata replay
-stays pending M16.
+landed in M16.
 The workspace was then re-pinned from `v1.0.0-draft.21` to
 `v1.0.0-draft.22`. Draft.22 specifies the shared CLI and config
 rules, required snapshot `labels`, and the protocol conformance
@@ -1781,4 +1790,5 @@ sampling up to 180 s. No wire or CLI rule changed.
 
 Resolved in `v1.0.0-draft.24`: TCP underlay and fallback are
 normative, and branding artwork is implementation-owned. TCP
-underlay stays pending M17. MTU discovery stays pending M16.
+underlay stays pending M17. M16 MTU discovery is complete. Draft.22
+CLI and CONFIG adoption stays pending Sean approval.

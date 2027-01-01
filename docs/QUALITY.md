@@ -19,7 +19,7 @@ M14. It does not define a local wire layout.
 | `path_loss_ratio` | Window ratio, not the old EWMA. |
 | Adaptive | `scheduler.adaptive` true ranks usable band, then SRTT, then id. False still measures bands and ranks by SRTT. |
 | `site_state` | OK / DEGRADED / DOWN from usable path count versus `1+m_extra`. Transitions log `OVPN-W5006`. When adaptive is false, every lifecycle-Up path counts. |
-| Probing | `path_state` 3, unselectable, not counted in `site_state` until the first MTU search completes. Full MTU discovery is M16. |
+| Probing | `path_state` 3, unselectable, not counted in `site_state` until the first MTU search completes. M16 discovery is in place. |
 | Reserved keys | `demote_loss_ratio`, `recover_loss_ratio`, `target_loss_ratio`, `adapt_hold`, and `rank_hysteresis` stay `OVPN-E2007`. |
 | In-flight cap | Default 64 so 20 ping/s fits in the 3 s Pong timeout. |
 
