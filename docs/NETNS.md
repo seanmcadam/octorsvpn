@@ -41,5 +41,10 @@ Loss band checks require `path_state` to stay Up, wait at least 100 s,
 and then keep sampling until 180 s for the spec band and ratio.
 
 MTU mismatch, floor, mid-run MTU change, and fragmentation stay M16
-and later. The HTTP JSON API stays O2; process-level tests use the
-metrics snapshot until then.
+and later. TCP handshake, TCP single-path data, and UDP-blocked
+fallback stay pending M17. Draft.24 adds those scenarios on IPv4 and
+IPv6. The protocol repository has no M-numbered milestone list;
+`docs/VERSIONING.md` places MTU discovery in draft.21 and TCP
+underlay in draft.24, which this plan maps to M16 and M17. The HTTP
+JSON API stays O2; process-level tests use the metrics snapshot until
+then.

@@ -8,6 +8,31 @@ tag, and a fresh Unreleased section stays at the top.
 ## Unreleased
 
 - Re-pin `third_party/octovpn-protocol` from annotated tag
+  `v1.0.0-draft.23` (tag object
+  `45e611084bb9de64842ebd897cc1ab9730a56128`, commit
+  `6caf84a64326b1f47fec6bdafd6455daac7b6f2e`) to annotated tag
+  `v1.0.0-draft.24` (tag object
+  `7ddd6b982448350753066db9a8e1441de5336f3a`, commit
+  `b0c6538c0b5d738be61c431851c0554f23bbc95e`). Hello still declares
+  protocol release `1.0.0`. Wire frame bytes and the compatibility
+  table are unchanged. Manifest `protocol` is `v1.0.0-draft.24`. The
+  vector harness claimed release is `v1.0.0-draft.24` and still runs
+  45 vectors (25 decode, 20 reject). Catalog loads 63 codes, including
+  `OVPN-E4005` and `OVPN-N4006`. `OVPN-W4003` was already present.
+  Metrics registry loads 146 entries, including
+  `path_udp_returns_total`. Draft.24 makes TCP underlay normative:
+  2-byte length prefix, `OVPN-E4005` on a bad TCP frame, and
+  `fallback: tcp` with `OVPN-W4003` / `OVPN-N4006`. The protocol
+  repository has no M-numbered milestone list. `docs/VERSIONING.md`
+  places MTU discovery in draft.21 and TCP underlay in draft.24.
+  octorsvpn maps those to M16 and M17, so TCP handshake, single-path
+  data, and UDP-blocked fallback stay pending M17. TCP paths skip MTU
+  probing. Branding artwork left the protocol repository. octorsvpn
+  already ships its own GPL-2.0-only masters in `art/` and does not
+  reference the protocol `art/` directory. Draft.22 CLI and CONFIG
+  adoption stays pending Sean approval. The protocol conformance
+  workflow is not wired.
+- Re-pin `third_party/octovpn-protocol` from annotated tag
   `v1.0.0-draft.22` (tag object
   `83e9db29bcb97ad9f95e42305b1404f05622444b`, commit
   `ab3066f53c7ec45e702fde418989389043fbb0da`) to annotated tag

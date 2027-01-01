@@ -10,10 +10,10 @@ Normative source for this plan:
 | Item | Value |
 | --- | --- |
 | Protocol repository | [seanmcadam/octovpn-protocol](https://github.com/seanmcadam/octovpn-protocol) |
-| Pin | annotated tag `v1.0.0-draft.23` |
-| Commit | `6caf84a64326b1f47fec6bdafd6455daac7b6f2e` |
-| Tag object | `45e611084bb9de64842ebd897cc1ab9730a56128` |
-| Previous pin | `v1.0.0-draft.22` at `ab3066f53c7ec45e702fde418989389043fbb0da` |
+| Pin | annotated tag `v1.0.0-draft.24` |
+| Commit | `b0c6538c0b5d738be61c431851c0554f23bbc95e` |
+| Tag object | `7ddd6b982448350753066db9a8e1441de5336f3a` |
+| Previous pin | `v1.0.0-draft.23` at `6caf84a64326b1f47fec6bdafd6455daac7b6f2e` |
 | Spec | `spec/octovpn-wire-v1.md` at that tag |
 | Hello protocol release | `1.0.0` (the draft tag has no pre-release field) |
 | Wire version | 1 |
@@ -279,7 +279,7 @@ OQ-18.
 Embedded at build time from the pinned
 `registry/compatibility.json`. Authoritative over `docs/COMPATIBILITY.md`.
 
-Pin `v1.0.0-draft.23` did not change `registry/compatibility.json`.
+Pin `v1.0.0-draft.24` did not change `registry/compatibility.json`.
 Snapshot `current.recorded_in` remains `v1.0.0-draft.1`. The only
 protocol release row is `v1.0.0`, wire version 1,
 `min_compatible_protocol` `v1.0.0`, status `draft`. `implementations`
@@ -362,7 +362,7 @@ per-site `scheduler` replaces the global block as a whole.
 
 ### 2.8 Metrics, messages, API
 
-- Metrics: every series in `registry/metrics.json` (145 entries at this
+- Metrics: every series in `registry/metrics.json` (146 entries at this
   pin) once the corresponding function exists. Names, types, units, and
   labels are append-only. Config load and reload series are
   `config_loads_total{result}`, `config_validation_errors_total{code}`,
@@ -372,7 +372,7 @@ per-site `scheduler` replaces the global block as a whole.
   `wire_decode_errors_total{reason}`. Unknown or reserved types use
   `wire_unknown_type_total{type}`. `octovpn_wire_decode_errors_total` is
   deprecated in `v1.0.0-draft.7` and stays in the registry.
-- Messages: every code in `registry/messages.json` (59 entries). Wire
+- Messages: every code in `registry/messages.json` (63 entries). Wire
   codes in `registry/error-codes.json` keep the same code and name.
   `OVPN-E7008` is the site-id-loop HelloAck reject. `OVPN-E2011` is
   local-site-id-conflict. `OVPN-E2012` is state-dir-required. Draft.12
@@ -498,7 +498,7 @@ Algorithm:
 
 1. Fail if the submodule is missing, or if `git -C third_party/octovpn-protocol describe --tags --exact-match` is not the pin recorded in the crate.
 2. Load `manifest.json`. For each vector, take bytes from `hex` or from `file`. If both are present, they MUST match, same rule as `tools/check_vectors.py`.
-3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0-draft.11` < `v1.0.0-draft.12` < `v1.0.0-draft.13` < `v1.0.0-draft.14` < `v1.0.0-draft.15` < `v1.0.0-draft.16` < `v1.0.0-draft.17` < `v1.0.0-draft.18` < `v1.0.0-draft.19` < `v1.0.0-draft.20` < `v1.0.0-draft.21` < `v1.0.0-draft.22` < `v1.0.0-draft.23` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.23`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. Draft.11 adds `close-code-0` and `close-during-hello`, labelled `v1.0.0-draft.11`. Draft.12 through draft.23 did not add wire vectors. A claim of `v1.0.0-draft.11` through `v1.0.0-draft.23` runs the whole corpus of 45 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 41 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 25. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 22 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the 3 later vectors. A claim of `v1.0.0-draft.10` selects 43 vectors and skips the 2 draft.11 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
+3. Compare labels and the claimed release by SemVer 2.0.0 precedence, ignoring a leading `v`. Order: `v1.0.0-draft.1` < `v1.0.0-draft.2` < `v1.0.0-draft.3` < `v1.0.0-draft.4` < `v1.0.0-draft.5` < `v1.0.0-draft.6` < `v1.0.0-draft.7` < `v1.0.0-draft.8` < `v1.0.0-draft.9` < `v1.0.0-draft.10` < `v1.0.0-draft.11` < `v1.0.0-draft.12` < `v1.0.0-draft.13` < `v1.0.0-draft.14` < `v1.0.0-draft.15` < `v1.0.0-draft.16` < `v1.0.0-draft.17` < `v1.0.0-draft.18` < `v1.0.0-draft.19` < `v1.0.0-draft.20` < `v1.0.0-draft.21` < `v1.0.0-draft.22` < `v1.0.0-draft.23` < `v1.0.0-draft.24` < `v1.0.0` < `v1.0.1`. A claim of release `R` runs every vector whose `protocol` label is `<= R`. At this pin the manifest `protocol` is `v1.0.0-draft.24`. Unchanged original vectors stay labelled `v1.0.0-draft.1`; draft.6 vectors stay `v1.0.0-draft.6`; draft.7 vectors stay `v1.0.0-draft.7`; draft.8 vectors stay `v1.0.0-draft.8`. Draft.9 did not change vector bytes or add wire vectors. Draft.10 adds `data-packet-id-zero`, labelled `v1.0.0-draft.10`. Draft.11 adds `close-code-0` and `close-during-hello`, labelled `v1.0.0-draft.11`. Draft.12 through draft.24 did not add wire vectors. A claim of `v1.0.0-draft.11` through `v1.0.0-draft.24` runs the whole corpus of 45 vectors. A claim of `v1.0.0-draft.1` selects the 4 remaining original-label vectors and skips the 41 later vectors. A claim of `v1.0.0-draft.6` selects 20 vectors and skips 25. A claim of `v1.0.0-draft.7` selects 23 vectors and skips the 22 later vectors. A claim of `v1.0.0-draft.8` or `v1.0.0-draft.9` selects 42 vectors and skips the 3 later vectors. A claim of `v1.0.0-draft.10` selects 43 vectors and skips the 2 draft.11 vectors. A claim of `v1.0.0` runs every label. Reject a label that is not valid SemVer, that is a bare pre-release such as `v1.0.0-draft`, or that is greater than the manifest `protocol`. A label MUST be an existing tag or the manifest `protocol`. The same tag-exact rule covers registry release labels such as `introduced_in`. Feature-bit `planned_for` is plain SemVer and MAY exceed the manifest `protocol`. See `docs/VERSIONING.md` at the pin, section "Conformance vector labels", and `docs/TESTING.md`.
 4. `expect.decode`: decode and compare every listed field, including nested objects. Integers compare as integers. `node_id_hex` is lowercase hex.
 5. `expect.reject`: decode MUST fail with the listed `error_code`.
 6. For a decode vector, re-encode and compare bytes when the spec defines a unique encoding. Reserved flag bits that the receiver ignores are re-encoded as zero.
@@ -605,7 +605,7 @@ In code:
 - `build.rs` in `crates/compat` reads
   `third_party/octovpn-protocol/registry/compatibility.json` and embeds
   the `current` snapshot.
-- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.23`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
+- Hello declares protocol release `1.0.0` for pin `v1.0.0-draft.24`. The draft tag has no pre-release field. The compatibility table is unchanged from `v1.0.0-draft.1`.
 - The verdict function implements spec §7.3 in order: wire version,
   site-id loop, deny list (table plus `compat.deny`), implementation
   row, protocol releases, required features, agreed release and
@@ -735,10 +735,10 @@ Scope:
 - CI: fmt, clippy `-D warnings`, test, on MSRV and stable.
 - `crates/metrics` registry with JSON snapshot.
 - Submodule `third_party/octovpn-protocol` pinned to tag
-  `v1.0.0-draft.23`, commit `6caf84a64326b1f47fec6bdafd6455daac7b6f2e`.
+  `v1.0.0-draft.24`, commit `b0c6538c0b5d738be61c431851c0554f23bbc95e`.
 - Vector-harness skeleton: load `manifest.json`, resolve each vector's
   bytes, check the pin tag, check that each vector label is valid SemVer
-  and `<=` the claimed release `v1.0.0-draft.23`, and fail if a required
+  and `<=` the claimed release `v1.0.0-draft.24`, and fail if a required
   vector name is missing. Do not decode yet.
 - Root `CHANGES.md` already exists from the plan PR. M0 adds the
   skeleton notes to Unreleased.
@@ -1103,14 +1103,32 @@ Metrics: `path_tx_mtu_bytes`, `path_rx_mtu_bytes`,
 ### M17 TCP underlay and fallback
 
 Scope: 2-byte big-endian length prefix counting only the frame bytes
-(spec §2.5). A TCP frame is at most 65535 bytes. Fallback from UDP to
-TCP when config says so. Path MTU `min(configured max, link MTU)`.
+(spec §2.5 and §8.4.1). A TCP frame is at most 65535 bytes. Length 0,
+a length above the local TCP frame cap, or EOF mid-frame closes the
+connection, logs `OVPN-E4005`, and reconnects. Fallback from UDP to
+TCP when config says `fallback: tcp`: after 3 unanswered UDP Hellos,
+or after an established UDP path stays Down for 10 s (`OVPN-W4003`,
+`path_fallbacks_total`). While on TCP, retry UDP Hello every 60 s and
+return after UDP is Up and in the UP band for 30 s (`OVPN-N4006`,
+`path_udp_returns_total`). Keep path name, Path ID, Session, and
+Packet ID across the switch. TCP frame cap is
+`min(mtu.max, link MTU)` minus 28 on IPv4 and 48 on IPv6. TCP paths
+do not run MTU probing. One connection per path, `TCP_NODELAY`, and
+the server listens for TCP on the same address and port as UDP.
+Reconnect uses Hello backoff and `underlay_reconnects_total`.
+`path_underlay_info` kind is `udp` or `tcp`. A TCP path that is Up
+counts toward N+m and is ranked by SRTT. Tests MUST NOT assert loss
+bands on a TCP path. Draft.24 scenarios `tcp-handshake`,
+`tcp-single-path-data`, and `udp-blocked-fallback` run on IPv4 and
+IPv6 when this milestone lands.
 
 ```bash
 cargo test -p octorsvpn-underlay --test tcp
+cargo test -p octorsvpn --test pending_m17_tcp
 ```
 
-Metrics: `path_underlay_info{path,kind}`, `path_fallbacks_total`.
+Metrics: `path_underlay_info{path,kind}`, `path_fallbacks_total`,
+`path_udp_returns_total`, `underlay_reconnects_total`.
 
 ### fauxtap
 
@@ -1215,13 +1233,14 @@ details are OQ-16. Not started in v0.x.
   `/api/v1/metrics` are still marked for confirmation in that document.
   Implement the pin paths. Empty allowlist means loopback only
   (`127.0.0.0/8` and `::1`). Denied client: HTTP 403, `OVPN-E8001`.
-  The JSON API MUST NOT serve, embed, or reference the branding art
-  in the pin `art/` directory (`docs/WEB.md`, `docs/API.md`).
+  The JSON API MUST NOT serve, embed, or reference branding
+  (`docs/WEB.md`, `docs/API.md`).
 - O3: web UI reading the same JSON. Not required for wire interop.
-  HTML statistics pages use pin `art/` per `docs/WEB.md` (favicon,
-  logo, wordmark). Implementations MAY ship size-optimized derivatives
-  generated from those masters. The JSON API never serves or
-  references that art.
+  HTML statistics pages use this repository's `art/` per `docs/WEB.md`
+  (favicon, logo, wordmark). Draft.24 removed branding from the
+  protocol repository. Implementations MAY ship size-optimized
+  derivatives generated from those masters. The JSON API never serves
+  or references that art.
 - O4: listener on the tunnel IP after TUN exists.
 - O5: history window or memory cap, not both (`OVPN-E2003`).
 
@@ -1311,7 +1330,7 @@ Branch model, decided by Sean:
 
 ### Risks
 
-- Draft pin. `v1.0.0-draft.23` has no stability guarantee. Expect
+- Draft pin. `v1.0.0-draft.24` has no stability guarantee. Expect
   later drafts and `v1.0.0`. Handshake, MTU, and fragment code must
   stay easy to change.
 - Handshake decision rules closed in draft.8 are normative. Keep them
@@ -1330,7 +1349,7 @@ Branch model, decided by Sean:
 
 ### Re-pin procedure
 
-A new protocol tag (`v1.0.0-draft.23` or later, or `v1.0.0`) is consumed
+A new protocol tag (`v1.0.0-draft.24` or later, or `v1.0.0`) is consumed
 only by moving the submodule. octorsvpn does not cherry-pick protocol
 files. This plan was re-pinned from `v1.0.0-draft.1` to
 `v1.0.0-draft.2` before M0. That re-pin changed vector labels and the
@@ -1471,6 +1490,21 @@ already waits that way. Wire format, registries other than the
 Manifest `protocol` is `v1.0.0-draft.23`. Draft.22 CLI and CONFIG
 adoption stays pending Sean approval. The conformance workflow is
 not wired.
+The workspace was then re-pinned from `v1.0.0-draft.23` to
+`v1.0.0-draft.24`. Draft.24 makes TCP underlay normative: 2-byte
+length prefix, `OVPN-E4005` for an invalid TCP frame, and
+`fallback: tcp` with `OVPN-W4003` and `OVPN-N4006`. The TCP frame
+cap matches the UDP cap. TCP paths do not run MTU probing.
+`path_udp_returns_total` is new. Branding artwork left the protocol
+repository; octorsvpn keeps its own `art/`. Wire frame bytes and
+the compatibility table are unchanged. Manifest `protocol` is
+`v1.0.0-draft.24`. Catalog loads 63 codes. Metrics registry loads
+146 entries. TCP underlay stays pending M17. The protocol
+repository has no M-numbered milestone list. `docs/VERSIONING.md`
+places MTU discovery in draft.21 and TCP underlay in draft.24,
+which this plan maps to M16 then M17. Draft.22 CLI and CONFIG
+adoption stays pending Sean approval. The conformance workflow is
+not wired.
 
 1. Fetch tags in the submodule. Check out the new annotated tag. Confirm
    the commit.
@@ -1524,7 +1558,7 @@ blocked.
 | OQ-12 | spec §2.7 | Closed. Nonzero reserved payload bytes MUST be ignored and SHOULD be counted in `wire_reserved_nonzero_total{field}` | M4 |
 | OQ-13 | spec §3.1 | Closed. Nonzero reserved header Flag bits 3–15 MUST be ignored and SHOULD be counted as `header_flags` | M4 |
 | OQ-14 | spec §5.6, §5.13; LOGGING | Closed. HelloAck and Close carry the four-digit catalog number. New codes use a unique four-digit number | M8 |
-| OQ-15 | spec §2.5 | Closed. TCP length prefix counts only the frame bytes; a frame is at most 65535 bytes | M17 |
+| OQ-15 | spec §2.5 | Closed. TCP length prefix counts only the frame bytes; a frame is at most 65535 bytes. Length 0, a length above the local TCP frame cap, or EOF mid-frame closes the connection | M17 |
 | OQ-16 | spec §2.5 | QUIC mapping. No Rust work in v0.x | P1 |
 | OQ-17 | spec §8.5 | Overlap policy. Do not ship reassembly as a wire feature until closed | M20 |
 | OQ-18 | spec §8.5 | Minimum fragment size. Same block as OQ-17 | M20 |
@@ -1559,7 +1593,7 @@ manifest and hex vectors.
 Send these upstream. octorsvpn does not answer them in the submodule.
 Text below is the pin's open question, with the spec or doc section.
 
-Wire spec section 13, tag `v1.0.0-draft.23`. Closed questions are listed
+Wire spec section 13, tag `v1.0.0-draft.24`. Closed questions are listed
 with the pin's closed text. Remaining open questions stay open.
 
 - OQ-1 (spec §5.11, §6.2): Closed. The fragment extension is a TLV, type 1, critical flag set, 8-byte value. A Fragment frame has Header length at least 44.
@@ -1741,3 +1775,7 @@ not adopt them in this re-pin.
 Resolved in `v1.0.0-draft.23`: conformance harness and workflow
 fixes, including loss-band settle over the 1000-ping window with
 sampling up to 180 s. No wire or CLI rule changed.
+
+Resolved in `v1.0.0-draft.24`: TCP underlay and fallback are
+normative, and branding artwork is implementation-owned. TCP
+underlay stays pending M17. MTU discovery stays pending M16.

@@ -269,7 +269,7 @@ fn semver_parse_build_metadata_and_empty() {
     assert!(parse("1.0.0+").is_err());
     assert!(parse("1.0.0+bad ident").is_err());
     parse("1.0.0+build.1").unwrap();
-    parse("v1.0.0-draft.23+meta").unwrap();
+    parse("v1.0.0-draft.24+meta").unwrap();
     assert_eq!(
         compare_labels("v1.0.0+a", "v1.0.0+b").unwrap(),
         std::cmp::Ordering::Equal
