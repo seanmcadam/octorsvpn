@@ -434,6 +434,9 @@ fn loopback_runtime_confirms_path_mtu() {
         .send_path_datagrams(0, &[early])
         .expect("server send before peer");
     client.start_clients().expect("start");
+    client
+        .start_clients()
+        .expect("second start leaves the client path running");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut confirmed = false;
     while std::time::Instant::now() < deadline {
